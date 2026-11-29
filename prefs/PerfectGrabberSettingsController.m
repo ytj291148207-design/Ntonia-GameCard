@@ -71,56 +71,101 @@ static void PGWriteValue(NSString *key, id value) {
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     NSMutableArray *items = [NSMutableArray array];
-    PSSpecifier *main = [PSSpecifier groupSpecifierWithName:@"顶部播放器卡片"];
-    [main setProperty:@"从顶部下拉呼出。时间、电量、温度与 CPU 常显；收起态显示曲目信息，长按在同一卡片中展开歌词/进度/控制。右上箭头手动收起/展开；面板收起时卡片随系统消失。联网查歌词默认关闭，开启后只上传歌名/歌手给 LRCLIB。" forKey:PSFooterTextGroupKey];
+
+    PSSpecifier *main = [PSSpecifier groupSpecifierWithName:@"Ntonia-游戏卡片"];
+    [main setProperty:@"下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度/音量）之间切换。"
+               forKey:PSFooterTextGroupKey];
     [items addObject:main];
-    [items addObject:[self preferenceNamed:@"启用卡片" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"震动反馈" key:@"VibrationFeedback" defaultValue:@YES cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"使用12小时制" key:@"Disable24H" defaultValue:@NO cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"显示充电图标" key:@"ChargingIcon" defaultValue:@YES cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"长按显示播放控制" key:@"LongPressControls" defaultValue:@YES cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"联网查询歌词（只发送歌名/歌手；关闭则不联网）" key:@"LyricsLookupEnabled" defaultValue:@NO cell:PSSwitchCell]];
+    [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
+    [items addObject:[self timeFormatSpecifier]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
-        @{@"name":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@300.0, @"max":@800.0, @"help":@"调整顶部卡片横向宽度；超出屏幕时自动限制在安全范围内。"},
-        @{@"name":@"卡片整体大小", @"key":@"CardScale", @"value":@1.0, @"min":@0.7, @"max":@1.6, @"help":@"同步缩放卡片内容、图标及收起态尺寸。"},
-        @{@"name":@"展开态卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.7, @"max":@1.6, @"help":@"单独调整展开播放区高度。系统下拉面板空间有限，设备上可能裁剪。"},
-        @{@"name":@"字体大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@24.0, @"help":@"调整时间、状态和歌曲信息的文字大小。"},
-        @{@"name":@"字体粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0, @"help":@"从纤细到粗体；影响时间、状态和曲目信息。"},
-        @{@"name":@"毛玻璃强度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0, @"help":@"调整卡片背后模糊效果的强弱；数值越大越明显。"},
-        @{@"name":@"背景透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0, @"help":@"调整卡片毛玻璃上方深色叠底的不透明程度；数值越大底色越实。"},
-        @{@"name":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@48.0, @"help":@"调整卡片四角的圆弧半径；超过卡片高度一半时会自动按一半显示（收起态因此看是胶囊）。"}
+        @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@300.0, @"max":@800.0},
+        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.7, @"max":@1.6},
+        @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@24.0},
+        @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
+        @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
+        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0},
+        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@48.0}
     ];
     for (NSDictionary *option in sliderOptions) {
-        PSSpecifier *group = [PSSpecifier groupSpecifierWithName:nil];
-        [group setProperty:option[@"help"] forKey:PSFooterTextGroupKey];
-        [items addObject:group];
-        PSSpecifier *slider = [self preferenceNamed:option[@"name"] key:option[@"key"] defaultValue:option[@"value"] cell:PSSliderCell];
-        [slider setProperty:option[@"min"] forKey:PSControlMinimumKey];
-        [slider setProperty:option[@"max"] forKey:PSControlMaximumKey];
-        [items addObject:slider];
+        [items addObject:[self sliderSpecifierWithTitle:option[@"title"]
+                                                    key:option[@"key"]
+                                                default:option[@"value"]
+                                                    min:option[@"min"]
+                                                    max:option[@"max"]]];
     }
-    NSArray *cornerStyleNames = @[@"统一圆角", @"收起胶囊", @"全部胶囊", @"小圆角"];
-    NSInteger cornerStyle = MAX(0, MIN(3, [PGReadValue(@"CornerStyle", @0) integerValue]));
-    [items addObject:[self buttonNamed:[NSString stringWithFormat:@"圆角样式：%@（点击切换）", cornerStyleNames[cornerStyle]]
-                                action:@selector(cycleCornerStyle)]];
-    NSArray *backgroundNames = @[@"磨砂", @"毛玻璃", @"高斯模糊"];
-    NSInteger backgroundIndex = MAX(0, MIN(2, [PGReadValue(@"BackgroundMode", @1) integerValue]));
-    [items addObject:[self buttonNamed:[NSString stringWithFormat:@"背景模式：%@（点击切换）", backgroundNames[backgroundIndex]] action:@selector(cycleBackgroundMode)]];
-    [items addObject:[self buttonNamed:@"文字颜色" action:@selector(chooseTextColor)]];
+    [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
+
     [items addObject:[PSSpecifier groupSpecifierWithName:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"PerfectGrabber 单卡播放器" forKey:PSFooterTextGroupKey];
+    [footer setProperty:@"Ntonia-游戏卡片 · 顶部单卡播放器" forKey:PSFooterTextGroupKey];
     [items addObject:footer];
     _specifiers = items;
     return _specifiers;
 }
 
+- (PSSpecifier *)sliderSpecifierWithTitle:(NSString *)title key:(NSString *)key
+                                 default:(id)value min:(id)minimum max:(id)maximum {
+    PSSpecifier *slider = [self preferenceNamed:title key:key defaultValue:value cell:PSSliderCell];
+    [slider setProperty:minimum forKey:PSControlMinimumKey];
+    [slider setProperty:maximum forKey:PSControlMaximumKey];
+    return slider;
+}
+
+/// 时间格式：24 小时 / 12 小时 二选一，进入子页勾选。
+- (PSSpecifier *)timeFormatSpecifier {
+    Class listController = NSClassFromString(@"PSListItemsController");
+    if (!listController) {
+        // 极少数精简版 Preferences 没有 PSListItemsController，退回点击切换。
+        return [self buttonNamed:[self timeFormatButtonTitle] action:@selector(cycleTimeFormat)];
+    }
+    PSSpecifier *specifier = [PSSpecifier preferenceSpecifierNamed:@"时间格式"
+                                                             target:self
+                                                                set:@selector(setPreferenceValue:specifier:)
+                                                                get:@selector(readPreferenceValue:)
+                                                             detail:listController
+                                                               cell:PSLinkListCell
+                                                               edit:Nil];
+    [specifier setProperty:@"Disable24H" forKey:PSKeyNameKey];
+    [specifier setProperty:PGDomain forKey:PSDefaultsKey];
+    [specifier setProperty:@0 forKey:PSDefaultValueKey];
+    [specifier setProperty:@[@0, @1] forKey:@"validValues"];
+    [specifier setProperty:@[@"24 小时（默认）", @"12 小时"] forKey:@"validTitles"];
+    [specifier setProperty:@[@0, @1] forKey:@"values"];
+    [specifier setProperty:@[@"24 小时（默认）", @"12 小时"] forKey:@"titles"];
+    [specifier setProperty:(__bridge NSString *)PGChanged forKey:PSValueChangedNotificationKey];
+    return specifier;
+}
+
+- (NSString *)timeFormatButtonTitle {
+    BOOL twelve = [PGReadValue(@"Disable24H", @NO) boolValue];
+    return [NSString stringWithFormat:@"时间格式 · %@（点击切换）", twelve ? @"12 小时" : @"24 小时"];
+}
+
+- (void)cycleTimeFormat {
+    BOOL twelve = [PGReadValue(@"Disable24H", @NO) boolValue];
+    PGWriteValue(@"Disable24H", @(!twelve));
+    _specifiers = nil;
+    [self reloadSpecifiers];
+}
+
+- (NSString *)backgroundButtonTitle {
+    NSString *hex = PGReadValue(@"CardBackgroundColor", @"#0A1420");
+    if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0A1420";
+    hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (hex.length == 8) hex = [hex substringFromIndex:2];   // 去掉 alpha，只显示 RRGGBB
+    return [NSString stringWithFormat:@"卡片背景颜色 · #%@（点击选择）", hex.uppercaseString];
+}
+
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:PSKeyNameKey];
-    return PGReadValue(key, [specifier propertyForKey:PSDefaultValueKey]);
+    id value = PGReadValue(key, [specifier propertyForKey:PSDefaultValueKey]);
+    // PSListItemsController 用 validValues 里的 NSNumber 做勾选匹配，布尔要归一化。
+    if ([key isEqualToString:@"Disable24H"]) return @([value boolValue]);
+    return value;
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
@@ -132,6 +177,29 @@ static void PGWriteValue(NSString *key, id value) {
 // 手感是逐格步进，而不是按时间节流（时间节流在慢速拖动时会漏格）。
 static const void *PGSliderDetentsKey = &PGSliderDetentsKey;
 static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
+static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
+static const NSInteger PGSliderValueLabelTag = 0x9E31;
+
+/// 滑块右上角数值：宽度/字号/圆角用 pt，其余用百分比。
+- (NSString *)valueTextForSlider:(UISlider *)slider {
+    PSSpecifier *specifier = objc_getAssociatedObject(slider, PGSliderSpecifierKey);
+    NSString *key = [specifier propertyForKey:PSKeyNameKey];
+    CGFloat value = slider.value;
+    if ([key isEqualToString:@"CardWidth"] || [key isEqualToString:@"FontSize"] || [key isEqualToString:@"CardCornerRadius"]) {
+        return [NSString stringWithFormat:@"%.0f pt", value];
+    }
+    return [NSString stringWithFormat:@"%.0f%%", value * 100.0];
+}
+
+- (void)updateValueLabelForSlider:(UISlider *)slider {
+    UIView *container = slider.superview;
+    UILabel *label = nil;
+    for (NSInteger depth = 0; depth < 3 && container && !label; depth++) {
+        label = (UILabel *)[container viewWithTag:PGSliderValueLabelTag];
+        container = container.superview;
+    }
+    if (label) label.text = [self valueTextForSlider:slider];
+}
 
 - (UISelectionFeedbackGenerator *)sliderHaptics {
     if (!_sliderHaptics) _sliderHaptics = [UISelectionFeedbackGenerator new];
@@ -148,6 +216,7 @@ static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
 }
 
 - (void)settingsSliderChanged:(UISlider *)slider {
+    [self updateValueLabelForSlider:slider];
     if (![self vibrationEnabled]) return;
     NSInteger detents = [objc_getAssociatedObject(slider, PGSliderDetentsKey) integerValue];
     if (detents < 2) detents = 30;
@@ -179,6 +248,25 @@ static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
                 if (maximum > minimum) detents = 40;
             }
             objc_setAssociatedObject(slider, PGSliderDetentsKey, @(detents), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if ([specifier isKindOfClass:PSSpecifier.class]) {
+                objc_setAssociatedObject(slider, PGSliderSpecifierKey, specifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            // 滑块右上角常显当前数值，取代原来的底部说明文字。
+            UILabel *valueLabel = (UILabel *)[cell.contentView viewWithTag:PGSliderValueLabelTag];
+            if (!valueLabel) {
+                valueLabel = [UILabel new];
+                valueLabel.tag = PGSliderValueLabelTag;
+                valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
+                valueLabel.textAlignment = NSTextAlignmentRight;
+                if (@available(iOS 13.0, *)) valueLabel.textColor = UIColor.secondaryLabelColor;
+                else valueLabel.textColor = [UIColor grayColor];
+                valueLabel.backgroundColor = UIColor.clearColor;
+                [cell.contentView addSubview:valueLabel];
+            }
+            CGFloat containerWidth = CGRectGetWidth(cell.contentView.bounds);
+            if (containerWidth <= 1.0) containerWidth = CGRectGetWidth(cell.bounds);
+            valueLabel.frame = CGRectMake(MAX(0.0, containerWidth - 80.0), 7.0, 66.0, 20.0);
+            valueLabel.text = [self valueTextForSlider:slider];
             [slider removeTarget:self action:@selector(settingsSliderChanged:) forControlEvents:UIControlEventValueChanged];
             [slider addTarget:self action:@selector(settingsSliderChanged:) forControlEvents:UIControlEventValueChanged];
             [slider removeTarget:self action:@selector(settingsSliderBegan:) forControlEvents:UIControlEventTouchDown];
@@ -220,23 +308,10 @@ static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-- (void)cycleCornerStyle {
-    NSInteger current = [PGReadValue(@"CornerStyle", @0) integerValue];
-    PGWriteValue(@"CornerStyle", @((current + 1) % 4));
-    _specifiers = nil;
-    [self reloadSpecifiers];
-}
-
-- (void)cycleBackgroundMode {
-    NSInteger current = [PGReadValue(@"BackgroundMode", @1) integerValue];
-    NSInteger next = (current + 1) % 3;
-    PGWriteValue(@"BackgroundMode", @(next));
-    _specifiers = nil;
-    [self reloadSpecifiers];
-}
-
-- (void)chooseTextColor {
-    [self showColorPickerForKey:@"TextColor" fallback:UIColor.whiteColor];
+- (void)chooseBackgroundColor {
+    UIColor *fallback = [self colorForHex:@"#0A1420"
+                                 fallback:[UIColor colorWithRed:0.039 green:0.078 blue:0.125 alpha:1.0]];
+    [self showColorPickerForKey:@"CardBackgroundColor" fallback:fallback];
 }
 
 - (void)storeSelectedColor:(UIColor *)color {
@@ -262,12 +337,15 @@ static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
     [self storeSelectedColor:viewController.selectedColor];
     self.activeColorKey = nil;
+    _specifiers = nil;
+    [self reloadSpecifiers];
 }
 
 - (void)onResetSettings {
-    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"Disable24H", @"ChargingIcon",
-                      @"LongPressControls", @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale", @"CardHeightScale",
-                      @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CornerStyle", @"BackgroundMode"];
+    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"Disable24H",
+                      @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale", @"CardHeightScale",
+                      @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
+                      @"CornerStyle", @"BackgroundMode", @"ChargingIcon"];
     for (NSString *key in keys) {
         CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, (__bridge CFStringRef)PGDomain);
     }

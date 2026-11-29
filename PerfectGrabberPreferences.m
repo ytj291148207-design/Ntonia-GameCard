@@ -7,9 +7,9 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
 @property (nonatomic, readwrite, getter=isEnabled) BOOL enabled;
 @property (nonatomic, readwrite) BOOL vibrationFeedback;
 @property (nonatomic, readwrite) BOOL disable24Hour;
-@property (nonatomic, readwrite) BOOL chargingIcon;
 @property (nonatomic, readwrite) CGFloat fontSize;
 @property (nonatomic, readwrite) UIColor *textColor;
+@property (nonatomic, readwrite) UIColor *cardBackgroundColor;
 @property (nonatomic, readwrite) CGFloat cardWidth;
 @property (nonatomic, readwrite) CGFloat cardScale;
 @property (nonatomic, readwrite) CGFloat cardHeightScale;
@@ -60,10 +60,12 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.enabled = [[self valueForKey:@"EnabledPerfectGrabber" fallback:@NO] boolValue];
     self.vibrationFeedback = [[self valueForKey:@"VibrationFeedback" fallback:@YES] boolValue];
     self.disable24Hour = [[self valueForKey:@"Disable24H" fallback:@NO] boolValue];
-    self.chargingIcon = [[self valueForKey:@"ChargingIcon" fallback:@YES] boolValue];
     self.fontSize = MAX(8.0, MIN(28.0, [[self valueForKey:@"FontSize" fallback:@15.0] doubleValue]));
     self.textColor = [PerfectGrabberPreferences colorFromHexString:
                       [self valueForKey:@"TextColor" fallback:@"#FFFFFF"] fallback:UIColor.whiteColor];
+    self.cardBackgroundColor = [PerfectGrabberPreferences colorFromHexString:
+                      [self valueForKey:@"CardBackgroundColor" fallback:@"#0A1420"]
+                      fallback:[UIColor colorWithRed:0.039 green:0.078 blue:0.125 alpha:1.0]];
     self.cardWidth = MAX(300.0, MIN(800.0,
                       [[self valueForKey:@"CardWidth" fallback:@460.0] doubleValue]));
     self.cardScale = MAX(0.7, MIN(1.6, [[self valueForKey:@"CardScale" fallback:@1.0] doubleValue]));
@@ -75,7 +77,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cardOpacity = MAX(0.05, MIN(1.0, [[self valueForKey:@"CardOpacity" fallback:@0.32] doubleValue]));
     self.cardCornerRadius = MAX(0.0, MIN(48.0,
                             [[self valueForKey:@"CardCornerRadius" fallback:@34.0] doubleValue]));
-    self.cornerStyle = MAX(0, MIN(3, [[self valueForKey:@"CornerStyle" fallback:@0] integerValue]));
+    self.cornerStyle = 0;
     self.backgroundMode = MAX(0, MIN(2, [[self valueForKey:@"BackgroundMode" fallback:@1] integerValue]));
 }
 

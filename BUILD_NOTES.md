@@ -1,3 +1,40 @@
+# 1.1-84 控制卡与光感改版
+
+## 交互
+- **长按卡片**：媒体卡 ⇄ 控制卡（亮度 / 音量）切换，交叉淡化 + 高度弹簧过渡。
+- **上滑回收**：收起态上滑直接移除卡片；展开态上滑先收回两行，再上滑才移除。回收时 heavy 震动 + 系统 1520 触感。
+- **下拉**：仍用于展开播放控制；控制卡上不响应下拉（避免与上滑冲突）。
+
+## 视觉
+- 专辑封面默认圆形，带发丝描边。
+- 播放按钮去掉底色与描边，只留白色 SF Symbol（18pt semibold）。
+- 进度条换成 `PGGlowProgressView`：渐变填充 + 2.6s 循环扫光 + 发光圆点，拖动时逐格 selection 触感。
+- 卡片改为光感材质：顶部柔光、7.4s 斜向扫光、底部反光，叠在毛玻璃与自定义底色之上。
+- 电池图标按电量分档（battery.0/25/50/75/100，iOS 16 用 *percent 命名），充电固定带闪电；不再依赖开关。
+
+## 设置
+- 顺序：启动插件 → 时间格式（24/12 小时）→ 卡片宽度 / 高度 / 文字大小 / 文字粗细 / 透明度 / 模糊度 / 卡片圆角 → 卡片背景颜色。
+- 每个滑块右上角常显数值（pt 或 %），不再有底部说明；圆角“收起胶囊”样式移除。
+- 新增 `CardBackgroundColor`（hex），透明度滑杆控制其上实色比例。
+
+## 新增文件
+- `PGGlowProgressView.h/.m`、`PGControlDeckView.h/.m`；`Makefile` 增加 `MediaPlayer` 框架。
+
+---
+
+# 1.1-83 手势与命名调整
+
+- **展开改为下拉卡片**：在卡片任意空白处向下拖动，卡片高度实时跟手增长，进度条与播放控制随高度淡入 / 从下缘滑出；松手按“进度 + 速度”吸附到展开或收起，宿主与卡片使用同一条弹簧曲线（0.36s / damping 0.86），不再有长按触发的跳变。展开后向上推回即可收起。
+- **上滑回收改为长按回收**：移除 `UISwipeGestureRecognizer`；长按卡片 0.75s（可配置震动反馈）执行缩放 + 淡出回收，替代原来的上滑关闭。
+- 拖动过程中宿主的高度重排（0.5s 方向定时器 / 设置刷新）会跳过，避免把跟手的高度抢回去。
+- 播放控制（上一首/播放/下一首、进度条、时间）在拖动中按进度分段淡入，半高时不会与曲目行重叠；收起态仍是固定两行（时间-电量-温度-CPU + 封面/曲目）。
+- 插件名称改为 **Ntonia-游戏卡片**，`control` 与设置入口同步；设置页移除已失效的“长按显示播放控制”开关，说明文案改为“下拉展开 / 上推收起 / 长按回收”。
+- 介绍文案更新为：方便游戏时无需下拉完通知中心即可查看（时间-电量-电池温度-CPU使用率）等各种消息，播放歌曲可以方便切歌跟调整进度条。
+
+> 说明：本机（Linux + clang 18 + lld）交叉编译产物只有 arm64 切片；`make package` 在 macOS Actions 上仍会产出 arm64 + arm64e 通用包。arm64 切片可在 arm64e 设备上运行，但正式发布建议用仓库自带 workflow 重新构建。
+
+---
+
 # 1.1-65 capsule gesture and orientation revision
 
 - Add a no-op tap shield. Parent SpringBoard tap recognizers wait for the shield/long-press so tapping card content does not collapse the panel; Control Center swipe/pan recognizers are untouched.
