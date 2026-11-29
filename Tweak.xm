@@ -13,37 +13,31 @@
 extern "C" void PGDebugLog(NSString *format, ...);
 
 /// 当前前台应用的 bundle id。
-/// 主路径：SpringBoard 单例的 _accessibilityFrontMostApplication（iOS 16 实测可用）；
-/// 备用：SpringBoardServices 的 SBSCopyFrontmostApplicationDisplayIdentifier。
-/// 回桌面时两者都可能返回 nil —— 调用方用“连续取不到”来判定。
-static NSString *PGFrontmostAppIdentifier(void) {
+/// 只用 LSApplicationWorkspace —— 它在 SpringBoard 进程里是纯本地对象查询：
+///   * 之前用过的 SpringBoard._accessibilityFrontMostApplication 会走辅助功能服务，
+///     游戏前后台切换时经常整段阻塞，SpringBoard 主线程被卡住 = 桌面完全冻住；
+///   * SpringBoardServices 的 SBSCopyFrontmostApplicationDisplayIdentifier 在这台机器上
+///     会把 0x10000003 这种非指针值当 CFString 返回，ARC retain 直接崩进安全模式。
+/// 两条老路都已永久弃用，且查询一律放到后台队列，绝不占用主线程。
+static NSString *PGFrontmostBundleIdentifier(void) {
     @try {
-        Class springBoardClass = NSClassFromString(@"SpringBoard");
-        if (springBoardClass && [springBoardClass respondsToSelector:@selector(sharedApplication)]) {
-            id springBoard = ((id (*)(id, SEL))objc_msgSend)(springBoardClass, @selector(sharedApplication));
-            SEL frontSelector = NSSelectorFromString(@"_accessibilityFrontMostApplication");
-            if (springBoard && [springBoard respondsToSelector:frontSelector]) {
-                id application = ((id (*)(id, SEL))objc_msgSend)(springBoard, frontSelector);
-                if (application && [application respondsToSelector:@selector(bundleIdentifier)]) {
-                    NSString *identifier = ((id (*)(id, SEL))objc_msgSend)(application, @selector(bundleIdentifier));
-                    if (identifier.length) return identifier;
-                }
-            }
-        }
-    } @catch (__unused NSException *exception) { }
-
-    typedef CFStringRef (*PGFrontmostFunction)(void);
-    static PGFrontmostFunction function;
-    static BOOL lookedUp = NO;
-    if (!lookedUp) {
-        lookedUp = YES;
-        function = (PGFrontmostFunction)dlsym(RTLD_DEFAULT, "SBSCopyFrontmostApplicationDisplayIdentifier");
+        Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+        if (!workspaceClass) return nil;
+        SEL defaultSelector = @selector(defaultWorkspace);
+        if (![workspaceClass respondsToSelector:defaultSelector]) return nil;
+        id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSelector);
+        if (!workspace) return nil;
+        SEL frontSelector = @selector(frontmostApplication);
+        if (![workspace respondsToSelector:frontSelector]) return nil;
+        id application = ((id (*)(id, SEL))objc_msgSend)(workspace, frontSelector);
+        if (!application || ![application respondsToSelector:@selector(bundleIdentifier)]) return nil;
+        id identifier = ((id (*)(id, SEL))objc_msgSend)(application, @selector(bundleIdentifier));
+        return [identifier isKindOfClass:NSString.class] ? identifier : nil;
+    } @catch (__unused NSException *exception) {
+        return nil;
     }
-    if (!function) return nil;
-    CFStringRef value = function();
-    if (!value) return nil;
-    return CFBridgingRelease(value);
 }
+
 static NSString *const PGLogPath = @"/var/mobile/Media/PerfectGrabber.log";
 static NSLock *PGLogLock;
 
@@ -206,9 +200,13 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 @property (nonatomic, assign) BOOL presented;
 @property (nonatomic, strong) NSTimer *orientationVisibilityTimer;
 @property (nonatomic, assign) BOOL isLandscapeVisible;
-/// 弹出卡片时的前台应用，用于检测“切到桌面/别的 App”。
+/// 前台应用：只在持久浮层阶段用来判断“是否已经离开游戏”。
 @property (nonatomic, copy) NSString *frontmostApp;
 @property (nonatomic, assign) NSInteger frontmostMissCount;
+@property (nonatomic, assign) BOOL frontmostPending;
+@property (nonatomic, assign) BOOL frontmostStalled;
+@property (nonatomic, assign) CFTimeInterval overlayStartTime;
+@property (nonatomic, assign) BOOL hideScheduled;
 + (instancetype)shared;
 - (void)presentFromHost:(UIView *)host chevron:(UIView *)chevron grabber:(id)grabber;
 - (void)keepAfterPanelDismiss;
@@ -219,6 +217,10 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 - (void)suppressNativeVisualsInView:(UIView *)view root:(BOOL)isRoot;
 - (void)restoreNativeVisuals;
 - (void)updateOrientationVisibility;
+- (void)pgScheduleFrontmostCheck;
+- (void)pgApplyFrontmostIdentifier:(NSString *)identifier;
+- (void)requestHide;
+- (void)pgTeardown;
 - (BOOL)isLandscapeForWindow:(UIWindow *)window;
 - (void)setCardFrame:(CGRect)frame inHost:(UIView *)host;
 @end
@@ -261,28 +263,9 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     // remain stale during the game-to-home handoff.
     UIWindow *window = self.panelWindow ?: self.overlayWindow;
     if (!self.card || !self.container || !window) return;
-    // 常驻浮层阶段：前台应用一旦变化（回桌面 / 切到别的 App）立刻关闭卡片，避免冲突。
-    if (self.isOverlayActive) {
-        NSString *current = PGFrontmostAppIdentifier();
-        if (current.length) {
-            self.frontmostMissCount = 0;
-            if (!self.frontmostApp.length) self.frontmostApp = current;
-            else if (![current isEqualToString:self.frontmostApp] ||
-                     [current isEqualToString:@"com.apple.springboard"]) {
-                PGDebugLog(@"[PG] frontmost changed %@ -> %@，自动关闭卡片", self.frontmostApp, current);
-                [self hide];
-                return;
-            }
-        } else if (self.frontmostApp.length) {
-            // 连续两次（约 1 秒）读不到前台应用，按“已回桌面”处理。
-            self.frontmostMissCount += 1;
-            if (self.frontmostMissCount >= 2) {
-                PGDebugLog(@"[PG] frontmost unavailable，自动关闭卡片");
-                [self hide];
-                return;
-            }
-        }
-    }
+    // 常驻浮层阶段：前台应用一旦变化（回桌面 / 切到别的 App）就关闭卡片，避免冲突。
+    // 查询全部丢到后台队列，主线程只负责应用结果，任何一次卡顿都不会冻住桌面。
+    if (self.isOverlayActive) [self pgScheduleFrontmostCheck];
     self.isLandscapeVisible = [self isLandscapeForWindow:window];
     if (!self.isLandscapeVisible) {
         self.card.hidden = YES;
@@ -300,6 +283,79 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         [self.panelParent bringSubviewToFront:self.container];
     }
     [self applyLayoutAnimated:NO];
+}
+
+#pragma mark - 离开游戏自动关闭
+
+- (void)pgScheduleFrontmostCheck {
+    if (!self.isOverlayActive || self.frontmostPending || self.frontmostStalled) return;
+    // 刚接管的一两秒系统还在切场景，先不判断，避免误杀。
+    if (self.overlayStartTime > 0.0 && CACurrentMediaTime() - self.overlayStartTime < 2.0) return;
+    self.frontmostPending = YES;
+    __weak typeof(self) weak = self;
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.netskao.perfectgrabber.frontmost", DISPATCH_QUEUE_SERIAL);
+    });
+    dispatch_async(queue, ^{
+        NSString *identifier = PGFrontmostBundleIdentifier();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PGNativeCardHost *host = weak;
+            if (!host) return;
+            host.frontmostPending = NO;
+            [host pgApplyFrontmostIdentifier:identifier];
+        });
+    });
+    // 守卫：1.5 秒还没回来就说明这个查询在当前系统状态下会卡死，
+    // 永久停掉轮询（只保留通知/手势路径），绝不重复把系统拖进卡顿。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PGNativeCardHost *host = weak;
+        if (host && host.frontmostPending) {
+            host.frontmostPending = NO;
+            host.frontmostStalled = YES;
+            PGDebugLog(@"[PG] 前台应用查询超时，已停止轮询");
+        }
+    });
+}
+
+- (void)pgApplyFrontmostIdentifier:(NSString *)identifier {
+    if (!self.isOverlayActive || !self.card) return;
+    // 空值或 SpringBoard 本身 = 已经回到桌面（或系统正在切场景）。
+    BOOL home = identifier.length == 0 || [identifier isEqualToString:@"com.apple.springboard"];
+    if (!home) {
+        if (self.frontmostApp.length && ![identifier isEqualToString:self.frontmostApp]) {
+            // 连续两次读到另一个 App 才算切走，避免切场景瞬间的抖动误杀。
+            self.frontmostMissCount += 1;
+            if (self.frontmostMissCount >= 2) {
+                PGDebugLog(@"[PG] 前台应用 %@ -> %@，自动关闭卡片", self.frontmostApp, identifier);
+                [self requestHide];
+            }
+            return;
+        }
+        self.frontmostMissCount = 0;
+        self.frontmostApp = identifier;
+        return;
+    }
+    if (!self.frontmostApp.length) return;   // 还没抓到具体 App，不做判断
+    self.frontmostMissCount += 1;
+    if (self.frontmostMissCount >= 3) {
+        PGDebugLog(@"[PG] 已回到桌面，自动关闭卡片");
+        [self requestHide];
+    }
+}
+
+/// 隐藏卡片统一走这里：延后一拍执行，避免在定时器/布局回调里重入拆视图树。
+- (void)requestHide {
+    if (self.hideScheduled) return;
+    self.hideScheduled = YES;
+    __weak typeof(self) weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        PGNativeCardHost *host = weak;
+        if (!host) return;
+        host.hideScheduled = NO;
+        [host hide];
+    });
 }
 
 - (BOOL)isLandscapeForWindow:(UIWindow *)window {
@@ -721,9 +777,10 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         }
     }
     [self attachToWindow:window];
-    self.frontmostApp = PGFrontmostAppIdentifier();
+    // 不在这里同步查前台应用（会挡住主线程）；等持久浮层接管后由后台轮询惰性记录。
+    self.frontmostApp = nil;
     self.frontmostMissCount = 0;
-    PGDebugLog(@"[PG] present over app: %@", self.frontmostApp ?: @"(unknown)");
+    self.overlayStartTime = 0.0;
     // Parent tongue tap must wait for the no-op shield and hold recognizer;
     // do not interfere with Control Center's pan-to-dismiss recognizers.
     for(UIView *view=host;view&&view!=window;view=view.superview){
@@ -772,8 +829,9 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         [self.panelParent addSubview:self.container];
     }
     self.overlayWindow.cardContainer = self.container;
-    if (!self.frontmostApp.length) self.frontmostApp = PGFrontmostAppIdentifier();
+    self.frontmostApp = nil;
     self.frontmostMissCount = 0;
+    self.overlayStartTime = CACurrentMediaTime();
     [self.panelParent bringSubviewToFront:self.container];
     [self applyLayoutAnimated:NO];
     PGDebugLog(@"[PG] card transferred to persistent game overlay");
@@ -803,6 +861,20 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 }
 
 - (void)hide {
+    // 已经拆干净就不再重复拆：重复 removeFromSuperview / 改窗口 hidden 在切场景时最容易炸。
+    if (!self.card && !self.container && !self.overlayWindow) {
+        [self.orientationVisibilityTimer invalidate];
+        self.orientationVisibilityTimer = nil;
+        return;
+    }
+    @try {
+        [self pgTeardown];
+    } @catch (__unused NSException *exception) {
+        PGDebugLog(@"[PG] hide 异常: %@", exception.reason);
+    }
+}
+
+- (void)pgTeardown {
     [self.orientationVisibilityTimer invalidate];self.orientationVisibilityTimer=nil;self.isLandscapeVisible=NO;
     if (self.overlayWindow) {
         self.overlayWindow.cardContainer = nil;
@@ -825,8 +897,11 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.panelWindow = nil;
     self.panelParent = nil;
     self.presented = NO;
+    self.isOverlayActive = NO;
     self.frontmostApp = nil;
     self.frontmostMissCount = 0;
+    self.frontmostPending = NO;
+    self.overlayStartTime = 0.0;
     PGDebugLog(@"[PG] hide embedded card");
 }
 

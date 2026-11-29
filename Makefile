@@ -6,14 +6,14 @@ INSTALL_TARGET_PROCESSES = SpringBoard Preferences
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = PerfectGrabber
-PerfectGrabber_FILES = Tweak.xm PerfectGrabberPreferences.m PGGrabberOverlayView.m PGGlowProgressView.m PGControlDeckView.m PGQuickPanel.m PGNowPlaying.m PGHardwareMetrics.m
+PerfectGrabber_FILES = Tweak.xm PerfectGrabberPreferences.m PGGrabberOverlayView.m PGGlowProgressView.m PGControlDeckView.m PGQuickPanel.m PGSliderBar.m PGNowPlaying.m PGHardwareMetrics.m
 PerfectGrabber_CFLAGS = -fobjc-arc
 # MediaRemote 走 dlopen/dlsym 运行时加载，不写进 FRAMEWORKS（SDK 里没有它的 stub）。
 # IOKit 提供电池温度；MediaPlayer 提供 MPVolumeView 控制媒体音量。
-PerfectGrabber_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore AudioToolbox IOKit MediaPlayer CydiaSubstrate
+PerfectGrabber_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore AudioToolbox IOKit MediaPlayer Metal CydiaSubstrate
 
 BUNDLE_NAME = PerfectGrabberSettings
-PerfectGrabberSettings_FILES = prefs/PerfectGrabberSettingsController.m
+PerfectGrabberSettings_FILES = prefs/PerfectGrabberSettingsController.m prefs/PGSliderCell.m PGSliderBar.m
 PerfectGrabberSettings_INSTALL_PATH = /Library/PreferenceBundles
 PerfectGrabberSettings_FRAMEWORKS = Foundation UIKit
 # -fno-autolink 必须有：#import <Preferences/PSListController.h> 会让 clang modules 自动
@@ -21,7 +21,7 @@ PerfectGrabberSettings_FRAMEWORKS = Foundation UIKit
 # ld 直接报 "Could not find or use auto-linked framework 'Preferences'"。
 # 关掉 autolink 后这些符号在设备上由 Preferences.framework 运行时提供（bundle 默认
 # -undefined dynamic_lookup）。Foundation/UIKit 已显式写在 _FRAMEWORKS 里，不受影响。
-PerfectGrabberSettings_CFLAGS = -fobjc-arc -fno-autolink
+PerfectGrabberSettings_CFLAGS = -fobjc-arc -fno-autolink -I$(THEOS_PROJECT_DIR)
 # PSListController / PSSpecifier / PS*Key 这些符号设备上由 Preferences.framework 提供，
 # 链接期必须放行未定义符号，否则 ld 报 Undefined symbols。
 PerfectGrabberSettings_LDFLAGS = -undefined dynamic_lookup

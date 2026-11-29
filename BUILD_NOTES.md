@@ -258,3 +258,12 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - 设置页圆角模式、质感、背景色三行按钮统一为点击式。
 - 双指长按卡片弹出「快速调节」面板：卡片宽度/高度/文字大小/粗细/透明度/模糊度/圆角七个滑块内嵌，面板打开时卡片自动长高，关闭恢复；面板打开期间禁用卡片手势避免误触。
 - 新增 PGQuickPanel.h/.m。
+
+## 1.1-88（2026-11-30）
+- 滑块全面改成参考图的胶囊样式（− / 细轨道 / 大圆点带投影 / + / 右侧数值）：新增 PGSliderBar，快速调节面板与设置页共用同一实现；设置页改用自定义 PGSliderCell（透明 cell + 66pt 行高），不再依赖 PSSliderCell。
+- 卡片流光改为"色标动画"：光层与卡片同宽同高，渐变里的三个色标从 -1 走到 2，任意卡片宽度都能从最左完整扫到最右（之前移动的是图层位置，拉宽后动画仍按旧宽度计算，所以扫不完整）。
+- 卡片高度范围改为 20%–200%（设置页、快速面板、偏好读取、布局钳制同步）。
+- 播放控制按钮改为紧贴进度条/时间行下方，卡片高度调大时空余留在底部，不再把按钮越推越远。
+- 进度条换成 GPU 流体着色器（Metal + 运行时编译 MSL：FBM 噪声平流 + 流动光带 + 边缘柔光 + 发光把手），Metal 不可用或编译失败时自动回退原 CA 动效。
+- 修复展开态回桌面卡死：彻底移除 SpringBoard._accessibilityFrontMostApplication 与 SBSCopyFrontmostApplicationDisplayIdentifier（前者会阻塞辅助功能服务把 SpringBoard 主线程钉死 → 桌面冻住，后者在此机型会把 0x10000003 当 CFString 返回 → 崩安全模式），前台判断改走 LSApplicationWorkspace 且只在后台队列执行，1.5s 超时即永久停用轮询；隐藏卡片统一 requestHide 延后一拍执行，避免在回调里重入拆视图树。
+- 快速调节面板临时高度 360→420pt。

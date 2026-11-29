@@ -1,4 +1,5 @@
 #import "PGQuickPanel.h"
+#import "PGSliderBar.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSString *const PGQuickDomain = @"com.netskao.perfectgrabber";
@@ -43,8 +44,7 @@ static void PGQuickWrite(NSString *key, double value) {
 @property (nonatomic, assign) double fallback;
 @property (nonatomic, assign) BOOL percent;
 @property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *valueLabel;
-@property (nonatomic, strong) UISlider *slider;
+@property (nonatomic, strong) PGSliderBar *bar;
 @end
 
 @implementation PGQuickRow
@@ -109,7 +109,7 @@ static void PGQuickWrite(NSString *key, double value) {
 - (void)buildRows {
     NSArray<NSDictionary *> *definitions = @[
         @{@"key":@"CardWidth", @"title":@"卡片宽度", @"min":@240.0, @"max":@900.0, @"fallback":@460.0, @"percent":@NO},
-        @{@"key":@"CardHeightScale", @"title":@"卡片高度", @"min":@0.6, @"max":@2.2, @"fallback":@1.0, @"percent":@YES},
+        @{@"key":@"CardHeightScale", @"title":@"卡片高度", @"min":@0.2, @"max":@2.0, @"fallback":@1.0, @"percent":@YES},
         @{@"key":@"FontSize", @"title":@"文字大小", @"min":@9.0, @"max":@50.0, @"fallback":@15.0, @"percent":@NO},
         @{@"key":@"FontWeight", @"title":@"文字粗细", @"min":@0.0, @"max":@1.0, @"fallback":@0.6, @"percent":@YES},
         @{@"key":@"CardOpacity", @"title":@"透明度", @"min":@0.05, @"max":@1.0, @"fallback":@0.32, @"percent":@YES},
@@ -128,24 +128,19 @@ static void PGQuickWrite(NSString *key, double value) {
 
         row.titleLabel = [UILabel new];
         row.titleLabel.text = row.title;
-        row.titleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.92];
+        row.titleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.72];
         [self.scrollView addSubview:row.titleLabel];
 
-        row.valueLabel = [UILabel new];
-        row.valueLabel.textAlignment = NSTextAlignmentRight;
-        row.valueLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
-        [self.scrollView addSubview:row.valueLabel];
-
-        row.slider = [UISlider new];
-        row.slider.minimumValue = (float)row.minimum;
-        row.slider.maximumValue = (float)row.maximum;
-        row.slider.minimumTrackTintColor = [UIColor colorWithWhite:1.0 alpha:0.92];
-        row.slider.maximumTrackTintColor = [UIColor colorWithWhite:1.0 alpha:0.22];
-        row.slider.thumbTintColor = UIColor.whiteColor;
-        row.slider.continuous = YES;
-        row.slider.tag = (NSInteger)self.rows.count;
-        [row.slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
-        [self.scrollView addSubview:row.slider];
+        row.bar = [PGSliderBar new];
+        row.bar.darkStyle = YES;
+        row.bar.showsPercent = row.percent;
+        row.bar.minimumValue = row.minimum;
+        row.bar.maximumValue = row.maximum;
+        __block NSString *rowKey = [row.key copy];
+        row.bar.onValueChanged = ^(double value) {
+            PGQuickWrite(rowKey, value);
+        };
+        [self.scrollView addSubview:row.bar];
 
         [self.rows addObject:row];
     }
@@ -153,19 +148,14 @@ static void PGQuickWrite(NSString *key, double value) {
 
 - (void)applyTextColor:(UIColor *)color scale:(CGFloat)scale {
     UIColor *textColor = color ?: UIColor.whiteColor;
-    self.contentScale = MAX(0.85, MIN(1.6, scale));
-    CGFloat titleSize = 11.0 * self.contentScale;
-    CGFloat valueSize = 11.0 * self.contentScale;
+    self.contentScale = MAX(0.85, MIN(1.4, scale));
     self.headerLabel.font = [UIFont systemFontOfSize:12.0 * self.contentScale weight:UIFontWeightSemibold];
     self.headerLabel.textColor = textColor;
     self.closeButton.tintColor = [textColor colorWithAlphaComponent:0.85];
     for (PGQuickRow *row in self.rows) {
-        row.titleLabel.font = [UIFont systemFontOfSize:titleSize weight:UIFontWeightSemibold];
-        row.titleLabel.textColor = [textColor colorWithAlphaComponent:0.92];
-        row.valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:valueSize weight:UIFontWeightMedium];
-        row.valueLabel.textColor = [textColor colorWithAlphaComponent:0.85];
-        row.slider.minimumTrackTintColor = [textColor colorWithAlphaComponent:0.92];
-        row.slider.maximumTrackTintColor = [textColor colorWithAlphaComponent:0.22];
+        row.titleLabel.font = [UIFont systemFontOfSize:11.0 * self.contentScale weight:UIFontWeightSemibold];
+        row.titleLabel.textColor = [textColor colorWithAlphaComponent:0.72];
+        row.bar.contentScale = self.contentScale;
     }
     [self setNeedsLayout];
 }
@@ -174,26 +164,8 @@ static void PGQuickWrite(NSString *key, double value) {
     for (PGQuickRow *row in self.rows) {
         double value = PGQuickRead(row.key, row.fallback);
         value = MIN(row.maximum, MAX(row.minimum, value));
-        row.slider.value = (float)value;
-        [self updateValueLabelForRow:row];
+        [row.bar setValue:value animated:NO];
     }
-}
-
-- (NSString *)valueTextForRow:(PGQuickRow *)row {
-    double value = row.slider.value;
-    if (row.percent) return [NSString stringWithFormat:@"%.0f%%", value * 100.0];
-    return [NSString stringWithFormat:@"%.0f pt", value];
-}
-
-- (void)updateValueLabelForRow:(PGQuickRow *)row {
-    row.valueLabel.text = [self valueTextForRow:row];
-}
-
-- (void)sliderChanged:(UISlider *)slider {
-    if (slider.tag < 0 || slider.tag >= (NSInteger)self.rows.count) return;
-    PGQuickRow *row = self.rows[(NSUInteger)slider.tag];
-    [self updateValueLabelForRow:row];
-    PGQuickWrite(row.key, (double)slider.value);
 }
 
 - (void)closeTapped {
@@ -209,22 +181,22 @@ static void PGQuickWrite(NSString *key, double value) {
     self.blurView.frame = self.bounds;
     self.tintView.frame = self.bounds;
 
-    CGFloat pad = 12.0 * scale;
+    CGFloat pad = 10.0 * scale;
     CGFloat headerHeight = 26.0 * scale;
-    self.headerLabel.frame = CGRectMake(pad, 6.0 * scale, MAX(0.0, width - pad * 2.0 - 30.0 * scale), headerHeight);
+    self.headerLabel.frame = CGRectMake(pad + 2.0, 6.0 * scale, MAX(0.0, width - pad * 2.0 - 30.0 * scale), headerHeight);
     self.closeButton.frame = CGRectMake(width - pad - 24.0 * scale, 6.0 * scale, 24.0 * scale, 24.0 * scale);
 
-    CGFloat scrollY = 6.0 * scale + headerHeight + 4.0 * scale;
+    CGFloat scrollY = 6.0 * scale + headerHeight + 2.0 * scale;
     self.scrollView.frame = CGRectMake(0.0, scrollY, width, MAX(0.0, height - scrollY - 6.0 * scale));
 
-    CGFloat rowHeight = 48.0 * scale;
+    CGFloat titleHeight = 14.0 * scale;
+    CGFloat barHeight = 46.0 * scale;
     CGFloat rowWidth = MAX(0.0, width - pad * 2.0);
     CGFloat y = 2.0 * scale;
     for (PGQuickRow *row in self.rows) {
-        row.titleLabel.frame = CGRectMake(pad, y, rowWidth * 0.6, 16.0 * scale);
-        row.valueLabel.frame = CGRectMake(pad + rowWidth * 0.6, y, rowWidth * 0.4, 16.0 * scale);
-        row.slider.frame = CGRectMake(pad, y + 17.0 * scale, rowWidth, 26.0 * scale);
-        y += rowHeight;
+        row.titleLabel.frame = CGRectMake(pad + 2.0, y, rowWidth, titleHeight);
+        row.bar.frame = CGRectMake(pad, y + titleHeight + 3.0 * scale, rowWidth, barHeight);
+        y += titleHeight + 3.0 * scale + barHeight + 8.0 * scale;
     }
     self.scrollView.contentSize = CGSizeMake(width, MAX(CGRectGetHeight(self.scrollView.bounds), y + 4.0 * scale));
 }

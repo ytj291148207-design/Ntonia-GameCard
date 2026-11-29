@@ -1,8 +1,207 @@
 #import "PGGlowProgressView.h"
 #import <QuartzCore/QuartzCore.h>
+#import <Metal/Metal.h>
+#import <math.h>
+#import <string.h>
+
+extern void PGDebugLog(NSString *format, ...);
 
 static const CGFloat PGGlowTrackHeight = 5.0;
 static const CGFloat PGGlowThumbSize = 13.0;
+
+#pragma mark - GPU 流体着色器
+
+/// 运行时编译的 MSL：轨道 + 流体填充 + 光带 + 把手，一次 pass 画完。
+/// 这就是 GLSL 那套流体噪声搬到 Metal 上的等价实现（iOS 上 WebGL 不可用，Metal 才是原生 GPU 管线）。
+static NSString *const PGFluidShaderSource =
+    @"#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct PGUniforms { float2 size; float progress; float time; float scale; };\n"
+    "struct PGVertexOut { float4 position [[position]]; float2 uv; };\n"
+    "static float pgHash(float2 p) {\n"
+    "    p = fract(p * float2(127.1f, 311.7f));\n"
+    "    p += dot(p, p + 34.56f);\n"
+    "    return fract(p.x * p.y);\n"
+    "}\n"
+    "static float pgNoise(float2 p) {\n"
+    "    float2 i = floor(p);\n"
+    "    float2 f = fract(p);\n"
+    "    float2 u = f * f * (3.0f - 2.0f * f);\n"
+    "    float a = pgHash(i);\n"
+    "    float b = pgHash(i + float2(1.0f, 0.0f));\n"
+    "    float c = pgHash(i + float2(0.0f, 1.0f));\n"
+    "    float d = pgHash(i + float2(1.0f, 1.0f));\n"
+    "    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);\n"
+    "}\n"
+    "static float pgFbm(float2 p) {\n"
+    "    float value = 0.0f;\n"
+    "    float amplitude = 0.55f;\n"
+    "    for (int i = 0; i < 4; ++i) {\n"
+    "        value += amplitude * pgNoise(p);\n"
+    "        p = p * 2.03f + float2(9.7f, 5.3f);\n"
+    "        amplitude *= 0.5f;\n"
+    "    }\n"
+    "    return value;\n"
+    "}\n"
+    "vertex PGVertexOut pgFluidVertex(uint vid [[vertex_id]]) {\n"
+    "    float2 corners[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };\n"
+    "    PGVertexOut out;\n"
+    "    float2 p = corners[vid];\n"
+    "    out.position = float4(p, 0.0f, 1.0f);\n"
+    "    out.uv = p * 0.5f + 0.5f;\n"
+    "    return out;\n"
+    "}\n"
+    "fragment float4 pgFluidFragment(PGVertexOut in [[stage_in]], constant PGUniforms &u [[buffer(0)]]) {\n"
+    "    float w = max(u.size.x, 1.0f);\n"
+    "    float h = max(u.size.y, 1.0f);\n"
+    "    float2 p = float2(in.uv.x * w, (1.0f - in.uv.y) * h);\n"
+    "    float trackH = min(h * 0.44f, 7.0f);\n"
+    "    float trackY = h * 0.5f;\n"
+    "    float radius = trackH * 0.5f;\n"
+    "    float2 halfSize = float2(w * 0.5f, trackH * 0.5f);\n"
+    "    float2 d = abs(p - float2(w * 0.5f, trackY)) - (halfSize - radius);\n"
+    "    float sd = length(max(d, 0.0f)) + min(max(d.x, d.y), 0.0f) - radius;\n"
+    "    float trackMask = 1.0f - smoothstep(-0.6f, 0.6f, sd);\n"
+    "    float n1 = pgFbm(float2(p.x * 0.026f - u.time * 0.85f, (p.y - trackY) * 0.55f + u.time * 0.18f));\n"
+    "    float n2 = pgFbm(float2(p.x * 0.062f - u.time * 1.65f, (p.y - trackY) * 1.05f - u.time * 0.30f));\n"
+    "    float flow = clamp(n1 * 0.62f + n2 * 0.55f, 0.0f, 1.0f);\n"
+    "    float band = pow(0.5f + 0.5f * sin(p.x * 0.05f - u.time * 3.6f + flow * 6.0f), 3.0f);\n"
+    "    float3 deep = float3(0.05f, 0.42f, 0.95f);\n"
+    "    float3 aqua = float3(0.42f, 0.90f, 1.0f);\n"
+    "    float3 white = float3(1.0f);\n"
+    "    float3 fill = mix(deep, aqua, smoothstep(0.15f, 0.75f, flow));\n"
+    "    fill = mix(fill, white, smoothstep(0.72f, 1.0f, flow * 0.85f + band * 0.35f));\n"
+    "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
+    "    float edge = progress * w + (flow - 0.5f) * 3.0f;\n"
+    "    float fillMask = (1.0f - smoothstep(edge - 1.0f, edge + 1.0f, p.x)) * step(0.0005f, progress);\n"
+    "    float3 color = float3(0.92f) * 0.22f;\n"
+    "    float alpha = 0.22f * trackMask;\n"
+    "    float fa = fillMask * trackMask;\n"
+    "    color = mix(color, fill, fa);\n"
+    "    alpha = mix(alpha, 1.0f, fa);\n"
+    "    color += white * band * fa * 0.55f;\n"
+    "    float halo = (1.0f - smoothstep(0.0f, trackH * 1.4f, abs(p.y - trackY) - trackH * 0.5f)) * (1.0f - trackMask);\n"
+    "    color += float3(0.35f, 0.72f, 1.0f) * halo * fillMask * 0.22f;\n"
+    "    alpha = max(alpha, halo * fillMask * 0.22f);\n"
+    "    float knobR = min(h * 0.42f, trackH * 2.2f);\n"
+    "    float2 knobP = float2(clamp(progress * w, knobR, max(knobR, w - knobR)), trackY);\n"
+    "    float knobD = length(p - knobP) - knobR;\n"
+    "    float knob = (1.0f - smoothstep(-0.7f, 0.7f, knobD)) * step(0.0005f, progress);\n"
+    "    float glow = (1.0f - smoothstep(0.0f, knobR * 2.4f, length(p - knobP))) * step(0.0005f, progress);\n"
+    "    color = mix(color, white, knob);\n"
+    "    alpha = mix(alpha, 1.0f, knob);\n"
+    "    color += float3(0.55f, 0.9f, 1.0f) * glow * 0.35f * (1.0f - knob);\n"
+    "    alpha = max(alpha, glow * 0.30f);\n"
+    "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
+    "    return float4(clamp(color, 0.0f, 1.0f) * alpha, alpha);\n"
+    "}\n";
+
+typedef struct {
+    float sizeX;
+    float sizeY;
+    float progress;
+    float time;
+    float scale;
+    float padding[3];
+} PGFluidUniforms;
+
+@interface PGFluidRenderer : NSObject
+@property (nonatomic, assign) BOOL ready;
+@property (nonatomic, assign) BOOL preparing;
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, strong) id<MTLCommandQueue> queue;
+@property (nonatomic, strong) id<MTLRenderPipelineState> pipeline;
++ (instancetype)sharedRenderer;
+- (void)prepareInBackground;
+- (void)renderInLayer:(CAMetalLayer *)layer progress:(float)progress time:(double)time;
+@end
+
+@implementation PGFluidRenderer
+
++ (instancetype)sharedRenderer {
+    static PGFluidRenderer *renderer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ renderer = [self new]; });
+    return renderer;
+}
+
+- (void)prepareInBackground {
+    if (self.ready || self.preparing) return;
+    self.preparing = YES;
+    __weak typeof(self) weak = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [weak buildPipeline];
+    });
+}
+
+- (void)buildPipeline {
+    @try {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device) { PGDebugLog(@"[PG] Metal 不可用，进度条回退 CA 动效"); return; }
+        NSError *error = nil;
+        id<MTLLibrary> library = [device newLibraryWithSource:PGFluidShaderSource options:nil error:&error];
+        if (!library) {
+            PGDebugLog(@"[PG] 流体着色器编译失败：%@", error.localizedDescription);
+            return;
+        }
+        MTLRenderPipelineDescriptor *descriptor = [MTLRenderPipelineDescriptor new];
+        descriptor.vertexFunction = [library newFunctionWithName:@"pgFluidVertex"];
+        descriptor.fragmentFunction = [library newFunctionWithName:@"pgFluidFragment"];
+        descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+        if (!pipeline) {
+            PGDebugLog(@"[PG] 流体管线创建失败：%@", error.localizedDescription);
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.device = device;
+            self.queue = [device newCommandQueue];
+            self.pipeline = pipeline;
+            self.ready = YES;
+            self.preparing = NO;
+            PGDebugLog(@"[PG] 流体进度条就绪（GPU 着色器）");
+        });
+    } @catch (__unused NSException *exception) {
+        self.preparing = NO;
+    }
+}
+
+- (void)renderInLayer:(CAMetalLayer *)layer progress:(float)progress time:(double)time {
+    if (!self.ready || !self.pipeline || !layer) return;
+    @autoreleasepool {
+        CGSize drawableSize = layer.drawableSize;
+        if (drawableSize.width < 1.0 || drawableSize.height < 1.0) return;
+        id<CAMetalDrawable> drawable = [layer nextDrawable];
+        if (!drawable) return;
+
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = drawable.texture;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+
+        id<MTLCommandBuffer> buffer = [self.queue commandBuffer];
+        id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
+        [encoder setRenderPipelineState:self.pipeline];
+
+        PGFluidUniforms uniforms;
+        memset(&uniforms, 0, sizeof(uniforms));
+        uniforms.sizeX = (float)CGRectGetWidth(layer.bounds);
+        uniforms.sizeY = (float)CGRectGetHeight(layer.bounds);
+        uniforms.progress = progress;
+        uniforms.time = (float)time;
+        uniforms.scale = (float)layer.contentsScale;
+        [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+        [buffer presentDrawable:drawable];
+        [buffer commit];
+    }
+}
+
+@end
+
+#pragma mark - 进度条
 
 @implementation PGGlowProgressView {
     CAGradientLayer *_trackLayer;
@@ -14,8 +213,12 @@ static const CGFloat PGGlowThumbSize = 13.0;
     CALayer *_thumbLayer;
     CALayer *_thumbHalo;
     CALayer *_trackContainer;
+    CAMetalLayer *_fluidLayer;
+    CADisplayLink *_displayLink;
+    double _startTime;
     BOOL _sheenRunning;
     BOOL _tracking;
+    BOOL _usingFluid;
     float _progress;
 }
 
@@ -26,6 +229,7 @@ static const CGFloat PGGlowThumbSize = 13.0;
     self.opaque = NO;
     self.userInteractionEnabled = YES;
 
+    // —— CA 版本：Metal 还没就绪（或不可用）时顶上，保证进度条永远有动效。
     _trackContainer = [CALayer layer];
     _trackContainer.masksToBounds = YES;
     [self.layer addSublayer:_trackContainer];
@@ -49,7 +253,6 @@ static const CGFloat PGGlowThumbSize = 13.0;
     _fillLayer.mask = _fillMask;
     [_trackContainer addSublayer:_fillLayer];
 
-    // 扫光带：比轨道高的柔光，横向循环平移，制造“流动”观感。
     _sheenLayer = [CAGradientLayer layer];
     _sheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
                            (id)[UIColor colorWithWhite:1.0 alpha:0.85].CGColor,
@@ -60,7 +263,6 @@ static const CGFloat PGGlowThumbSize = 13.0;
     _sheenLayer.compositingFilter = @"plusLighter";
     [_trackContainer addSublayer:_sheenLayer];
 
-    // 高速火花：只在已播放段内移动的一条窄亮带，比宽扫光更快更“闪”。
     _sparkLayer = [CAGradientLayer layer];
     _sparkLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
                            (id)[UIColor colorWithWhite:1.0 alpha:0.95].CGColor,
@@ -90,11 +292,14 @@ static const CGFloat PGGlowThumbSize = 13.0;
     _thumbLayer.shadowOffset = CGSizeZero;
     [self.layer addSublayer:_thumbLayer];
 
+    [[PGFluidRenderer sharedRenderer] prepareInBackground];
     [self setProgress:0.0 animated:NO];
     return self;
 }
 
 - (void)dealloc {
+    [_displayLink invalidate];
+    _displayLink = nil;
     [_sheenLayer removeAllAnimations];
 }
 
@@ -121,6 +326,81 @@ static const CGFloat PGGlowThumbSize = 13.0;
     }
 }
 
+#pragma mark - 流体层
+
+- (void)pgActivateFluidIfReady {
+    if (_usingFluid) return;
+    if (!PGFluidRenderer.sharedRenderer.ready) return;
+    _usingFluid = YES;
+
+    if (!_fluidLayer) {
+        CAMetalLayer *layer = [CAMetalLayer layer];
+        layer.device = PGFluidRenderer.sharedRenderer.device;
+        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        layer.framebufferOnly = YES;
+        layer.opaque = NO;
+        layer.backgroundColor = UIColor.clearColor.CGColor;
+        _fluidLayer = layer;
+        [self.layer addSublayer:layer];
+    }
+    _fluidLayer.hidden = NO;
+
+    // GPU 接管后关掉 CA 版本的所有动画，省电也避免两套动效叠加。
+    _trackContainer.hidden = YES;
+    _thumbLayer.hidden = YES;
+    _thumbHalo.hidden = YES;
+    [_sheenLayer removeAllAnimations];
+    [_sparkLayer removeAllAnimations];
+    [_fillLayer removeAllAnimations];
+    [_thumbHalo removeAllAnimations];
+    _sheenRunning = NO;
+
+    _startTime = CACurrentMediaTime();
+    [self pgStartDisplayLink];
+}
+
+- (void)pgStartDisplayLink {
+    if (_displayLink || !self.window) return;
+    _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(pgTick:)];
+    _displayLink.preferredFramesPerSecond = 30;
+    [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)pgStopDisplayLink {
+    [_displayLink invalidate];
+    _displayLink = nil;
+}
+
+- (void)pgTick:(CADisplayLink *)link {
+    if (!_usingFluid || !_fluidLayer || !self.window) return;
+    CGFloat scale = MAX(1.0, UIScreen.mainScreen.scale);
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    if (width < 2.0 || height < 2.0) return;
+    CGSize pixelSize = CGSizeMake(floor(width * scale), floor(height * scale));
+    if (!CGSizeEqualToSize(_fluidLayer.drawableSize, pixelSize)) {
+        _fluidLayer.drawableSize = pixelSize;
+    }
+    [[PGFluidRenderer sharedRenderer] renderInLayer:_fluidLayer
+                                          progress:_progress
+                                              time:CACurrentMediaTime() - _startTime];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) {
+        [self pgStopDisplayLink];
+        [_sheenLayer removeAllAnimations];
+        [_sparkLayer removeAllAnimations];
+        [_thumbHalo removeAllAnimations];
+        [_fillLayer removeAllAnimations];
+        _sheenRunning = NO;
+        return;
+    }
+    if (PGFluidRenderer.sharedRenderer.ready) [self pgActivateFluidIfReady];
+    [self setNeedsLayout];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self layoutLayers];
@@ -130,6 +410,16 @@ static const CGFloat PGGlowThumbSize = 13.0;
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = CGRectGetHeight(self.bounds);
     if (width <= 1.0 || height <= 1.0) return;
+
+    if (!_usingFluid && PGFluidRenderer.sharedRenderer.ready) [self pgActivateFluidIfReady];
+    if (_fluidLayer) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _fluidLayer.frame = self.bounds;
+        _fluidLayer.contentsScale = MAX(1.0, UIScreen.mainScreen.scale);
+        [CATransaction commit];
+    }
+    if (_usingFluid) return;   // GPU 版本自己画轨道/填充/把手，CA 层全部让位
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -169,6 +459,7 @@ static const CGFloat PGGlowThumbSize = 13.0;
 }
 
 - (void)updateSheenAnimationWithWidth:(CGFloat)width sheenWidth:(CGFloat)sheenWidth {
+    if (_usingFluid) return;
     if (_sheenRunning && [_sheenLayer animationForKey:@"pg.sheen"]) return;
     if (width <= 1.0) return;
     CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
@@ -188,7 +479,6 @@ static const CGFloat PGGlowThumbSize = 13.0;
     pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [_sheenLayer addAnimation:pulse forKey:@"pg.pulse"];
 
-    // 火花沿轨道快速掠过（超出已播放段的部分被遮罩裁掉）。
     CABasicAnimation *spark = [CABasicAnimation animationWithKeyPath:@"position.x"];
     spark.fromValue = @(-sheenWidth * 0.3);
     spark.toValue = @(width + sheenWidth * 0.3);
@@ -197,7 +487,6 @@ static const CGFloat PGGlowThumbSize = 13.0;
     spark.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [_sparkLayer addAnimation:spark forKey:@"pg.spark"];
 
-    // 光点呼吸：外圈光晕一胀一缩，静止时也有生命感。
     if (![_thumbHalo animationForKey:@"pg.haloScale"]) {
         CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
         scale.fromValue = @0.86;
@@ -217,7 +506,6 @@ static const CGFloat PGGlowThumbSize = 13.0;
         [_thumbHalo addAnimation:fade forKey:@"pg.haloFade"];
     }
 
-    // 填充渐变缓慢变色：白 → 冰蓝 → 淡紫 → 白。
     if (![_fillLayer animationForKey:@"pg.hueShift"]) {
         NSArray *paletteA = @[(id)[UIColor colorWithWhite:1.0 alpha:0.92].CGColor,
                               (id)[UIColor colorWithRed:0.62 green:0.93 blue:1.0 alpha:1.0].CGColor,
@@ -233,19 +521,6 @@ static const CGFloat PGGlowThumbSize = 13.0;
         [_fillLayer addAnimation:shift forKey:@"pg.hueShift"];
     }
     _sheenRunning = YES;
-}
-
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (!self.window) {
-        [_sheenLayer removeAllAnimations];
-        [_sparkLayer removeAllAnimations];
-        [_thumbHalo removeAllAnimations];
-        [_fillLayer removeAllAnimations];
-        _sheenRunning = NO;
-    } else {
-        [self setNeedsLayout];
-    }
 }
 
 #pragma mark - Touches

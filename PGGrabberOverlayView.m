@@ -129,6 +129,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) CAGradientLayer *sweepSheenLayer;
 @property (nonatomic, strong) CAGradientLayer *bottomSheenLayer;
 @property (nonatomic, assign) BOOL sheenRunning;
+@property (nonatomic, assign) CGFloat sheenWidth;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UILabel *batteryLabel;
 @property (nonatomic, strong) UILabel *temperatureLabel;
@@ -220,7 +221,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _backgroundOpacity = PGClamp(preferences.cardOpacity, 0.0, 1.0);
     _cornerRadius = PGClamp(preferences.cardCornerRadius, 0.0, 80.0);
     _cornerStyle = MAX(0, MIN(3, preferences.cornerStyle));
-    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.60, 2.20);
+    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.20, 2.00);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     _longPressControls = YES;
     _expanded = NO; // 固定两行默认；下拉展开进度与控制，长按切换形态，上滑回收卡片。
@@ -279,10 +280,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _sweepSheenLayer = [CAGradientLayer layer];
     // 全覆盖扫光：与卡片同宽同高的水平渐变光带，从左滑到右，整张卡片都会被扫过。
     _sweepSheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-                                (id)[UIColor colorWithWhite:1.0 alpha:0.50].CGColor,
-                                (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor,
+                                (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
                                 (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
-    _sweepSheenLayer.locations = @[@0.0, @0.34, @0.58, @1.0];
+    _sweepSheenLayer.locations = @[@(-1.0), @(-0.9), @(-0.8)];
     _sweepSheenLayer.startPoint = CGPointMake(0.0, 0.5);
     _sweepSheenLayer.endPoint = CGPointMake(1.0, 0.5);
     _sweepSheenLayer.compositingFilter = @"plusLighter";
@@ -541,7 +541,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
 - (void)setCardHeightScale:(CGFloat)value {
-    CGFloat next = PGClamp(value, 0.60, 2.20);
+    CGFloat next = PGClamp(value, 0.20, 2.00);
     if (fabs(next - _cardHeightScale) < 0.001) return;
     _cardHeightScale = next;
     CGFloat height = [self heightForCurrentWidth];
@@ -611,21 +611,22 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
     BOOL compact = self.compactMode;
     CGFloat statusH = [self statusRowHeightForCompact:compact scale:scale];
     CGFloat baseline = (compact ? 94.0 : 112.0) * scale;
     // 大字号时状态行变高，卡片最小高度同步长高，避免内容被裁切。
-    return MAX(82.0 * scale, baseline * vertical + MAX(0.0, statusH - (compact ? 22.0 : 27.0) * scale));
+    // 高度滑块下限已放到 20%，这里只保留"状态行不被裁切"的绝对底线。
+    return MAX(44.0 * scale, baseline * vertical + MAX(0.0, statusH - (compact ? 22.0 : 27.0) * scale));
 }
 
 /// 控制卡（亮度/音量）的固定高度：状态行 + 两条滑杆。
 - (CGFloat)controlsHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
     CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
     CGFloat content = (8.0 + statusH / scale + 5.0 + 88.0 + 8.0) * scale;
-    return MAX(104.0 * scale, content * MAX(0.60, MIN(2.20, vertical)));
+    return MAX(104.0 * scale, content * MAX(0.20, MIN(2.00, vertical)));
 }
 
 - (CGFloat)expandedHeightForWidth:(CGFloat)width {
@@ -633,11 +634,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat delta = MAX(0.0, [self statusRowHeightForCompact:self.compactMode scale:scale] -
                             (self.compactMode ? 22.0 : 27.0) * scale);
     if (self.compactMode) {
-        CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
+        CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
         // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
         CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
         BOOL landscape = screen.width > screen.height * 1.05;
-        if (landscape) return PGClamp(198.0 * vertical * scale + delta * 2.0, 182.0 * scale, 700.0 * scale);
+        if (landscape) return PGClamp(198.0 * vertical * scale + delta * 2.0, 120.0 * scale, 700.0 * scale);
         CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale + delta * 2.0;
         return MAX(220.0 * vertical * scale, controlContentHeight);
     }
@@ -651,7 +652,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat base = self.cardMode == PGCardModeControls
                            ? [self controlsHeightForWidth:width]
                            : (self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width]);
-        return MAX(base, 360.0 * scale);
+        return MAX(base, 420.0 * scale);
     }
     if (self.cardMode == PGCardModeControls) return [self controlsHeightForWidth:width];
     return self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
@@ -955,7 +956,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             CGFloat buttonGap = 36.0 * scale;
             CGFloat controlsW = buttonSize * 3.0 + buttonGap * 2.0;
             CGFloat controlsX = (width - controlsW) * 0.5;
-            CGFloat controlsY = height - buttonSize - 10.0 * scale;
+            // 按钮紧跟在进度条+时间行下面：卡片高度滑块拉大时，空余高度留在底部，不再把按钮推远。
+            CGFloat controlsY = timeY + 13.0 * scale + 5.0 * scale;
+            controlsY = MAX(0.0, MIN(controlsY, height - buttonSize - 6.0 * scale));
             self.previousButton.frame = CGRectMake(controlsX, controlsY, buttonSize, buttonSize);
             self.playPauseButton.frame = CGRectMake(controlsX + buttonSize + buttonGap, controlsY, buttonSize, buttonSize);
             self.nextButton.frame = CGRectMake(controlsX + (buttonSize + buttonGap) * 2.0, controlsY, buttonSize, buttonSize);
@@ -1047,12 +1050,16 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.titleLabel.frame = CGRectMake(textX, textY, textWidth, titleHeight);
     self.artistLabel.frame = CGRectMake(textX, textY + titleHeight, textWidth, artistHeight);
     self.lyricsLabel.frame = CGRectMake(textX, textY + titleHeight + artistHeight, textWidth, lyricsHeight);
-    if(self.compactMode&&self.isExpanded&&PGNowPlaying.sharedInstance.canSeek){
-        CGFloat sx=textX,sy=height-19.0*scale;
-        CGFloat sliderInset=PGFrameInset(sy,sy+15.0*scale,height,radius);
-        self.progressSlider.frame=CGRectMake(sx,sy,MAX(40.0,width-sx-sliderInset),15.0*scale);
-        self.progressSlider.hidden=NO;
-    }else{self.progressSlider.frame=CGRectZero;self.progressSlider.hidden=YES;}
+    if (self.isExpanded) {
+        // 进度条紧贴播放按钮上沿，卡片高度变化时两者始终挨着。
+        CGFloat sy = MAX(0.0, CGRectGetMinY(self.previousButton.frame) - 20.0 * scale);
+        CGFloat sliderInset = PGFrameInset(sy, sy + 15.0 * scale, height, radius);
+        self.progressSlider.frame = CGRectMake(textX, sy, MAX(40.0, width - textX - sliderInset), 15.0 * scale);
+        self.progressSlider.hidden = NO;
+    } else {
+        self.progressSlider.frame = CGRectZero;
+        self.progressSlider.hidden = YES;
+    }
 
     BOOL controlsVisible = self.isExpanded;
     self.previousButton.hidden = !controlsVisible;
@@ -1443,25 +1450,33 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 
 - (void)updateSheenAnimation {
     if (!self.sweepSheenLayer) return;
-    if (!self.window) {
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    if (!self.window || width <= 1.0 || height <= 1.0) {
         [self.sweepSheenLayer removeAnimationForKey:@"pg.sweep"];
         self.sheenRunning = NO;
+        self.sheenWidth = 0.0;
         return;
     }
-    if (self.sheenRunning && [self.sweepSheenLayer animationForKey:@"pg.sweep"]) return;
-    CGFloat width = CGRectGetWidth(self.bounds);
-    if (width <= 1.0) return;
-    CGFloat height = CGRectGetHeight(self.bounds);
-    // 光层与卡片同宽：中心从 -w/2（完全在左侧外）滑到 1.5w（完全在右侧外），
-    // 保证任意宽度的卡片都被完整扫过一遍。
-    CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    slide.fromValue = @(-width * 0.5);
-    slide.toValue = @(width * 1.5);
-    slide.duration = MAX(4.2, 2.6 + width / 220.0);
-    slide.repeatCount = HUGE_VALF;
-    slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-    [self.sweepSheenLayer addAnimation:slide forKey:@"pg.sweep"];
-    (void)height;
+    // 光层都是"整卡大小"，靠移动渐变里的色标位置来扫光：
+    // 色标从 -1 走到 2，光带必然从中线左侧外一直走到右侧外，卡片拉多宽都能完整扫过。
+    BOOL running = [self.sweepSheenLayer animationForKey:@"pg.sweep"] != nil;
+    if (running && fabs(self.sheenWidth - width) < 0.5) return;
+    self.sheenWidth = width;
+
+    // 光带宽度先按固定像素算，再折成比例：卡片越宽光带占比越小，看起来始终是一条细光。
+    CGFloat band = PGClamp(240.0 / width, 0.10, 0.45);
+    NSArray<NSNumber *> *from = @[@(-1.0), @(-1.0 + band * 0.5), @(-1.0 + band)];
+    NSArray<NSNumber *> *to = @[@(2.0 - band), @(2.0 - band * 0.5), @(2.0)];
+    self.sweepSheenLayer.locations = from;
+
+    CABasicAnimation *sweep = [CABasicAnimation animationWithKeyPath:@"locations"];
+    sweep.fromValue = from;
+    sweep.toValue = to;
+    sweep.duration = MAX(3.4, 2.0 + width / 260.0);
+    sweep.repeatCount = HUGE_VALF;
+    sweep.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    [self.sweepSheenLayer addAnimation:sweep forKey:@"pg.sweep"];
     self.sheenRunning = YES;
 }
 

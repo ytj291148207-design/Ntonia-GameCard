@@ -4,6 +4,7 @@
 #import <spawn.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
+#import "PGSliderCell.h"
 
 extern char **environ;
 
@@ -40,7 +41,6 @@ static void PGWriteValue(NSString *key, id value) {
 
 @interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate>
 @property (nonatomic, copy) NSString *activeColorKey;
-@property (nonatomic, strong) UISelectionFeedbackGenerator *sliderHaptics;
 @end
 
 static const void *PGGroupBoldKey = &PGGroupBoldKey;
@@ -89,7 +89,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
-        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.6, @"max":@2.2},
+        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.2, @"max":@2.0},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@50.0},
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
@@ -121,12 +121,25 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 - (PSSpecifier *)sliderSpecifierWithTitle:(NSString *)title key:(NSString *)key
                                  default:(id)value min:(id)minimum max:(id)maximum {
-    // 标题只放在 group header 上，避免部分系统在 cell 里再绘一遍造成重复。
+    // 标题只放在 group header 上，cell 内只画胶囊滑块（和卡片里的快速调节面板同一套外观）。
     (void)title;
     PSSpecifier *slider = [self preferenceNamed:@"" key:key defaultValue:value cell:PSSliderCell];
     [slider setProperty:minimum forKey:PSControlMinimumKey];
     [slider setProperty:maximum forKey:PSControlMaximumKey];
+    [slider setProperty:@"PGSliderCell" forKey:PSCellClassKey];
+    [slider setProperty:@66 forKey:PSTableCellHeightKey];
     return slider;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
+    NSNumber *height = [specifier propertyForKey:PSTableCellHeightKey];
+    if (height) return MAX(44.0, height.doubleValue);
+    // 其余行（含带 footer 的 group 行）交回系统算，避免把说明文字裁掉。
+    if ([PSListController instancesRespondToSelector:@selector(tableView:heightForRowAtIndexPath:)]) {
+        return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+    }
+    return 44.0;
 }
 
 - (NSString *)backgroundButtonTitle {
@@ -174,63 +187,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     PGWriteValue([specifier propertyForKey:PSKeyNameKey], value);
 }
 
-// PSSliderCell 默认只在松手时提交，拖动过程不发 valueChanged —— 这就是"松手才震"的根因。
-// 这里把 slider 设成 continuous，并且按"格"触发 selection 触感：每跨一格响一次，
-// 手感是逐格步进，而不是按时间节流（时间节流在慢速拖动时会漏格）。
-static const void *PGSliderDetentsKey = &PGSliderDetentsKey;
-static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
-static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
-static const NSInteger PGSliderValueLabelTag = 0x9E31;
-
-/// 滑块右上角数值：宽度/字号/圆角用 pt，其余用百分比。
-- (NSString *)valueTextForSlider:(UISlider *)slider {
-    PSSpecifier *specifier = objc_getAssociatedObject(slider, PGSliderSpecifierKey);
-    NSString *key = [specifier propertyForKey:PSKeyNameKey];
-    CGFloat value = slider.value;
-    if ([key isEqualToString:@"CardWidth"] || [key isEqualToString:@"FontSize"] || [key isEqualToString:@"CardCornerRadius"]) {
-        return [NSString stringWithFormat:@"%.0f pt", value];
-    }
-    // 卡片高度是 0.6–2.2 的倍率，按百分比显示（60%–220%）。
-    return [NSString stringWithFormat:@"%.0f%%", value * 100.0];
-}
-
-- (void)updateValueLabelForSlider:(UISlider *)slider {
-    UIView *container = slider.superview;
-    UILabel *label = nil;
-    for (NSInteger depth = 0; depth < 3 && container && !label; depth++) {
-        label = (UILabel *)[container viewWithTag:PGSliderValueLabelTag];
-        container = container.superview;
-    }
-    if (label) label.text = [self valueTextForSlider:slider];
-}
-
-- (UISelectionFeedbackGenerator *)sliderHaptics {
-    if (!_sliderHaptics) _sliderHaptics = [UISelectionFeedbackGenerator new];
-    return _sliderHaptics;
-}
-
 - (BOOL)vibrationEnabled {
     return [PGReadValue(@"VibrationFeedback", @YES) boolValue];
-}
-
-- (void)settingsSliderBegan:(UISlider *)slider {
-    objc_setAssociatedObject(slider, PGSliderLastStepKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self.sliderHaptics prepare];
-}
-
-- (void)settingsSliderChanged:(UISlider *)slider {
-    [self updateValueLabelForSlider:slider];
-    if (![self vibrationEnabled]) return;
-    NSInteger detents = [objc_getAssociatedObject(slider, PGSliderDetentsKey) integerValue];
-    if (detents < 2) detents = 30;
-    CGFloat span = slider.maximumValue - slider.minimumValue;
-    if (span <= 0.0) return;
-    NSInteger step = (NSInteger)floor((slider.value - slider.minimumValue) / span * (CGFloat)detents);
-    NSNumber *last = objc_getAssociatedObject(slider, PGSliderLastStepKey);
-    if (last && last.integerValue == step) return;
-    objc_setAssociatedObject(slider, PGSliderLastStepKey, @(step), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self.sliderHaptics selectionChanged];
-    [self.sliderHaptics prepare];
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -250,59 +208,6 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
             [pending addObjectsFromArray:view.subviews];
         }
         return;
-    }
-
-    NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
-    while (pending.count) {
-        UIView *view = pending.lastObject;
-        [pending removeLastObject];
-        if ([view isKindOfClass:UISlider.class]) {
-            UISlider *slider = (UISlider *)view;
-            // 关键：continuous = YES，拖动过程中才发 valueChanged。
-            slider.continuous = YES;
-            NSInteger detents = 30;
-            if ([cellSpecifier isKindOfClass:PSSpecifier.class]) {
-                CGFloat minimum = [[cellSpecifier propertyForKey:PSControlMinimumKey] doubleValue];
-                CGFloat maximum = [[cellSpecifier propertyForKey:PSControlMaximumKey] doubleValue];
-                if (maximum > minimum) detents = 40;
-                objc_setAssociatedObject(slider, PGSliderSpecifierKey, cellSpecifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            objc_setAssociatedObject(slider, PGSliderDetentsKey, @(detents), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-            CGFloat containerWidth = CGRectGetWidth(cell.contentView.bounds);
-            if (containerWidth <= 1.0) containerWidth = CGRectGetWidth(cell.bounds);
-            CGFloat containerHeight = CGRectGetHeight(cell.contentView.bounds);
-            if (containerHeight <= 1.0) containerHeight = CGRectGetHeight(cell.bounds);
-            CGFloat centerY = containerHeight * 0.5;
-            CGFloat labelWidth = 78.0;
-
-            // 数值标签贴最右侧、垂直居中；滑块相应缩短，两者彻底错开不再重合。
-            UILabel *valueLabel = (UILabel *)[cell.contentView viewWithTag:PGSliderValueLabelTag];
-            if (!valueLabel) {
-                valueLabel = [UILabel new];
-                valueLabel.tag = PGSliderValueLabelTag;
-                valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
-                valueLabel.textAlignment = NSTextAlignmentRight;
-                if (@available(iOS 13.0, *)) valueLabel.textColor = UIColor.secondaryLabelColor;
-                else valueLabel.textColor = [UIColor grayColor];
-                valueLabel.backgroundColor = UIColor.clearColor;
-                [cell.contentView addSubview:valueLabel];
-            }
-            valueLabel.frame = CGRectMake(MAX(0.0, containerWidth - labelWidth - 6.0), centerY - 11.0, labelWidth, 22.0);
-            valueLabel.text = [self valueTextForSlider:slider];
-
-            CGRect sliderFrame = slider.frame;
-            CGFloat sliderX = CGRectGetMinX(sliderFrame);
-            sliderFrame.size.width = MAX(80.0, containerWidth - sliderX - labelWidth - 22.0);
-            slider.frame = sliderFrame;
-
-            [slider removeTarget:self action:@selector(settingsSliderChanged:) forControlEvents:UIControlEventValueChanged];
-            [slider addTarget:self action:@selector(settingsSliderChanged:) forControlEvents:UIControlEventValueChanged];
-            [slider removeTarget:self action:@selector(settingsSliderBegan:) forControlEvents:UIControlEventTouchDown];
-            [slider addTarget:self action:@selector(settingsSliderBegan:) forControlEvents:UIControlEventTouchDown];
-            continue;
-        }
-        [pending addObjectsFromArray:view.subviews];
     }
 }
 

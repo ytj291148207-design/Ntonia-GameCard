@@ -70,13 +70,13 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cardWidth = MAX(240.0, MIN(900.0,
                       [[self valueForKey:@"CardWidth" fallback:@460.0] doubleValue]));
     self.cardScale = MAX(0.7, MIN(1.6, [[self valueForKey:@"CardScale" fallback:@1.0] doubleValue]));
-    self.cardHeightScale = MAX(0.60, MIN(2.20, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
+    self.cardHeightScale = MAX(0.20, MIN(2.00, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
     self.fontWeight = MAX(0.0, MIN(1.0, [[self valueForKey:@"FontWeight" fallback:@0.6] doubleValue]));
     self.longPressControls = [[self valueForKey:@"LongPressControls" fallback:@YES] boolValue];
     self.lyricsLookupEnabled = [[self valueForKey:@"LyricsLookupEnabled" fallback:@NO] boolValue];
     self.cardBlur = MAX(0.0, MIN(1.0, [[self valueForKey:@"CardBlur" fallback:@0.82] doubleValue]));
     self.cardOpacity = MAX(0.05, MIN(1.0, [[self valueForKey:@"CardOpacity" fallback:@0.32] doubleValue]));
-    self.cardCornerRadius = MAX(0.0, MIN(48.0,
+    self.cardCornerRadius = MAX(0.0, MIN(80.0,
                             [[self valueForKey:@"CardCornerRadius" fallback:@34.0] doubleValue]));
     self.cornerStyle = MAX(0, MIN(1, [[self valueForKey:@"CornerStyle" fallback:@0] integerValue]));
     self.backgroundMode = MAX(0, MIN(2, [[self valueForKey:@"BackgroundMode" fallback:@1] integerValue]));
