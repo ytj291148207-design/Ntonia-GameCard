@@ -1,0 +1,69 @@
+name: Build CCLightTime RootHide DEB
+on:
+  push:
+    branches: [cclighttime-rootHide-fix]
+    paths:
+      - 'CCLightTime/**'
+      - '.github/workflows/build-cclighttime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      THEOS: /Users/runner/theos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Theos
+        run: |
+          if [ ! -f "$HOME/theos/makefiles/common.mk" ]; then
+            git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          fi
+      - name: Install ldid
+        run: |
+          mkdir -p "$HOME/theos/bin"
+          if [ ! -x "$HOME/theos/bin/ldid" ]; then
+            if [ "$(uname -m)" = arm64 ]; then A=ldid_macosx_arm64; else A=ldid_macosx_x86_64; fi
+            curl -fsSL --retry 3 "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/$A" -o "$HOME/theos/bin/ldid"
+            chmod +x "$HOME/theos/bin/ldid"
+          fi
+      - name: Install iPhoneOS 16.5 SDK
+        run: |
+          mkdir -p "$HOME/theos/sdks"
+          cd "$HOME/theos/sdks"
+          if [ ! -d iPhoneOS16.5.sdk ]; then
+            curl -fL --retry 3 "https://github.com/theos/sdks/releases/download/master/iPhoneOS16.5.sdk.tar.xz" -o sdk.tar.xz
+            tar -xf sdk.tar.xz
+            rm sdk.tar.xz
+          fi
+      - name: Install Debian tools
+        run: brew install dpkg xz || true
+      - name: Build rootless arm64 + arm64e package
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          export THEOS="$HOME/theos"
+          cd CCLightTime
+          make clean || true
+          make package FINALPACKAGE=1
+          ROOTLESS="$(ls build/*.deb | head -1)"
+          test -n "$ROOTLESS"
+          dpkg-deb -f "$ROOTLESS" Package Version Architecture Depends
+          MODULE=.theos/obj/CCLightTimeModule.bundle/CCLightTimeModule
+          lipo -info "$MODULE"
+          otool -hv "$MODULE"
+          otool -D "$MODULE"
+          mkdir -p dist
+          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.2_RootHide.deb
+          dpkg-deb -f dist/CCLightTime_0.1.2_RootHide.deb Package Version Architecture Depends
+          lipo -info "$MODULE"
+          otool -l "$MODULE" | rg 'LC_DYLD_CHAINED_FIXUPS'
+          shasum -a 256 dist/CCLightTime_0.1.2_RootHide.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CCLightTime-0.1.2-RootHide
+          path: CCLightTime/dist/CCLightTime_0.1.2_RootHide.deb
+          if-no-files-found: error
+          retention-days: 30

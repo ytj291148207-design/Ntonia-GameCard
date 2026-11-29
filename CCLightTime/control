@@ -1,0 +1,9 @@
+Package: com.minis.cclighttime
+Name: CCLightTime
+Version: 0.1.2
+Architecture: iphoneos-arm64
+Description: Select and toggle iOS Auto-Lock times in Control Center
+Maintainer: Minis User
+Author: Minis
+Section: Control Center (Modules)
+Depends: com.opa334.ccsupport, firmware (>= 15.0)
