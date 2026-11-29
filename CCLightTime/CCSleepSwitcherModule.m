@@ -187,38 +187,20 @@ static void STSelectTimeout(NSInteger timeout, void (^completion)(BOOL)) {
     STApplyTimeout(timeout, completion);
 }
 
-static void STRestoreLastFinite(void (^completion)(BOOL)) {
-    id timeoutValue = STPrivateValue(kLastTimeoutKey);
-    NSInteger timeout = timeoutValue ? [timeoutValue integerValue] : 60;
-    STApplyTimeout(timeout, completion);
-}
-
-static UIImage *STTextGlyph(NSString *text) {
-    CGSize size = CGSizeMake(36, 36);
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        UIFont *font = [UIFont systemFontOfSize:(text.length > 3 ? 10 : (text.length > 2 ? 12 : 16)) weight:UIFontWeightBold];
-        NSDictionary *attrs = @{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor};
-        CGSize textSize = [text sizeWithAttributes:attrs];
-        [text drawAtPoint:CGPointMake((size.width-textSize.width)/2, (size.height-textSize.height)/2) withAttributes:attrs];
-    }];
-    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-}
-
-static NSString *STShortLabel(NSInteger timeout) {
-    if (timeout == -1) return @"∞";
-    if (timeout < 60) return [NSString stringWithFormat:@"%lds", (long)timeout];
-    return [NSString stringWithFormat:@"%ldm", (long)(timeout / 60)];
-}
-
 static NSString *STLongLabel(NSInteger timeout) {
     for (NSUInteger i = 0; i < 6; i++) {
         if (kTimeouts[i] == timeout) return kTimeoutLabels[i];
     }
     return timeout == -1 ? @"永不" : [NSString stringWithFormat:@"%ld秒", (long)timeout];
 }
+
+@interface CCUIContentModuleContext : NSObject
+- (void)requestExpandModule;
+@end
+
+@interface CCUIToggleModule (STContext)
+@property (nonatomic, retain) CCUIContentModuleContext *contentModuleContext;
+@end
 
 @interface CCUIToggleModule (STRefresh)
 - (void)reconfigureView;
@@ -240,6 +222,8 @@ static NSString *STLongLabel(NSInteger timeout) {
 
 @interface STTimeoutModule : CCUIToggleModule
 @property (nonatomic, strong) STTimeoutPickerController *picker;
+@property (nonatomic, assign) BOOL tapRequestedExpansion;
+@property (nonatomic, assign) NSUInteger tapExpansionRequestID;
 - (void)chooseTimeout:(NSInteger)timeout completion:(void (^)(BOOL success))completion;
 @end
 
@@ -251,9 +235,15 @@ static NSString *STLongLabel(NSInteger timeout) {
 - (CGFloat)preferredExpandedContentHeight { return 218.0; }
 - (CGFloat)preferredExpandedContentWidth { return 340.0; }
 - (BOOL)providesOwnPlatter { return NO; }
-- (BOOL)shouldBeginTransitionToExpandedContentModule { return YES; }
+// Only a normal tap may authorize the expand transition. The system's
+// long-press path leaves this flag false, so it cannot open the picker.
+- (BOOL)shouldBeginTransitionToExpandedContentModule { return self.module.tapRequestedExpansion; }
 - (BOOL)shouldFinishTransitionToExpandedContentModule { return YES; }
 - (BOOL)canDismissPresentedContent { return YES; }
+
+- (void)didTransitionToExpandedContentMode:(BOOL)didTransition {
+    if (didTransition && self.module.tapRequestedExpansion) self.module.tapRequestedExpansion = NO;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -261,7 +251,7 @@ static NSString *STLongLabel(NSInteger timeout) {
     _optionButtons = [NSMutableArray array];
 
     UILabel *title = [UILabel new];
-    title.text = @"亮屏时间";
+    title.text = @"自动锁定cc模块";
     title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     title.textColor = UIColor.labelColor;
 
@@ -376,25 +366,42 @@ static NSString *STLongLabel(NSInteger timeout) {
     return _picker;
 }
 
-- (BOOL)isSelected { return STCurrentTimeout() == -1; }
+- (BOOL)isSelected { return NO; }
 
 - (void)setSelected:(BOOL)selected {
-    if (gSTIsApplying) return;
-    BOOL currentlyNever = [self isSelected];
-    if (selected == currentlyNever) return;
-    void (^completion)(BOOL) = ^(BOOL success) {
-        [self refreshState];
-        [self reconfigureView];
-        [_picker refreshPicker];
-        if (!success) NSLog(@"[CCLightTime] Auto-Lock toggle failed to apply");
-    };
-    if (selected) {
-        STRememberCurrentFinite();
-        STApplyTimeout(-1, completion);
-    } else {
-        STRestoreLastFinite(completion);
+    // CCUIToggleModule routes a short tile tap through setSelected:. Keep the
+    // tile momentary (never toggle on/off) and expand the preset picker.
+    if (!selected || gSTIsApplying || self.tapRequestedExpansion) return;
+    CCUIContentModuleContext *context = self.contentModuleContext;
+    BOOL contextValid = [context isKindOfClass:NSClassFromString(@"CCUIContentModuleContext")];
+    SEL expandSelector = @selector(requestExpandModule);
+    if (!context || !contextValid || ![context respondsToSelector:expandSelector]) {
+        NSLog(@"[CCLightTime] Control Center module context/expansion API unavailable");
+        return;
     }
+    self.tapRequestedExpansion = YES;
+    NSUInteger requestID = ++self.tapExpansionRequestID;
+    // Let the module view controller finish the tap event before asking CC to
+    // present its expanded controller, then clear the one-shot transition gate.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [context requestExpandModule];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.tapExpansionRequestID == requestID) self.tapRequestedExpansion = NO;
+        });
+    });
 }
+
+- (UIImage *)iconGlyph {
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    NSString *path = [bundle pathForResource:@"icon@3x" ofType:@"png"];
+    UIImage *icon = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (!icon) return nil;
+    return [UIImage imageWithCGImage:icon.CGImage scale:3.0 orientation:UIImageOrientationUp];
+}
+
+- (UIImage *)selectedIconGlyph { return self.iconGlyph; }
+- (UIColor *)selectedColor { return UIColor.systemBlueColor; }
+- (NSString *)title { return @"自动锁定cc模块"; }
 
 - (void)chooseTimeout:(NSInteger)timeout completion:(void (^)(BOOL))completion {
     STSelectTimeout(timeout, ^(BOOL success) {
@@ -404,9 +411,5 @@ static NSString *STLongLabel(NSInteger timeout) {
         if (completion) completion(success);
     });
 }
-
-- (UIImage *)iconGlyph { return STTextGlyph(STShortLabel(STCurrentTimeout())); }
-- (UIImage *)selectedIconGlyph { return STTextGlyph(@"∞"); }
-- (UIColor *)selectedColor { return UIColor.systemBlueColor; }
 
 @end

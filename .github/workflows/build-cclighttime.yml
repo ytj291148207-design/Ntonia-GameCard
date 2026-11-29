@@ -57,14 +57,14 @@ jobs:
           otool -D "$MODULE"
           mkdir -p dist
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.5_RootHide.deb
-          dpkg-deb -f dist/CCLightTime_0.1.5_RootHide.deb Package Version Architecture Depends
+          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.7_RootHide.deb
+          dpkg-deb -f dist/CCLightTime_0.1.7_RootHide.deb Package Version Architecture Depends
           lipo -info "$MODULE"
           otool -arch arm64e -l "$MODULE" | grep 'LC_DYLD_CHAINED_FIXUPS'
-          shasum -a 256 dist/CCLightTime_0.1.5_RootHide.deb
+          shasum -a 256 dist/CCLightTime_0.1.7_RootHide.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: CCLightTime-0.1.5-RootHide
-          path: CCLightTime/dist/CCLightTime_0.1.5_RootHide.deb
+          name: CCLightTime-0.1.7-RootHide
+          path: CCLightTime/dist/CCLightTime_0.1.7_RootHide.deb
           if-no-files-found: error
           retention-days: 30

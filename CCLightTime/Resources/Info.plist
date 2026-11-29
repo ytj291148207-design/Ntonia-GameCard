@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>亮屏时间</string>
+    <string>自动锁定cc模块</string>
     <key>CFBundleExecutable</key>
     <string>CCLightTimeModule</string>
     <key>CFBundleIdentifier</key>
@@ -13,11 +13,20 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>CCLightTimeModule</string>
+    <string>自动锁定cc模块</string>
+    <key>CFBundleIconFiles</key>
+    <array>
+        <string>Icon</string>
+        <string>Icon@2x</string>
+        <string>Icon@3x</string>
+        <string>SettingsIcon@2x</string>
+        <string>SettingsIcon@3x</string>
+        <string>icon@3x</string>
+    </array>
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.5</string>
+    <string>0.1.7</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleSupportedPlatforms</key>
