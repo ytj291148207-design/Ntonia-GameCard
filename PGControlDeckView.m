@@ -135,7 +135,8 @@ static void PGSetBacklightLevel(float level) {
 
 - (void)installVolumeHost {
     MPVolumeView *host = [[MPVolumeView alloc] initWithFrame:CGRectMake(0.0, 0.0, 20.0, 20.0)];
-    host.showsRouteButton = NO;
+    // 走 KVC 避免 iOS 13+ 的 deprecation 警告（CI 开了 -Werror）。
+    @try { [host setValue:@NO forKey:@"showsRouteButton"]; } @catch (__unused NSException *e) {}
     host.showsVolumeSlider = YES;
     host.alpha = 0.02;
     host.userInteractionEnabled = NO;

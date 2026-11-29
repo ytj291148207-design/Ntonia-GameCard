@@ -402,7 +402,6 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     button.backgroundColor = UIColor.clearColor;
     button.layer.cornerRadius = 0.0;
     button.layer.borderWidth = 0.0;
-    button.adjustsImageWhenHighlighted = YES;
     if (@available(iOS 13.0, *)) {
         UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
         [button setPreferredSymbolConfiguration:configuration forImageInState:UIControlStateNormal];
@@ -439,9 +438,6 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _backgroundOpacity = PGClamp(value, 0.0, 1.0);
     [self refreshAppearance];
 }
-
-- (NSInteger)cornerStyle { return 0; }
-- (void)setCornerStyle:(NSInteger)value { _cornerStyle = 0; (void)value; }
 
 - (PGCardMode)cardMode { return _cardMode; }
 - (void)setCardMode:(PGCardMode)mode {
