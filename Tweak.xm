@@ -175,7 +175,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 + (instancetype)shared;
 - (void)presentFromHost:(UIView *)host chevron:(UIView *)chevron grabber:(id)grabber;
 - (void)keepAfterPanelDismiss;
-- (void)resizeForHeight:(CGFloat)height;
+- (void)resizeForHeight:(CGFloat)height animated:(BOOL)animated;
 - (void)longPressChanged:(BOOL)active;
 - (void)refresh;
 - (void)hide;
@@ -554,6 +554,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 
 - (void)applyLayoutAnimated:(BOOL)animated {
     if (!self.card || !self.panelParent) return;
+    // 拖拽过程中高度由 onInteractiveResize 逐帧驱动，定时器/方向刷新不要抢回高度。
+    if (self.card.isInteractiveExpansion) return;
     CGRect frame = [self frameInPanel:[self.card heightForWidth:self.preferredWidth]];
     void (^block)(void) = ^{ [self setCardFrame:frame inHost:self.panelParent]; [self.card setNeedsLayout]; [self.card layoutIfNeeded]; };
     if (animated) [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionCurveEaseInOut animations:block completion:nil];
@@ -578,10 +580,21 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     }
 }
 
-- (void)resizeForHeight:(CGFloat)height {
+- (void)resizeForHeight:(CGFloat)height animated:(BOOL)animated {
     if (!self.card || !self.panelParent) return;
     CGRect frame = [self frameInPanel:height];
-    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionCurveEaseInOut animations:^{ [self setCardFrame:frame inHost:self.panelParent]; [self.card setNeedsLayout]; [self.card layoutIfNeeded]; } completion:nil];
+    void (^resizeBlock)(void) = ^{ [self setCardFrame:frame inHost:self.panelParent]; [self.card setNeedsLayout]; [self.card layoutIfNeeded]; };
+    if (animated) {
+        // 与卡片内部的下拉回弹使用同一条弹簧曲线，收起/展开才能无缝衔接。
+        [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.2
+                            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionCurveEaseOut
+                         animations:resizeBlock completion:nil];
+    } else {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        resizeBlock();
+        [CATransaction commit];
+    }
     if (self.isOverlayActive && self.overlayWindow) {
         CGPoint anchor = [self.panelWindow convertPoint:CGPointMake(self.anchorScreenX, self.anchorScreenY) toWindow:self.overlayWindow];
         CGFloat overlayWidth = CGRectGetWidth(self.overlayWindow.bounds);
@@ -622,7 +635,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         self.card.compactMode = YES;
         __weak typeof(self) weak = self;
         self.card.onClose = ^{ [weak hide]; };
-        self.card.onHeightChange = ^(CGFloat height) { [weak resizeForHeight:height]; };
+        self.card.onHeightChange = ^(CGFloat height) { [weak resizeForHeight:height animated:YES]; };
+        self.card.onInteractiveResize = ^(CGFloat height) { [weak resizeForHeight:height animated:NO]; };
         self.card.onLongPressStateChange = ^(BOOL active) { [weak longPressChanged:active]; };
     }
 
@@ -654,7 +668,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     for(UIView *view=host;view&&view!=window;view=view.superview){
         for(UIGestureRecognizer *r in [view.gestureRecognizers copy]){
             if(r==self.card.interactionShieldRecognizer||r==self.card.cardLongPressRecognizer||![r isKindOfClass:UITapGestureRecognizer.class])continue;
-            @try{[r requireGestureRecognizerToFail:self.card.interactionShieldRecognizer];[r requireGestureRecognizerToFail:self.card.cardLongPressRecognizer];[r requireGestureRecognizerToFail:self.card.swipeUpDismissRecognizer];}@catch(__unused NSException *e){}
+            @try{[r requireGestureRecognizerToFail:self.card.interactionShieldRecognizer];[r requireGestureRecognizerToFail:self.card.cardLongPressRecognizer];}@catch(__unused NSException *e){}
         }
     }
     if (chevron) chevron.hidden = YES;

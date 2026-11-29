@@ -1,8 +1,8 @@
 Package: com.netskao.perfectgrabber
-Name: Ntonia-PreferenceLoader
-Version: 1.1-82
+Name: Ntonia-游戏卡片
+Version: 1.1-83
 Architecture: iphoneos-arm64
-Description: RootHide 上滑收卡与播放进度回退修复版
+Description: 方便游戏时无需下拉完通知中心即可查看（时间-电量-电池温度-CPU使用率）等各种消息，播放歌曲可以方便切歌跟调整进度条
 Maintainer: Huayuarc
 Author: NetSkao
 Section: Tweaks

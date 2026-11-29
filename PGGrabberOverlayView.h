@@ -15,7 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) CGFloat cornerRadius;
 /// 独立的展开态卡片高度倍率（0.7–1.6）。
 @property (nonatomic, assign) CGFloat cardHeightScale;
-/// 长按展开播放控制；关闭时默认展开，可用右上角箭头手动收起/展开。
+/// 保留字段（历史设置项）。展开方式已固定为“下拉卡片”，长按改为回收卡片。
 @property (nonatomic, assign) BOOL longPressControls;
 /// 字体粗细（0–1）。
 @property (nonatomic, assign) CGFloat fontWeight;
@@ -24,17 +24,22 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger cornerStyle;
 
 
-/// Called when the close button is tapped.
+/// Called when the card should be removed (close button / long press).
 @property (nonatomic, copy, nullable) void (^onClose)(void);
 @property (nonatomic, copy, nullable) void (^onLongPressStateChange)(BOOL active);
 @property (nonatomic, strong, readonly) UILongPressGestureRecognizer *cardLongPressRecognizer;
-@property (nonatomic, strong, readonly) UISwipeGestureRecognizer *swipeUpDismissRecognizer;
+/// 下拉展开 / 上推收起的拖拽手势（替代旧的“上滑回收”）。
+@property (nonatomic, strong, readonly) UIPanGestureRecognizer *cardPanRecognizer;
 @property (nonatomic, strong, readonly) UITapGestureRecognizer *interactionShieldRecognizer;
 @property (nonatomic, assign) BOOL compactMode;
 @property (nonatomic, assign) BOOL deferNativeGrabberDismissal;
 @property (nonatomic, readonly, getter=isExpanded) BOOL expanded;
+/// 手指正在拖拽展开/收起（宿主此时不要重排高度）。
+@property (nonatomic, readonly, getter=isInteractiveExpansion) BOOL interactiveExpansion;
 /// Called when expansion changes so the edge host can resize its window.
 @property (nonatomic, copy, nullable) void (^onHeightChange)(CGFloat height);
+/// 拖动过程中逐帧回调，宿主需要无动画地跟随手指改高度。
+@property (nonatomic, copy, nullable) void (^onInteractiveResize)(CGFloat height);
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated;
 /// Returns the compact or expanded card height for the supplied width.
 - (CGFloat)heightForWidth:(CGFloat)width;

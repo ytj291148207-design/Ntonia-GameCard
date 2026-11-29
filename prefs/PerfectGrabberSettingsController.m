@@ -72,13 +72,12 @@ static void PGWriteValue(NSString *key, id value) {
     if (_specifiers) return _specifiers;
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *main = [PSSpecifier groupSpecifierWithName:@"顶部播放器卡片"];
-    [main setProperty:@"从顶部下拉呼出。时间、电量、温度与 CPU 常显；收起态显示曲目信息，长按在同一卡片中展开歌词/进度/控制。右上箭头手动收起/展开；面板收起时卡片随系统消失。联网查歌词默认关闭，开启后只上传歌名/歌手给 LRCLIB。" forKey:PSFooterTextGroupKey];
+    [main setProperty:@"从顶部下拉呼出。时间、电量、电池温度与 CPU 使用率常显；下拉卡片展开进度条与切歌控制，上推收起，长按卡片回收。联网查歌词默认关闭，开启后只上传歌名/歌手给 LRCLIB。" forKey:PSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启用卡片" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
     [items addObject:[self preferenceNamed:@"震动反馈" key:@"VibrationFeedback" defaultValue:@YES cell:PSSwitchCell]];
     [items addObject:[self preferenceNamed:@"使用12小时制" key:@"Disable24H" defaultValue:@NO cell:PSSwitchCell]];
     [items addObject:[self preferenceNamed:@"显示充电图标" key:@"ChargingIcon" defaultValue:@YES cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"长按显示播放控制" key:@"LongPressControls" defaultValue:@YES cell:PSSwitchCell]];
     [items addObject:[self preferenceNamed:@"联网查询歌词（只发送歌名/歌手；关闭则不联网）" key:@"LyricsLookupEnabled" defaultValue:@NO cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
@@ -112,7 +111,7 @@ static void PGWriteValue(NSString *key, id value) {
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"PerfectGrabber 单卡播放器" forKey:PSFooterTextGroupKey];
+    [footer setProperty:@"Ntonia-游戏卡片 · 顶部单卡播放器" forKey:PSFooterTextGroupKey];
     [items addObject:footer];
     _specifiers = items;
     return _specifiers;
@@ -266,7 +265,7 @@ static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
 
 - (void)onResetSettings {
     NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"Disable24H", @"ChargingIcon",
-                      @"LongPressControls", @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale", @"CardHeightScale",
+                      @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale", @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CornerStyle", @"BackgroundMode"];
     for (NSString *key in keys) {
         CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, (__bridge CFStringRef)PGDomain);

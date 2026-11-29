@@ -1,3 +1,16 @@
+# 1.1-83 手势与命名调整
+
+- **展开改为下拉卡片**：在卡片任意空白处向下拖动，卡片高度实时跟手增长，进度条与播放控制随高度淡入 / 从下缘滑出；松手按“进度 + 速度”吸附到展开或收起，宿主与卡片使用同一条弹簧曲线（0.36s / damping 0.86），不再有长按触发的跳变。展开后向上推回即可收起。
+- **上滑回收改为长按回收**：移除 `UISwipeGestureRecognizer`；长按卡片 0.75s（可配置震动反馈）执行缩放 + 淡出回收，替代原来的上滑关闭。
+- 拖动过程中宿主的高度重排（0.5s 方向定时器 / 设置刷新）会跳过，避免把跟手的高度抢回去。
+- 播放控制（上一首/播放/下一首、进度条、时间）在拖动中按进度分段淡入，半高时不会与曲目行重叠；收起态仍是固定两行（时间-电量-温度-CPU + 封面/曲目）。
+- 插件名称改为 **Ntonia-游戏卡片**，`control` 与设置入口同步；设置页移除已失效的“长按显示播放控制”开关，说明文案改为“下拉展开 / 上推收起 / 长按回收”。
+- 介绍文案更新为：方便游戏时无需下拉完通知中心即可查看（时间-电量-电池温度-CPU使用率）等各种消息，播放歌曲可以方便切歌跟调整进度条。
+
+> 说明：本机（Linux + clang 18 + lld）交叉编译产物只有 arm64 切片；`make package` 在 macOS Actions 上仍会产出 arm64 + arm64e 通用包。arm64 切片可在 arm64e 设备上运行，但正式发布建议用仓库自带 workflow 重新构建。
+
+---
+
 # 1.1-65 capsule gesture and orientation revision
 
 - Add a no-op tap shield. Parent SpringBoard tap recognizers wait for the shield/long-press so tapping card content does not collapse the panel; Control Center swipe/pan recognizers are untouched.

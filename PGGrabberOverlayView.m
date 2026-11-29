@@ -73,8 +73,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIButton *playPauseButton;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UILongPressGestureRecognizer *cardLongPress;
-@property (nonatomic, strong) UISwipeGestureRecognizer *swipeUpDismiss;
+@property (nonatomic, strong) UIPanGestureRecognizer *expandPan;
 @property (nonatomic, strong, readwrite) UITapGestureRecognizer *interactionShieldRecognizer;
+@property (nonatomic, assign, readwrite) BOOL interactiveExpansion;
+@property (nonatomic, assign) CGFloat interactiveProgress;
+@property (nonatomic, assign) CGFloat interactiveStartProgress;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) NSTimer *progressTimer;
 @property (nonatomic, copy) NSData *displayedArtworkData;
@@ -101,6 +104,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (UILabel *)newLabelWithWeight:(UIFontWeight)weight alignment:(NSTextAlignment)alignment;
 - (UIButton *)buttonWithSymbol:(NSString *)symbol fallback:(NSString *)fallback accessibility:(NSString *)accessibility;
 - (void)updateContents;
+- (CGFloat)collapsedHeightForWidth:(CGFloat)width;
+- (CGFloat)expandedHeightForWidth:(CGFloat)width;
+- (CGFloat)expansionProgress;
+- (void)finishInteractiveExpansion:(BOOL)expand velocity:(CGFloat)velocity;
+- (void)dismissCardAnimated;
 @end
 
 @implementation PGGrabberOverlayView
@@ -131,7 +139,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.70, 1.60);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     _longPressControls = YES;
-    _expanded = NO; // 固定两行默认；长按负责展开/收回媒体控制。
+    _expanded = NO; // 固定两行默认；下拉展开进度与控制，长按回收卡片。
     _lyricsLookupEnabled = preferences.lyricsLookupEnabled;
     _lyricsCache = [NSMutableDictionary dictionary];
     _seekHaptics = [UISelectionFeedbackGenerator new];
@@ -268,18 +276,21 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         [self addSubview:button];
     }
 
+    // 长按 = 回收卡片（替代旧的“上滑回收”）；展开改为下拉卡片。
     _cardLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleCardLongPress:)];
-    _cardLongPress.minimumPressDuration = 0.32;
-    _cardLongPress.allowableMovement = 24.0;
+    _cardLongPress.minimumPressDuration = 0.75;
+    _cardLongPress.allowableMovement = 10.0;
     _cardLongPress.cancelsTouchesInView = NO;
     _cardLongPress.delegate = self;
     [self addGestureRecognizer:_cardLongPress];
-    _swipeUpDismiss = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(handleSwipeUpDismiss:)];
-    _swipeUpDismiss.direction = UISwipeGestureRecognizerDirectionUp;
-    _swipeUpDismiss.numberOfTouchesRequired = 1;
-    _swipeUpDismiss.cancelsTouchesInView = NO;
-    _swipeUpDismiss.delegate = self;
-    [self addGestureRecognizer:_swipeUpDismiss];
+
+    // 下拉卡片：高度跟手增长，松手按进度/速度吸附到展开或收起，过渡全程连续。
+    _expandPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleExpandPan:)];
+    _expandPan.minimumNumberOfTouches = 1;
+    _expandPan.maximumNumberOfTouches = 1;
+    _expandPan.cancelsTouchesInView = NO;
+    _expandPan.delegate = self;
+    [self addGestureRecognizer:_expandPan];
     self.interactionShieldRecognizer=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(ignoreInteractionShieldTap:)];
     self.interactionShieldRecognizer.cancelsTouchesInView=NO;
     self.interactionShieldRecognizer.delaysTouchesBegan=NO;
@@ -363,7 +374,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (BOOL)isExpanded { return _expanded; }
 - (UILongPressGestureRecognizer *)cardLongPressRecognizer { return _cardLongPress; }
-- (UISwipeGestureRecognizer *)swipeUpDismissRecognizer { return _swipeUpDismiss; }
+- (UIPanGestureRecognizer *)cardPanRecognizer { return _expandPan; }
 - (UITapGestureRecognizer *)interactionShieldRecognizer { return _interactionShieldRecognizer; }
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
@@ -408,6 +419,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
     if (_expanded == expanded) return;
     _expanded = expanded;
+    self.interactiveExpansion = NO;
+    self.interactiveProgress = expanded ? 1.0 : 0.0;
     CGFloat targetHeight = [self heightForCurrentWidth];
     [self setNeedsLayout];
 
@@ -424,27 +437,42 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         [self layoutIfNeeded];
     };
     if (animated) {
-        [UIView animateWithDuration:0.26 delay:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+        [UIView animateWithDuration:0.36 delay:0
+             usingSpringWithDamping:0.86 initialSpringVelocity:0.2
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:layoutBlock completion:nil];
     } else {
         layoutBlock();
     }
 }
 
-- (CGFloat)heightForWidth:(CGFloat)width {
+- (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    if (self.compactMode && self.isExpanded) {
+    return MAX(72.0, (self.compactMode ? 94.0 : 112.0) * scale);
+}
+
+- (CGFloat)expandedHeightForWidth:(CGFloat)width {
+    CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+    if (self.compactMode) {
         CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.25);
-        CGRect hostBounds = self.window.bounds;
-        if (CGRectGetWidth(hostBounds) <= 0.0 && self.superview) hostBounds = self.superview.bounds;
-        BOOL landscape = CGRectGetWidth(hostBounds) > CGRectGetHeight(hostBounds) * 1.15;
+        // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
+        CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
+        BOOL landscape = screen.width > screen.height * 1.05;
         if (landscape) return PGClamp(198.0 * vertical * scale, 182.0 * scale, 216.0 * scale);
         CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale;
         return MAX(220.0 * vertical * scale, controlContentHeight);
     }
-    CGFloat height = self.compactMode ? 94.0 : (112.0 + (self.isExpanded ? 64.0 * self.cardHeightScale : 0.0));
-    return MAX(72.0, height * scale);
+    return MAX(72.0, (112.0 + 64.0 * self.cardHeightScale) * scale);
+}
+
+- (CGFloat)heightForWidth:(CGFloat)width {
+    return self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
+}
+
+/// 0 = 完全收起，1 = 完全展开。拖动时取手指进度，否则取稳定状态。
+- (CGFloat)expansionProgress {
+    if (self.interactiveExpansion) return PGClamp(self.interactiveProgress, 0.0, 1.0);
+    return self.isExpanded ? 1.0 : 0.0;
 }
 
 - (CGFloat)heightForCurrentWidth {
@@ -463,7 +491,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat base = MAX(0.0, self.cornerRadius * scale);
     CGFloat radius = base;
     switch (self.cornerStyle) {
-        case 1: radius = self.isExpanded ? base : half; break;  // 收起永远正圆，展开跟滑杆
+        case 1: radius = (self.isExpanded || self.interactiveExpansion) ? base : half; break;  // 收起永远正圆，展开跟滑杆
         case 2: radius = half; break;                            // 收起/展开都半高
         case 3: radius = MIN(base, 16.0 * scale); break;         // 小圆角
         default: radius = base; break;                           // 统一
@@ -632,13 +660,15 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.titleLabel.hidden = NO;
         self.artistLabel.hidden = NO;
 
-        self.progressSlider.hidden = !self.isExpanded;
-        self.elapsedLabel.hidden = !self.isExpanded;
-        self.durationLabel.hidden = !self.isExpanded;
-        self.previousButton.hidden = !self.isExpanded;
-        self.playPauseButton.hidden = !self.isExpanded;
-        self.nextButton.hidden = !self.isExpanded;
-        if (self.isExpanded) {
+        BOOL expandedLayout = self.isExpanded || self.interactiveExpansion;
+        CGFloat expansion = [self expansionProgress];
+        self.progressSlider.hidden = !expandedLayout;
+        self.elapsedLabel.hidden = !expandedLayout;
+        self.durationLabel.hidden = !expandedLayout;
+        self.previousButton.hidden = !expandedLayout;
+        self.playPauseButton.hidden = !expandedLayout;
+        self.nextButton.hidden = !expandedLayout;
+        if (expandedLayout) {
             // Row three: seek bar and time labels.
             CGFloat progressY = albumY + art + 7.0 * scale;
             CGFloat sliderH = 17.0 * scale;
@@ -660,6 +690,15 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             self.previousButton.frame = CGRectMake(controlsX, controlsY, buttonSize, buttonSize);
             self.playPauseButton.frame = CGRectMake(controlsX + buttonSize + buttonGap, controlsY, buttonSize, buttonSize);
             self.nextButton.frame = CGRectMake(controlsX + (buttonSize + buttonGap) * 2.0, controlsY, buttonSize, buttonSize);
+            // 拖动时按进度淡入：底部按钮先从下缘滑出，进度条最后出现，避免半高时两行重叠。
+            CGFloat controlsAlpha = PGClamp((expansion - 0.30) / 0.30, 0.0, 1.0);
+            CGFloat seekAlpha = PGClamp((expansion - 0.68) / 0.32, 0.0, 1.0);
+            self.previousButton.alpha = controlsAlpha;
+            self.playPauseButton.alpha = controlsAlpha;
+            self.nextButton.alpha = controlsAlpha;
+            self.progressSlider.alpha = seekAlpha;
+            self.elapsedLabel.alpha = seekAlpha;
+            self.durationLabel.alpha = seekAlpha;
         } else {
             self.progressSlider.frame = CGRectZero;
             self.elapsedLabel.frame = CGRectZero;
@@ -985,11 +1024,13 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     self.isSeeking = NO;
 }
 
-- (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {
-    if (recognizer.state != UIGestureRecognizerStateRecognized) return;
+/// 长按回收卡片：下沉 + 淡出，收回到顶部抓取条方向。
+- (void)dismissCardAnimated {
     [self stopUpdating];
-    CGAffineTransform target = CGAffineTransformTranslate(self.transform, 0.0, -18.0);
-    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
+    self.interactiveExpansion = NO;
+    CGAffineTransform target = CGAffineTransformConcat(self.transform, CGAffineTransformMakeScale(0.94, 0.94));
+    target = CGAffineTransformTranslate(target, 0.0, -10.0);
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
         self.alpha = 0.0;
         self.transform = target;
     } completion:^(BOOL finished) {
@@ -999,19 +1040,98 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 }
 
 - (void)handleCardLongPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateBegan) return;
+    if (self.vibrationFeedbackEnabled) {
+        UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [generator prepare];
+        [generator impactOccurred];
+    }
+    // 长按不再切换展开，而是把卡片回收掉（替代旧的上滑回收）。
+    [self dismissCardAnimated];
+}
+
+#pragma mark - 下拉展开 / 上推收起
+
+- (void)handleExpandPan:(UIPanGestureRecognizer *)recognizer {
+    CGFloat width = CGRectGetWidth(self.bounds);
+    if (width <= 1.0) return;
+    CGFloat collapsedHeight = [self collapsedHeightForWidth:width];
+    CGFloat expandedHeight = [self expandedHeightForWidth:width];
+    CGFloat distance = MAX(1.0, expandedHeight - collapsedHeight);
+
     if (recognizer.state == UIGestureRecognizerStateBegan) {
+        self.interactiveExpansion = YES;
+        self.interactiveStartProgress = self.isExpanded ? 1.0 : 0.0;
+        self.interactiveProgress = self.interactiveStartProgress;
+        // 立即切到展开排版（仅为拖拽服务，isExpanded 保持原值，避免宿主宽度跳变）。
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
         if (self.vibrationFeedbackEnabled) {
-            UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+            UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
             [generator prepare];
             [generator impactOccurred];
         }
-        // Long-press toggles between the two-row card and the expanded player;
-        // this keeps it retractable without adding an arrow or close button.
-        [self setExpanded:!self.isExpanded animated:YES];
-        if (self.onLongPressStateChange) self.onLongPressStateChange(self.isExpanded);
-    } else if (recognizer.state == UIGestureRecognizerStateEnded || recognizer.state == UIGestureRecognizerStateCancelled || recognizer.state == UIGestureRecognizerStateFailed) {
-        // Finish the panel-transfer deferral; a later long press can collapse.
-        if (self.onLongPressStateChange) self.onLongPressStateChange(NO);
+        return;
+    }
+
+    if (recognizer.state == UIGestureRecognizerStateChanged) {
+        // 手指在卡片自身坐标系里“向下”为正，横屏旋转后依然成立。
+        CGFloat delta = [recognizer translationInView:self].y;
+        CGFloat progress = PGClamp(self.interactiveStartProgress + delta / distance, 0.0, 1.0);
+        if (fabs(progress - self.interactiveProgress) < 0.0005) return;
+        self.interactiveProgress = progress;
+        CGFloat height = collapsedHeight + distance * progress;
+        [self setNeedsLayout];
+        if (self.onInteractiveResize) self.onInteractiveResize(height);
+        else {
+            CGRect frame = self.frame;
+            frame.size.height = height;
+            self.frame = frame;
+        }
+        return;
+    }
+
+    if (recognizer.state == UIGestureRecognizerStateEnded ||
+        recognizer.state == UIGestureRecognizerStateCancelled ||
+        recognizer.state == UIGestureRecognizerStateFailed) {
+        CGFloat progress = self.interactiveProgress;
+        CGFloat velocity = [recognizer velocityInView:self].y;
+        BOOL expand;
+        if (recognizer.state != UIGestureRecognizerStateEnded) {
+            expand = progress > 0.5;
+        } else if (progress >= 0.5) {
+            expand = velocity > -350.0;   // 过中点：除非明显上甩，否则展开
+        } else {
+            expand = velocity > 550.0;    // 未过中点：只有明显下甩才继续展开
+        }
+        [self finishInteractiveExpansion:expand velocity:velocity];
+    }
+}
+
+- (void)finishInteractiveExpansion:(BOOL)expand velocity:(CGFloat)velocity {
+    self.interactiveExpansion = NO;
+    self.interactiveProgress = expand ? 1.0 : 0.0;
+    _expanded = expand;
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat targetHeight = expand ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
+    [self setNeedsLayout];
+    CGFloat springVelocity = MIN(2.0, fabs(velocity) / 1400.0);
+    [UIView animateWithDuration:0.36 delay:0
+         usingSpringWithDamping:0.86 initialSpringVelocity:springVelocity
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                     animations:^{ [self layoutIfNeeded]; }
+                     completion:nil];
+    if (self.onHeightChange) self.onHeightChange(targetHeight);
+    else {
+        [UIView animateWithDuration:0.36 delay:0
+             usingSpringWithDamping:0.86 initialSpringVelocity:springVelocity
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            CGRect frame = self.frame;
+            frame.size.height = targetHeight;
+            self.frame = frame;
+            [self layoutIfNeeded];
+        } completion:nil];
     }
 }
 
