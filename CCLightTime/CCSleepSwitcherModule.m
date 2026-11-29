@@ -162,17 +162,8 @@ static void STApplyTimeout(NSInteger timeout, void (^completion)(BOOL)) {
     NSNumber *value = @(storedValue);
     gSTIsApplying = YES;
     gSTLastWriteSucceeded = YES;
-    void (^finished)(NSError *) = ^(NSError *error) {
+    void (^finished)(void) = ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) {
-                NSLog(@"[CCLightTime] ManagedConfiguration rejected Auto-Lock value: %@", error);
-                BOOL fallback = timeout < 0 && STNeverFallbackAllowed(connection, feature) &&
-                    STSetSpringBoardNeverLock(YES) && STSpringBoardNeverLockEnabled();
-                gSTIsApplying = NO;
-                gSTLastWriteSucceeded = fallback;
-                if (completion) completion(fallback);
-                return;
-            }
             STVerifyTimeout(connection, feature, timeout, 0, completion);
         });
     };
