@@ -89,6 +89,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIView *sheenContainer;
 @property (nonatomic, strong) CAGradientLayer *topSheenLayer;
 @property (nonatomic, strong) CAGradientLayer *sweepSheenLayer;
+@property (nonatomic, strong) CAShapeLayer *sweepWaveMask;
 @property (nonatomic, strong) CAGradientLayer *bottomSheenLayer;
 @property (nonatomic, assign) BOOL sheenRunning;
 @property (nonatomic, strong) UILabel *timeLabel;
@@ -147,6 +148,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)toggleCardMode;
 - (void)applyModeVisibility;
 - (void)updateSheenAnimation;
+- (CGPathRef)pgWavePathForWidth:(CGFloat)width height:(CGFloat)height phase:(CGFloat)phase CF_RETURNS_RETAINED;
+- (void)pgUpdateSweepWaveForWidth:(CGFloat)width height:(CGFloat)height;
 @end
 
 @implementation PGGrabberOverlayView
@@ -234,12 +237,16 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
     _sweepSheenLayer = [CAGradientLayer layer];
     _sweepSheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-                                (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor,
+                                (id)[UIColor colorWithWhite:1.0 alpha:0.58].CGColor,
                                 (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
-    _sweepSheenLayer.locations = @[@0.0, @0.5, @1.0];
+    _sweepSheenLayer.locations = @[@0.0, @0.46, @1.0];
     _sweepSheenLayer.startPoint = CGPointMake(0.0, 0.0);
     _sweepSheenLayer.endPoint = CGPointMake(0.7, 1.0);
     _sweepSheenLayer.compositingFilter = @"plusLighter";
+    // 扫光不再是斜向直条，而是波浪形光带：用正弦带做遮罩，再叠加相位动画。
+    _sweepWaveMask = [CAShapeLayer layer];
+    _sweepWaveMask.fillColor = UIColor.whiteColor.CGColor;
+    _sweepSheenLayer.mask = _sweepWaveMask;
     [_sheenContainer.layer addSublayer:_sweepSheenLayer];
 
     _bottomSheenLayer = [CAGradientLayer layer];
@@ -706,8 +713,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.sheenContainer.frame = self.bounds;
     self.topSheenLayer.frame = CGRectMake(0.0, 0.0, width, MAX(1.0, height * 0.62));
     self.bottomSheenLayer.frame = CGRectMake(0.0, height * 0.76, width, MAX(1.0, height * 0.24));
-    CGFloat sweepWidth = MAX(96.0, width * 0.52);
-    self.sweepSheenLayer.frame = CGRectMake(0.0, -height * 0.25, sweepWidth, MAX(1.0, height * 1.5));
+    CGFloat sweepWidth = MAX(110.0, width * 0.56);
+    CGFloat sweepHeight = MAX(1.0, height * 1.5);
+    self.sweepSheenLayer.frame = CGRectMake(0.0, -height * 0.25, sweepWidth, sweepHeight);
+    [self pgUpdateSweepWaveForWidth:sweepWidth height:sweepHeight];
     [self updateSheenAnimation];
 
     // 控制卡：状态行 + 亮度/音量两条滑杆，媒体元素全部退场。
@@ -1087,7 +1096,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = NSLocale.currentLocale;
-    formatter.dateFormat = PerfectGrabberPreferences.sharedPreferences.disable24Hour ? @"h:mm a" : @"HH:mm";
+    formatter.dateFormat = @"HH:mm";   // 固定 24 小时制
     self.timeLabel.attributedText = PGStatusItem(@"clock", @"◷", [formatter stringFromDate:NSDate.date] ?: @"--:--");
 
     PerfectGrabberPreferences *preferences = PerfectGrabberPreferences.sharedPreferences;
@@ -1263,10 +1272,55 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     [self setNeedsLayout];
 }
 
+/// 正弦光带路径：上下两条同相位的正弦线围出一条波浪形亮带。
+- (CGPathRef)pgWavePathForWidth:(CGFloat)width height:(CGFloat)height phase:(CGFloat)phase CF_RETURNS_RETAINED {
+    CGMutablePathRef path = CGPathCreateMutable();
+    const NSUInteger steps = 36;
+    const CGFloat mid = height * 0.52;
+    const CGFloat amplitude = height * 0.075;
+    const CGFloat thickness = height * 0.20;
+    const CGFloat waves = 1.6;
+    for (NSUInteger index = 0; index <= steps; index++) {
+        CGFloat progress = (CGFloat)index / (CGFloat)steps;
+        CGFloat x = width * progress;
+        CGFloat y = mid + sin(waves * 2.0 * M_PI * progress + phase) * amplitude;
+        if (index == 0) CGPathMoveToPoint(path, NULL, x, y);
+        else CGPathAddLineToPoint(path, NULL, x, y);
+    }
+    for (NSInteger index = (NSInteger)steps; index >= 0; index--) {
+        CGFloat progress = (CGFloat)index / (CGFloat)steps;
+        CGFloat x = width * progress;
+        CGFloat y = mid + thickness + sin(waves * 2.0 * M_PI * progress + phase) * amplitude;
+        CGPathAddLineToPoint(path, NULL, x, y);
+    }
+    CGPathCloseSubpath(path);
+    return path;
+}
+
+- (void)pgUpdateSweepWaveForWidth:(CGFloat)width height:(CGFloat)height {
+    if (!self.sweepWaveMask || width < 2.0 || height < 2.0) return;
+    self.sweepWaveMask.frame = CGRectMake(0.0, 0.0, width, height);
+    NSMutableArray *paths = [NSMutableArray arrayWithCapacity:4];
+    for (NSInteger phase = 0; phase < 4; phase++) {
+        CGPathRef path = [self pgWavePathForWidth:width height:height phase:(CGFloat)phase * (CGFloat)M_PI_2];
+        [paths addObject:(__bridge_transfer id)path];
+    }
+    self.sweepWaveMask.path = (__bridge CGPathRef)paths.firstObject;
+    if (self.window) {
+        CAKeyframeAnimation *morph = [CAKeyframeAnimation animationWithKeyPath:@"path"];
+        morph.values = paths;
+        morph.duration = 3.4;
+        morph.repeatCount = HUGE_VALF;
+        morph.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        [self.sweepWaveMask addAnimation:morph forKey:@"pg.wave"];
+    }
+}
+
 - (void)updateSheenAnimation {
     if (!self.sweepSheenLayer) return;
     if (!self.window) {
         [self.sweepSheenLayer removeAnimationForKey:@"pg.sweep"];
+        [self.sweepWaveMask removeAnimationForKey:@"pg.wave"];
         self.sheenRunning = NO;
         return;
     }

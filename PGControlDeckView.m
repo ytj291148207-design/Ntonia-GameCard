@@ -4,32 +4,75 @@
 #import <objc/message.h>
 #import <math.h>
 
-static id PGBacklightController(void) {
-    Class cls = NSClassFromString(@"SBBacklightController");
+static id PGSharedInstance(NSString *className) {
+    Class cls = NSClassFromString(className);
     if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
     return ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
 }
 
+/// 私有 API 的参数类型在不同系统上可能是 float 也可能是 double，
+/// 直接用错类型会传到错误的寄存器（表现为“拖了没反应”），所以按签名派发。
+static BOOL PGCallNumberSetter(id target, SEL selector, double value) {
+    if (!target || ![target respondsToSelector:selector]) return NO;
+    NSMethodSignature *signature = [target methodSignatureForSelector:selector];
+    if (!signature || signature.numberOfArguments < 3) return NO;
+    const char *type = [signature getArgumentTypeAtIndex:2];
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+    invocation.target = target;
+    invocation.selector = selector;
+    if (type[0] == 'd') {
+        [invocation setArgument:&value atIndex:2];
+    } else {
+        float single = (float)value;
+        [invocation setArgument:&single atIndex:2];
+    }
+    [invocation invoke];
+    return YES;
+}
+
+static BOOL PGReadNumber(id target, SEL selector, double *outValue) {
+    if (!target || ![target respondsToSelector:selector]) return NO;
+    NSMethodSignature *signature = [target methodSignatureForSelector:selector];
+    if (!signature || signature.methodReturnLength <= 0) return NO;
+    const char *type = signature.methodReturnType;
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+    invocation.target = target;
+    invocation.selector = selector;
+    [invocation invoke];
+    if (type[0] == 'd') {
+        double value = 0.0;
+        [invocation getReturnValue:&value];
+        *outValue = value;
+    } else if (type[0] == 'f') {
+        float value = 0.0f;
+        [invocation getReturnValue:&value];
+        *outValue = value;
+    } else {
+        return NO;
+    }
+    return YES;
+}
+
+/// iOS 15/16 用 SBDisplayBrightnessController，旧系统才用 SBBacklightController。
 static float PGBacklightLevel(void) {
-    id controller = PGBacklightController();
-    SEL getter = NSSelectorFromString(@"backlightLevel");
-    if (controller && [controller respondsToSelector:getter]) {
-        float level = ((float (*)(id, SEL))objc_msgSend)(controller, getter);
-        if (isfinite(level) && level >= 0.0f && level <= 1.0f) return level;
+    double level = 0.0;
+    if (PGReadNumber(PGSharedInstance(@"SBDisplayBrightnessController"), NSSelectorFromString(@"brightnessLevel"), &level) &&
+        isfinite(level) && level >= 0.0 && level <= 1.0) {
+        return (float)level;
+    }
+    if (PGReadNumber(PGSharedInstance(@"SBBacklightController"), NSSelectorFromString(@"backlightLevel"), &level) &&
+        isfinite(level) && level >= 0.0 && level <= 1.0) {
+        return (float)level;
     }
     return (float)UIScreen.mainScreen.brightness;
 }
 
 static void PGSetBacklightLevel(float level) {
     level = (float)MIN(1.0, MAX(0.0, isfinite(level) ? level : 0.5f));
-    id controller = PGBacklightController();
-    SEL setter = NSSelectorFromString(@"setBacklightLevel:");
-    if (controller && [controller respondsToSelector:setter]) {
-        ((void (*)(id, SEL, float))objc_msgSend)(controller, setter, level);
-        return;
-    }
-    // 没有私有背光控制器时退回公开 API（SpringBoard 内同样生效）。
-    UIScreen.mainScreen.brightness = level;
+    // 三条路径都发一遍：任意一条生效就能看到亮度变化，多余的调用没有副作用。
+    PGCallNumberSetter(PGSharedInstance(@"SBDisplayBrightnessController"), NSSelectorFromString(@"setBrightnessLevel:"), level);
+    PGCallNumberSetter(PGSharedInstance(@"SBBacklightController"), NSSelectorFromString(@"setBacklightLevel:"), level);
+    @try { UIScreen.mainScreen.brightness = level; } @catch (__unused NSException *e) { }
 }
 
 @interface PGControlDeckView ()
@@ -43,6 +86,7 @@ static void PGSetBacklightLevel(float level) {
 @property (nonatomic, weak) UISlider *systemVolumeSlider;
 @property (nonatomic, strong) UIColor *textColor;
 @property (nonatomic, assign) CGFloat scaleFactor;
+@property (nonatomic, assign) BOOL userDragging;
 @end
 
 @implementation PGControlDeckView
@@ -185,9 +229,12 @@ static void PGSetBacklightLevel(float level) {
 }
 
 - (void)refreshValues {
-    float brightness = PGBacklightLevel();
-    [self.brightnessSlider setValue:brightness animated:NO];
-    self.brightnessValue.text = [NSString stringWithFormat:@"%.0f%%", brightness * 100.0f];
+    // 正在拖时不回读，否则读数会把手指按住的值顶回去。
+    if (!self.userDragging) {
+        float brightness = PGBacklightLevel();
+        [self.brightnessSlider setValue:brightness animated:NO];
+        self.brightnessValue.text = [NSString stringWithFormat:@"%.0f%%", brightness * 100.0f];
+    }
 
     float volume = [self currentVolume];
     [self.volumeSlider setValue:volume animated:NO];
@@ -237,10 +284,12 @@ static void PGSetBacklightLevel(float level) {
 }
 
 - (void)sliderTouchedDown:(UISlider *)slider {
+    self.userDragging = YES;
     if (self.onInteract) self.onInteract(YES);
 }
 
 - (void)sliderTouchEnded:(UISlider *)slider {
+    self.userDragging = NO;
     if (self.onInteract) self.onInteract(NO);
 }
 

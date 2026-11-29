@@ -77,18 +77,18 @@ static void PGWriteValue(NSString *key, id value) {
                forKey:PSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
-    [items addObject:[self timeFormatSpecifier]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
-        @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@300.0, @"max":@800.0},
-        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.7, @"max":@1.6},
+        @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@2000.0},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@24.0},
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
         @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0},
-        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@48.0}
+        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@80.0}
     ];
     for (NSDictionary *option in sliderOptions) {
+        // 标题用 group header，稳定显示在每个滑块左上角（PSSliderCell 自带 label 在部分系统上不渲染）。
+        [items addObject:[PSSpecifier groupSpecifierWithName:option[@"title"]]];
         [items addObject:[self sliderSpecifierWithTitle:option[@"title"]
                                                     key:option[@"key"]
                                                 default:option[@"value"]
@@ -109,47 +109,12 @@ static void PGWriteValue(NSString *key, id value) {
 
 - (PSSpecifier *)sliderSpecifierWithTitle:(NSString *)title key:(NSString *)key
                                  default:(id)value min:(id)minimum max:(id)maximum {
-    PSSpecifier *slider = [self preferenceNamed:title key:key defaultValue:value cell:PSSliderCell];
+    // 标题只放在 group header 上，避免部分系统在 cell 里再绘一遍造成重复。
+    (void)title;
+    PSSpecifier *slider = [self preferenceNamed:@"" key:key defaultValue:value cell:PSSliderCell];
     [slider setProperty:minimum forKey:PSControlMinimumKey];
     [slider setProperty:maximum forKey:PSControlMaximumKey];
     return slider;
-}
-
-/// 时间格式：24 小时 / 12 小时 二选一，进入子页勾选。
-- (PSSpecifier *)timeFormatSpecifier {
-    Class listController = NSClassFromString(@"PSListItemsController");
-    if (!listController) {
-        // 极少数精简版 Preferences 没有 PSListItemsController，退回点击切换。
-        return [self buttonNamed:[self timeFormatButtonTitle] action:@selector(cycleTimeFormat)];
-    }
-    PSSpecifier *specifier = [PSSpecifier preferenceSpecifierNamed:@"时间格式"
-                                                             target:self
-                                                                set:@selector(setPreferenceValue:specifier:)
-                                                                get:@selector(readPreferenceValue:)
-                                                             detail:listController
-                                                               cell:PSLinkListCell
-                                                               edit:Nil];
-    [specifier setProperty:@"Disable24H" forKey:PSKeyNameKey];
-    [specifier setProperty:PGDomain forKey:PSDefaultsKey];
-    [specifier setProperty:@0 forKey:PSDefaultValueKey];
-    [specifier setProperty:@[@0, @1] forKey:@"validValues"];
-    [specifier setProperty:@[@"24 小时（默认）", @"12 小时"] forKey:@"validTitles"];
-    [specifier setProperty:@[@0, @1] forKey:@"values"];
-    [specifier setProperty:@[@"24 小时（默认）", @"12 小时"] forKey:@"titles"];
-    [specifier setProperty:(__bridge NSString *)PGChanged forKey:PSValueChangedNotificationKey];
-    return specifier;
-}
-
-- (NSString *)timeFormatButtonTitle {
-    BOOL twelve = [PGReadValue(@"Disable24H", @NO) boolValue];
-    return [NSString stringWithFormat:@"时间格式 · %@（点击切换）", twelve ? @"12 小时" : @"24 小时"];
-}
-
-- (void)cycleTimeFormat {
-    BOOL twelve = [PGReadValue(@"Disable24H", @NO) boolValue];
-    PGWriteValue(@"Disable24H", @(!twelve));
-    _specifiers = nil;
-    [self reloadSpecifiers];
 }
 
 - (NSString *)backgroundButtonTitle {
@@ -162,10 +127,7 @@ static void PGWriteValue(NSString *key, id value) {
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:PSKeyNameKey];
-    id value = PGReadValue(key, [specifier propertyForKey:PSDefaultValueKey]);
-    // PSListItemsController 用 validValues 里的 NSNumber 做勾选匹配，布尔要归一化。
-    if ([key isEqualToString:@"Disable24H"]) return @([value boolValue]);
-    return value;
+    return PGReadValue(key, [specifier propertyForKey:PSDefaultValueKey]);
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
@@ -342,10 +304,10 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
 }
 
 - (void)onResetSettings {
-    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"Disable24H",
-                      @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale", @"CardHeightScale",
+    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback",
+                      @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
-                      @"CornerStyle", @"BackgroundMode", @"ChargingIcon"];
+                      @"CornerStyle", @"BackgroundMode"];
     for (NSString *key in keys) {
         CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, (__bridge CFStringRef)PGDomain);
     }

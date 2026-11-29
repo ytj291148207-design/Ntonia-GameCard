@@ -59,17 +59,18 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
 - (void)reload {
     self.enabled = [[self valueForKey:@"EnabledPerfectGrabber" fallback:@NO] boolValue];
     self.vibrationFeedback = [[self valueForKey:@"VibrationFeedback" fallback:@YES] boolValue];
-    self.disable24Hour = [[self valueForKey:@"Disable24H" fallback:@NO] boolValue];
+    self.disable24Hour = NO;   // 固定 24 小时制，设置项已移除
     self.fontSize = MAX(8.0, MIN(28.0, [[self valueForKey:@"FontSize" fallback:@15.0] doubleValue]));
     self.textColor = [PerfectGrabberPreferences colorFromHexString:
                       [self valueForKey:@"TextColor" fallback:@"#FFFFFF"] fallback:UIColor.whiteColor];
     self.cardBackgroundColor = [PerfectGrabberPreferences colorFromHexString:
                       [self valueForKey:@"CardBackgroundColor" fallback:@"#0A1420"]
                       fallback:[UIColor colorWithRed:0.039 green:0.078 blue:0.125 alpha:1.0]];
-    self.cardWidth = MAX(300.0, MIN(800.0,
+    // 不再设上限：滑块拖多宽就多宽（只保留一个防溢出的绝对上限）。
+    self.cardWidth = MAX(240.0, MIN(3000.0,
                       [[self valueForKey:@"CardWidth" fallback:@460.0] doubleValue]));
     self.cardScale = MAX(0.7, MIN(1.6, [[self valueForKey:@"CardScale" fallback:@1.0] doubleValue]));
-    self.cardHeightScale = MAX(0.70, MIN(1.60, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
+    self.cardHeightScale = 1.0;   // 高度滑块已移除，统一按内容高度
     self.fontWeight = MAX(0.0, MIN(1.0, [[self valueForKey:@"FontWeight" fallback:@0.6] doubleValue]));
     self.longPressControls = [[self valueForKey:@"LongPressControls" fallback:@YES] boolValue];
     self.lyricsLookupEnabled = [[self valueForKey:@"LyricsLookupEnabled" fallback:@NO] boolValue];

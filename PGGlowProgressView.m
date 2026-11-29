@@ -9,6 +9,8 @@ static const CGFloat PGGlowThumbSize = 13.0;
     CAGradientLayer *_fillLayer;
     CALayer *_fillMask;
     CAGradientLayer *_sheenLayer;
+    CAGradientLayer *_sparkLayer;
+    CALayer *_sparkMask;
     CALayer *_thumbLayer;
     CALayer *_thumbHalo;
     CALayer *_trackContainer;
@@ -57,6 +59,20 @@ static const CGFloat PGGlowThumbSize = 13.0;
     _sheenLayer.endPoint = CGPointMake(1.0, 0.5);
     _sheenLayer.compositingFilter = @"plusLighter";
     [_trackContainer addSublayer:_sheenLayer];
+
+    // 高速火花：只在已播放段内移动的一条窄亮带，比宽扫光更快更“闪”。
+    _sparkLayer = [CAGradientLayer layer];
+    _sparkLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                           (id)[UIColor colorWithWhite:1.0 alpha:0.95].CGColor,
+                           (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
+    _sparkLayer.locations = @[@0.0, @0.5, @1.0];
+    _sparkLayer.startPoint = CGPointMake(0.0, 0.5);
+    _sparkLayer.endPoint = CGPointMake(1.0, 0.5);
+    _sparkLayer.compositingFilter = @"plusLighter";
+    _sparkMask = [CALayer layer];
+    _sparkMask.backgroundColor = UIColor.whiteColor.CGColor;
+    _sparkLayer.mask = _sparkMask;
+    [_trackContainer addSublayer:_sparkLayer];
 
     _thumbHalo = [CALayer layer];
     _thumbHalo.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
@@ -132,6 +148,10 @@ static const CGFloat PGGlowThumbSize = 13.0;
     const CGFloat sheenWidth = MAX(44.0, width * 0.34);
     _sheenLayer.frame = CGRectMake(0.0, -2.0, sheenWidth, PGGlowTrackHeight + 4.0);
 
+    const CGFloat sparkWidth = MAX(18.0, width * 0.10);
+    _sparkLayer.frame = CGRectMake(0.0, 0.0, sparkWidth, PGGlowTrackHeight);
+    _sparkMask.frame = CGRectMake(0.0, 0.0, filled, PGGlowTrackHeight);
+
     CGFloat thumbY = (height - PGGlowThumbSize) * 0.5;
     CGFloat thumbX = MIN(MAX(0.0, filled - PGGlowThumbSize * 0.5), width - PGGlowThumbSize);
     _thumbLayer.frame = CGRectMake(thumbX, thumbY, PGGlowThumbSize, PGGlowThumbSize);
@@ -167,6 +187,51 @@ static const CGFloat PGGlowThumbSize = 13.0;
     pulse.repeatCount = HUGE_VALF;
     pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [_sheenLayer addAnimation:pulse forKey:@"pg.pulse"];
+
+    // 火花沿轨道快速掠过（超出已播放段的部分被遮罩裁掉）。
+    CABasicAnimation *spark = [CABasicAnimation animationWithKeyPath:@"position.x"];
+    spark.fromValue = @(-sheenWidth * 0.3);
+    spark.toValue = @(width + sheenWidth * 0.3);
+    spark.duration = 1.55;
+    spark.repeatCount = HUGE_VALF;
+    spark.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [_sparkLayer addAnimation:spark forKey:@"pg.spark"];
+
+    // 光点呼吸：外圈光晕一胀一缩，静止时也有生命感。
+    if (![_thumbHalo animationForKey:@"pg.haloScale"]) {
+        CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        scale.fromValue = @0.86;
+        scale.toValue = @1.18;
+        scale.duration = 1.25;
+        scale.autoreverses = YES;
+        scale.repeatCount = HUGE_VALF;
+        scale.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [_thumbHalo addAnimation:scale forKey:@"pg.haloScale"];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @0.45;
+        fade.toValue = @0.95;
+        fade.duration = 1.25;
+        fade.autoreverses = YES;
+        fade.repeatCount = HUGE_VALF;
+        fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [_thumbHalo addAnimation:fade forKey:@"pg.haloFade"];
+    }
+
+    // 填充渐变缓慢变色：白 → 冰蓝 → 淡紫 → 白。
+    if (![_fillLayer animationForKey:@"pg.hueShift"]) {
+        NSArray *paletteA = @[(id)[UIColor colorWithWhite:1.0 alpha:0.92].CGColor,
+                              (id)[UIColor colorWithRed:0.62 green:0.93 blue:1.0 alpha:1.0].CGColor,
+                              (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
+        NSArray *paletteB = @[(id)[UIColor colorWithRed:0.70 green:0.86 blue:1.0 alpha:0.95].CGColor,
+                              (id)[UIColor colorWithRed:0.86 green:0.72 blue:1.0 alpha:1.0].CGColor,
+                              (id)[UIColor colorWithRed:0.62 green:0.96 blue:0.95 alpha:0.98].CGColor];
+        CAKeyframeAnimation *shift = [CAKeyframeAnimation animationWithKeyPath:@"colors"];
+        shift.values = @[paletteA, paletteB, paletteA];
+        shift.duration = 5.6;
+        shift.repeatCount = HUGE_VALF;
+        shift.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [_fillLayer addAnimation:shift forKey:@"pg.hueShift"];
+    }
     _sheenRunning = YES;
 }
 
@@ -174,6 +239,9 @@ static const CGFloat PGGlowThumbSize = 13.0;
     [super didMoveToWindow];
     if (!self.window) {
         [_sheenLayer removeAllAnimations];
+        [_sparkLayer removeAllAnimations];
+        [_thumbHalo removeAllAnimations];
+        [_fillLayer removeAllAnimations];
         _sheenRunning = NO;
     } else {
         [self setNeedsLayout];

@@ -298,10 +298,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 }
 
 - (CGFloat)preferredWidth {
-    CGFloat width = MAX(300.0, PerfectGrabberPreferences.sharedPreferences.cardWidth);
-    BOOL landscape = [self isLandscapeForWindow:self.panelWindow ?: self.overlayWindow];
-    if (landscape) return MIN(width, self.card.isExpanded ? 400.0 : 380.0);
-    return self.card.isExpanded ? width : MIN(440.0, width);
+    // 宽度交给滑块全权决定，不再按横竖屏/展开态做二次限制。
+    return MAX(240.0, PerfectGrabberPreferences.sharedPreferences.cardWidth);
 }
 
 - (UIWindow *)overlayWindowForScene:(UIWindowScene *)scene hostWindow:(UIWindow *)hostWindow {
@@ -496,9 +494,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     CGFloat canvasWidth = CGRectGetWidth(canvas.bounds);
     CGFloat canvasHeight = CGRectGetHeight(canvas.bounds);
     BOOL landscape = [self isLandscapeForWindow:canvas.window ?: self.panelWindow];
-    CGFloat landscapeWidth = UIScreen.mainScreen.coordinateSpace.bounds.size.width;
-    CGFloat availableWidth = (landscape && landscapeWidth > canvasWidth) ? landscapeWidth - 24.0 : canvasWidth - 12.0;
-    CGFloat width = MIN(MAX(260.0, self.preferredWidth), MAX(260.0, availableWidth));
+    // 允许卡片比可视区域更宽（滑块拉到多宽就多宽），只保留最低宽度。
+    CGFloat width = MAX(240.0, self.preferredWidth);
     CGPoint anchor = CGPointMake(canvasWidth * 0.5, 0.0);
     UIWindow *targetWindow = canvas.window;
     if (self.panelWindow && targetWindow) {
@@ -506,8 +503,10 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         anchor = [self.panelWindow convertPoint:panelPoint toWindow:targetWindow];
     }
     CGFloat xAnchor = (isfinite(anchor.x) && anchor.x >= 0.0) ? anchor.x : canvasWidth * 0.5;
-    CGFloat left = landscape ? (canvasWidth - width) * 0.5
-                             : MAX(6.0, MIN(xAnchor - width * 0.5, canvasWidth - width - 6.0));
+    // 比可视区域还宽时居中展示（两边对称溢出），否则按锚点贴边。
+    CGFloat left = (landscape || width >= canvasWidth - 12.0)
+                       ? (canvasWidth - width) * 0.5
+                       : MAX(6.0, MIN(xAnchor - width * 0.5, canvasWidth - width - 6.0));
     CGFloat top = MAX(58.0, anchor.y + 10.0);
     CGFloat h = MIN(height, MAX(1.0, canvasHeight - top - 10.0));
     if (landscape) {
