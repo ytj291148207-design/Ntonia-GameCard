@@ -338,6 +338,9 @@ typedef struct {
         layer.device = PGFluidRenderer.sharedRenderer.device;
         layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         layer.framebufferOnly = YES;
+        // 拿不到 drawable 时不要等（默认会阻塞到超时），宁可少画一帧。
+        layer.allowsNextDrawableTimeout = NO;
+        layer.maximumDrawableCount = 3;
         layer.opaque = NO;
         layer.backgroundColor = UIColor.clearColor.CGColor;
         _fluidLayer = layer;
@@ -360,7 +363,8 @@ typedef struct {
 }
 
 - (void)pgStartDisplayLink {
-    if (_displayLink || !self.window) return;
+    if (_displayLink) return;
+    if (!self.window) return;
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(pgTick:)];
     _displayLink.preferredFramesPerSecond = 30;
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -398,6 +402,8 @@ typedef struct {
         return;
     }
     if (PGFluidRenderer.sharedRenderer.ready) [self pgActivateFluidIfReady];
+    // 卡片被回收过再呼出时，displayLink 早已停止；这里必须重新开起来。
+    if (_usingFluid) [self pgStartDisplayLink];
     [self setNeedsLayout];
 }
 
@@ -419,7 +425,11 @@ typedef struct {
         _fluidLayer.contentsScale = MAX(1.0, UIScreen.mainScreen.scale);
         [CATransaction commit];
     }
-    if (_usingFluid) return;   // GPU 版本自己画轨道/填充/把手，CA 层全部让位
+    if (_usingFluid) {
+        // GPU 版本自己画轨道/填充/把手，CA 层全部让位；顺手保证动效在跑。
+        [self pgStartDisplayLink];
+        return;
+    }
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];

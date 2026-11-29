@@ -145,30 +145,23 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 @implementation PGOverlayRootController
 - (BOOL)shouldAutorotate { return YES; }
 - (UIInterfaceOrientation)pgCurrentInterfaceOrientation {
-    // The overlay must use the active display's oriented coordinate space. Its
-    // helper scene/host window can remain portrait and leave card children
-    // clipped against a narrow edge strip in a landscape game.
-    CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
-    if (screen.width > screen.height * 1.05) {
-        UIDeviceOrientation device = UIDevice.currentDevice.orientation;
-        UIInterfaceOrientation hostOrientation = self.targetHostWindow.windowScene.interfaceOrientation;
-        if (device == UIDeviceOrientationLandscapeLeft) return UIInterfaceOrientationLandscapeRight;
-        if (device == UIDeviceOrientationLandscapeRight) return UIInterfaceOrientationLandscapeLeft;
-        if (hostOrientation == UIInterfaceOrientationLandscapeLeft || hostOrientation == UIInterfaceOrientationLandscapeRight) return hostOrientation;
-        if (hostOrientation == UIInterfaceOrientationPortrait) return UIInterfaceOrientationLandscapeRight;
-        return UIInterfaceOrientationLandscapeLeft;
+    // 不管手机是顺时针还是逆时针横过来，都以"游戏场景的真实界面方向"为准：
+    // 场景方向就是玩家看到的画面方向，overlay 跟着它就不会被转 180°，
+    // 卡片也就不会跑到屏幕下方（旧实现拿设备方向反推，两种握法必有一种是反的）。
+    UIInterfaceOrientation sceneOrientation = self.targetScene.interfaceOrientation;
+    if (sceneOrientation == UIInterfaceOrientationUnknown && self.targetHostWindow.windowScene) {
+        sceneOrientation = self.targetHostWindow.windowScene.interfaceOrientation;
     }
-    if (screen.height > screen.width * 1.05) {
-        return UIDevice.currentDevice.orientation == UIDeviceOrientationPortraitUpsideDown ? UIInterfaceOrientationPortraitUpsideDown : UIInterfaceOrientationPortrait;
-    }
-    UIInterfaceOrientation hostOrientation = self.targetHostWindow.windowScene.interfaceOrientation;
-    if (hostOrientation != UIInterfaceOrientationUnknown) return hostOrientation;
+    if (sceneOrientation != UIInterfaceOrientationUnknown) return sceneOrientation;
+
+    // 场景还没起来时退化成设备方向。
     UIDeviceOrientation device = UIDevice.currentDevice.orientation;
     if (device == UIDeviceOrientationLandscapeLeft) return UIInterfaceOrientationLandscapeRight;
     if (device == UIDeviceOrientationLandscapeRight) return UIInterfaceOrientationLandscapeLeft;
     if (device == UIDeviceOrientationPortraitUpsideDown) return UIInterfaceOrientationPortraitUpsideDown;
     return UIInterfaceOrientationPortrait;
 }
+
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     switch ([self pgCurrentInterfaceOrientation]) {
         case UIInterfaceOrientationPortrait: return UIInterfaceOrientationMaskPortrait;
@@ -645,7 +638,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     } else {
         left = MAX(6.0, MIN(xAnchor - width * 0.5, canvasWidth - width - 6.0));
     }
-    CGFloat top = MAX(58.0, anchor.y + 10.0);
+    // 固定贴"下拉通知那条边"：不再跟随胶囊的 y，换手/换握法位置都不变。
+    CGFloat top = MAX(72.0, canvas.safeAreaInsets.top + 24.0);
     CGFloat h = MIN(height, MAX(1.0, canvasHeight - top - 10.0));
     if (landscape) {
         // Reference placement: centered horizontally and pinned just under the
@@ -706,7 +700,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         CGFloat widthLimit = landscape ? MAX(1.0, landscapeWidth - 24.0) : MAX(1.0, overlayWidth - 16.0);
         CGFloat width = MIN(frame.size.width, widthLimit);
         CGFloat safeTop = self.overlayWindow.safeAreaInsets.top;
-        CGFloat y = landscape ? MAX(12.0, safeTop + 8.0) : MAX(58.0, anchor.y + 10.0);
+        CGFloat y = landscape ? MAX(12.0, safeTop + 8.0) : MAX(72.0, safeTop + 24.0);
         CGFloat cardHeight = MIN(frame.size.height, MAX(1.0, overlayHeight - y - 12.0));
         BOOL snap = YES;
         @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = YES; }
@@ -748,7 +742,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         CGFloat widthLimit = landscape ? MAX(1.0, landscapeWidth - 24.0) : MAX(1.0, overlayWidth - 16.0);
         CGFloat width = MIN(frame.size.width, widthLimit);
         CGFloat y = landscape ? MAX(12.0, self.overlayWindow.safeAreaInsets.top + 8.0)
-                              : MAX(anchor.y + 2.0, 8.0);
+                              : MAX(72.0, self.overlayWindow.safeAreaInsets.top + 24.0);
         CGFloat cardHeight = MIN(height, MAX(1.0, overlayHeight - y - 12.0));
         BOOL snap = YES;
         @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = YES; }

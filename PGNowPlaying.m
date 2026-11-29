@@ -126,6 +126,10 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 @property (nonatomic, assign) BOOL elapsedAdvancing;     // 播放进度在往前走
 @property (nonatomic, assign) double lastElapsed;
 @property (nonatomic, assign) BOOL hasElapsedSample;
+/// 最近一次确认在播的时刻：暂停判定加一点宽限，避免 MR 信号抖动导致进度条一顿一顿。
+@property (nonatomic, assign) NSTimeInterval lastPlayingTime;
+/// 连续多少次采样完全没有任何"在播"信号（MR 播放态 / 速率 / 进度前进）。
+@property (nonatomic, assign) NSInteger silentSampleCount;
 /// 诊断用：最近一次取到的原始信息，只在状态变化时打日志。
 @property (nonatomic, assign) double lastRate;
 /// "字典里没有标题"的键清单只打一次，别刷屏。
@@ -135,11 +139,22 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 @implementation PGNowPlaying
 
 - (double)elapsed {
-    if (!self.monitoring || !self.isPlaying || self.elapsedSampleTime <= 0.0) return _elapsed;
-    if (self.hasPlaybackRate && !self.ratePositive) return _elapsed;
-    double rate = self.hasPlaybackRate ? MAX(0.0, self.lastRate) : 1.0;
-    double value = self.elapsedAnchor + MAX(0.0, CACurrentMediaTime() - self.elapsedSampleTime) * rate;
-    return self.duration > 0.0 ? MIN(self.duration, value) : MAX(0.0, value);
+    if (!self.monitoring || self.elapsedSampleTime <= 0.0) return _elapsed;
+    // 只有"确实停了"才冻结进度。
+    // 旧实现里 rate 一读到 0 就直接返回快照值，但不少 App（例如后台放歌的音乐 App）
+    // 根本不上报 PlaybackRate，于是进度条看起来完全卡死、只在 1.5s 轮询时跳一下。
+    double rate = (self.hasPlaybackRate && self.lastRate > 0.01) ? self.lastRate : 1.0;
+    NSTimeInterval now = CACurrentMediaTime();
+    // 有曲目 + 有总时长、且最近几次采样还有信号 = 按在播处理；
+    // 这样即使某个 App 三路信号都给 NO，进度条也不会完全卡死。
+    BOOL optimistic = self.title.length > 0 && self.duration > 0.0 && self.silentSampleCount < 3;
+    BOOL recentlyPlaying = self.isPlaying || optimistic ||
+                           (self.lastPlayingTime > 0.0 && now - self.lastPlayingTime < 2.5);
+    if (!recentlyPlaying) return _elapsed;
+    double value = self.elapsedAnchor + MAX(0.0, now - self.elapsedSampleTime) * rate;
+    if (self.duration > 0.0) value = MIN(self.duration, value);
+    // 进度只前进不后退（换歌/seek 会重置锚点，不受这里影响）。
+    return MAX(_elapsed, value);
 }
 
 + (instancetype)sharedInstance {
@@ -190,9 +205,9 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         }
     }
 
-    // 兜底轮询：少数 App 不发声通知，1.5 秒对一次状态，代价可忽略。
+    // 兜底轮询：少数 App 不发声通知，1 秒对一次状态（三路信号 + 进度校准），代价可忽略。
     [self.pollTimer invalidate];
-    NSTimer *timer = [NSTimer timerWithTimeInterval:1.5
+    NSTimer *timer = [NSTimer timerWithTimeInterval:1.0
                                              target:self
                                            selector:@selector(handlePollTimer)
                                            userInfo:nil
@@ -304,7 +319,9 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         self.ratePositive = NO;
         self.elapsedAdvancing = NO;
         self.hasElapsedSample = NO;
+        self.elapsed = 0.0;
         self.elapsedAnchor = 0.0;
+        self.lastPlayingTime = 0.0;
         self.elapsedSampleTime = CACurrentMediaTime();
         self.duration = 0.0;
         self.artworkData = nil;
@@ -337,6 +354,9 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     if (timelineChanged) {
         self.hasElapsedSample = NO;
         self.pendingSeekDeadline = 0.0;
+        self.lastPlayingTime = 0.0;
+        self.elapsed = 0.0;
+        self.elapsedAnchor = 0.0;
     }
     if (timelineKey.length) self.elapsedTrackKey = timelineKey;
     self.duration = incomingDuration;
@@ -365,6 +385,8 @@ static NSString *PGBundleIdentifierForPID(int pid) {
             self.elapsedAdvancing = NO;
             self.hasElapsedSample = YES;
         }
+        BOOL anySignal = self.mrIsPlaying || (self.hasPlaybackRate && self.ratePositive) || self.elapsedAdvancing;
+        self.silentSampleCount = anySignal ? 0 : (self.silentSampleCount + 1);
         BOOL playingSignal = self.hasPlaybackRate ? self.ratePositive : (wasPlaying || self.mrIsPlaying || self.elapsedAdvancing);
         double rawValue = value;
         double rate = self.hasPlaybackRate ? MAX(0.0, self.lastRate) : 1.0;
@@ -417,6 +439,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 /// 在某些 App（尤其是后台播放）上它稳定返回 NO，歌名就永远出不来。
 - (void)recomputePlaying {
     _playing = self.mrIsPlaying || self.ratePositive || self.elapsedAdvancing;
+    if (_playing) self.lastPlayingTime = CACurrentMediaTime();
     [self notifyIfChanged];
 }
 

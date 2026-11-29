@@ -274,3 +274,11 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - 面板跟随卡片：卡片高度/位置变化时按 0.15s 定时器 + layoutSubviews 双重跟随；卡片被回收时面板同步撤掉，不留孤立滑块条。
 - 卡片容器 PGEdgeCardContainer 的 hitTest 增加对卡片外附加视图（面板）的命中，面板滑块可以正常拖动。
 - 新增「卡片位置」设置项（EdgeSnap，默认开启）：按呼出位置落在屏幕左半/右半，卡片直接贴住对应侧的屏幕边缘（已计入横屏安全区），宽度不超过屏宽时才会贴边；关闭则恢复跟随手势居中。浮层分支（overlayWindow）同步。
+
+## 1.1-90（2026-11-30）
+- 修复流体进度条"卡住不动"：CADisplayLink 只在首次激活时启动过，卡片回收再呼出后（didMoveToWindow 重挂）永不重启，Metal 层永远停在最后一帧。现在 didMoveToWindow / layoutLayers 都会重新拉起 displayLink。
+- 修复进度"秒数不准确"：PGNowPlaying.elapsed 之前只要读到 PlaybackRate = 0 就直接返回快照值，而不少音乐 App 根本不上报该字段，结果进度只在 1.5s 轮询时跳一下。现在 rate 缺失或为 0 时按 1.0 倍推算，且加 2.5s 播放宽限 + "有曲目有总时长且近期有信号"的乐观判定，进度连续平滑；换歌/无曲目时重置为 0，seek 后以目标值为锚点前进。
+- MediaRemote 轮询从 1.5s 加密到 1.0s，时间校准更勤。
+- CAMetalLayer 设置 allowsNextDrawableTimeout = NO、maximumDrawableCount = 3，避免在 SpringBoard 里偶发等待 drawable 卡住。
+- 卡片位置固定贴"下拉通知中心那条边"：竖屏固定贴状态栏下方，横屏固定贴视觉顶部，不再跟随胶囊 y 值。
+- 修复横屏顺时针/逆时针握持时卡片跑到屏幕下方：overlay 根控制器的界面方向改为以游戏场景的真实方向（targetScene.interfaceOrientation）为准，不再用设备方向反推（旧映射在另一种握法下会把窗口转 180°）。
