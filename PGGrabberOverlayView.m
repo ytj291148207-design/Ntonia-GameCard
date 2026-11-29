@@ -152,6 +152,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) PGQuickPanel *quickPanel;
 @property (nonatomic, assign) BOOL quickPanelVisible;
 @property (nonatomic, assign) CGFloat quickPanelRestoreHeight;
+/// 面板挂在卡片下面（卡片外面），卡片高度/位置变化时靠这个定时器跟住。
+@property (nonatomic, strong) NSTimer *quickPanelFollowTimer;
 @property (nonatomic, strong, readwrite) UISwipeGestureRecognizer *dismissSwipeRecognizer;
 @property (nonatomic, strong) PGControlDeckView *controlDeck;
 @property (nonatomic, strong, readwrite) UITapGestureRecognizer *interactionShieldRecognizer;
@@ -646,14 +648,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 }
 
 - (CGFloat)heightForWidth:(CGFloat)width {
-    if (self.quickPanelVisible) {
-        // 快速调节面板打开时，卡片临时长高，保证每个滑块的调节项都放得下。
-        CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-        CGFloat base = self.cardMode == PGCardModeControls
-                           ? [self controlsHeightForWidth:width]
-                           : (self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width]);
-        return MAX(base, 420.0 * scale);
-    }
+    // 快速调节面板已经独立挂在卡片下面，卡片不用再为它长高。
     if (self.cardMode == PGCardModeControls) return [self controlsHeightForWidth:width];
     return self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
 }
@@ -802,12 +797,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat height = CGRectGetHeight(self.bounds);
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
     [self pgApplyCornerRadius];
-    if (self.quickPanel) {
-        CGFloat inset = 8.0 * scale;
-        self.quickPanel.frame = CGRectInset(self.bounds, inset, inset);
-        self.quickPanel.layer.cornerRadius = 16.0 * scale;
-        if (self.quickPanelVisible) [self bringSubviewToFront:self.quickPanel];
-    }
+    if (self.quickPanelVisible) [self pgLayoutQuickPanel];
     self.blurView.frame = self.bounds;
     self.gaussianBlurBackdrop.frame = self.bounds;
     self.tintView.frame = self.bounds;
@@ -1355,6 +1345,8 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 
 - (void)showQuickPanel {
     if (self.quickPanelVisible) return;
+    UIView *host = self.superview;
+    if (!host) return;
     self.quickPanelVisible = YES;
     if (!self.quickPanel) {
         PGQuickPanel *panel = [[PGQuickPanel alloc] initWithFrame:CGRectZero];
@@ -1364,32 +1356,39 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     }
     [self.quickPanel applyTextColor:[self statusTextColor] scale:PGClamp(self.cardScale, 0.75, 1.35)];
     [self.quickPanel reloadValues];
-    [self addSubview:self.quickPanel];
-    [self bringSubviewToFront:self.quickPanel];
+    // 关键：面板挂到卡片外面的同一层容器上，位于卡片正下方，不覆盖播放卡片。
+    self.quickPanel.layer.zPosition = 20.0;
+    [host addSubview:self.quickPanel];
+    [self pgLayoutQuickPanel];
     self.quickPanel.alpha = 0.0;
-    self.quickPanel.transform = CGAffineTransformMakeScale(0.96, 0.96);
-    [self setNeedsLayout];
-    [self layoutIfNeeded];
+    self.quickPanel.transform = CGAffineTransformMakeTranslation(0.0, -8.0);
     [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.quickPanel.alpha = 1.0;
         self.quickPanel.transform = CGAffineTransformIdentity;
     } completion:nil];
-    // 面板打开期间禁用卡片手势，避免滑杆与拖动/长按互相抢。
+    // 面板打开期间禁用卡片拖拽/长按，避免调节时误把卡片拖走。
     _expandPan.enabled = NO;
     _cardLongPress.enabled = NO;
     _modeTap.enabled = NO;
     _dismissSwipeRecognizer.enabled = NO;
     [self heavyHaptic];
-    if (self.onHeightChange) self.onHeightChange([self heightForCurrentWidth]);
+    [self.quickPanelFollowTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.quickPanelFollowTimer = [NSTimer timerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf pgFollowQuickPanel];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.quickPanelFollowTimer forMode:NSRunLoopCommonModes];
 }
 
 - (void)hideQuickPanel {
     if (!self.quickPanelVisible) return;
     self.quickPanelVisible = NO;
+    [self.quickPanelFollowTimer invalidate];
+    self.quickPanelFollowTimer = nil;
     PGQuickPanel *panel = self.quickPanel;
     [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
         panel.alpha = 0.0;
-        panel.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        panel.transform = CGAffineTransformMakeTranslation(0.0, -8.0);
     } completion:^(BOOL finished) {
         [panel removeFromSuperview];
         panel.transform = CGAffineTransformIdentity;
@@ -1399,7 +1398,61 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     _modeTap.enabled = YES;
     _dismissSwipeRecognizer.enabled = YES;
     [self tapHaptic];
-    if (self.onHeightChange) self.onHeightChange([self heightForCurrentWidth]);
+}
+
+/// 把面板摆到卡片正下方：
+/// 宽度跟卡片对齐，高度取紧凑需求；下方空间不够时压缩（面板内部可滚动），
+/// 始终保证面板顶边在卡片底边之下——两者不重叠。
+- (void)pgLayoutQuickPanel {
+    PGQuickPanel *panel = self.quickPanel;
+    UIView *host = self.superview;
+    if (!panel || !host || panel.superview != host) return;
+    CGFloat hostW = CGRectGetWidth(host.bounds);
+    CGFloat hostH = CGRectGetHeight(host.bounds);
+    if (hostW < 2.0 || hostH < 2.0) return;
+    CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+    CGRect cardFrame = self.frame;
+    CGFloat sideGap = 8.0;
+    CGFloat width = MIN(MAX(240.0, CGRectGetWidth(cardFrame)), MAX(160.0, hostW - sideGap * 2.0));
+    CGFloat x = MIN(MAX(sideGap, CGRectGetMinX(cardFrame)), MAX(sideGap, hostW - width - sideGap));
+    CGFloat bottomInset = MAX(host.safeAreaInsets.bottom, 0.0) + 6.0;
+    CGFloat top = CGRectGetMaxY(cardFrame) + 6.0 * scale;
+    CGFloat available = hostH - bottomInset - top;
+    CGFloat desired = [panel preferredHeightForWidth:width];
+    CGFloat height = MAX(0.0, MIN(desired, available));
+    if (available < 120.0) {
+        // 卡片几乎占满屏幕（高度滑到 200%）时下方根本没位置：
+        // 退化成贴底的一条面板，保证还能调，不会整块跑到屏幕外。
+        height = MIN(desired, 160.0 * scale);
+        top = MAX(0.0, hostH - bottomInset - height);
+    }
+    panel.frame = CGRectMake(x, top, width, height);
+    panel.layer.cornerRadius = 14.0 * scale;
+    [panel setNeedsLayout];
+}
+
+- (void)pgFollowQuickPanel {
+    if (!self.quickPanelVisible) {
+        [self.quickPanelFollowTimer invalidate];
+        self.quickPanelFollowTimer = nil;
+        return;
+    }
+    [self pgLayoutQuickPanel];
+}
+
+- (void)willMoveToSuperview:(UIView *)newSuperview {
+    [super willMoveToSuperview:newSuperview];
+    if (newSuperview == nil && self.quickPanelVisible) {
+        // 卡片被回收/重挂时，面板立即跟着撤，避免留下一个孤立的滑块条。
+        self.quickPanelVisible = NO;
+        [self.quickPanelFollowTimer invalidate];
+        self.quickPanelFollowTimer = nil;
+        [self.quickPanel removeFromSuperview];
+        _expandPan.enabled = YES;
+        _cardLongPress.enabled = YES;
+        _modeTap.enabled = YES;
+        _dismissSwipeRecognizer.enabled = YES;
+    }
 }
 
 - (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {

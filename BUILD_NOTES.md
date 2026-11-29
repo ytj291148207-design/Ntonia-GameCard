@@ -267,3 +267,10 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - 进度条换成 GPU 流体着色器（Metal + 运行时编译 MSL：FBM 噪声平流 + 流动光带 + 边缘柔光 + 发光把手），Metal 不可用或编译失败时自动回退原 CA 动效。
 - 修复展开态回桌面卡死：彻底移除 SpringBoard._accessibilityFrontMostApplication 与 SBSCopyFrontmostApplicationDisplayIdentifier（前者会阻塞辅助功能服务把 SpringBoard 主线程钉死 → 桌面冻住，后者在此机型会把 0x10000003 当 CFString 返回 → 崩安全模式），前台判断改走 LSApplicationWorkspace 且只在后台队列执行，1.5s 超时即永久停用轮询；隐藏卡片统一 requestHide 延后一拍执行，避免在回调里重入拆视图树。
 - 快速调节面板临时高度 360→420pt。
+
+## 1.1-89（2026-11-30）
+- 双指长按的「快速调节」面板改为**独立挂在卡片下面**（不再覆盖播放卡片）：面板是容器里卡片之外的平级视图，顶边始终在卡片底边之下，卡片不再为面板临时长高。
+- 面板布局紧凑化：标题移到滑块左侧同一行（行高 33pt），去掉了每行的独立标题行；宽度 ≥400pt 时自动并成两列（7 项从 7 行压到 4 行），整体高度从约 420pt 降到约 180–275pt。
+- 面板跟随卡片：卡片高度/位置变化时按 0.15s 定时器 + layoutSubviews 双重跟随；卡片被回收时面板同步撤掉，不留孤立滑块条。
+- 卡片容器 PGEdgeCardContainer 的 hitTest 增加对卡片外附加视图（面板）的命中，面板滑块可以正常拖动。
+- 新增「卡片位置」设置项（EdgeSnap，默认开启）：按呼出位置落在屏幕左半/右半，卡片直接贴住对应侧的屏幕边缘（已计入横屏安全区），宽度不超过屏宽时才会贴边；关闭则恢复跟随手势居中。浮层分支（overlayWindow）同步。

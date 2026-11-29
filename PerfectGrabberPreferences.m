@@ -21,6 +21,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
 @property (nonatomic, readwrite) CGFloat cardCornerRadius;
 @property (nonatomic, readwrite) NSInteger cornerStyle;
 @property (nonatomic, readwrite) NSInteger backgroundMode;
+@property (nonatomic, readwrite) BOOL edgeSnap;
 @end
 
 @implementation PerfectGrabberPreferences
@@ -80,6 +81,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
                             [[self valueForKey:@"CardCornerRadius" fallback:@34.0] doubleValue]));
     self.cornerStyle = MAX(0, MIN(1, [[self valueForKey:@"CornerStyle" fallback:@0] integerValue]));
     self.backgroundMode = MAX(0, MIN(2, [[self valueForKey:@"BackgroundMode" fallback:@1] integerValue]));
+    self.edgeSnap = [[self valueForKey:@"EdgeSnap" fallback:@YES] boolValue];
 }
 
 @end

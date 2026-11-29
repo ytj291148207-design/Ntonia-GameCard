@@ -27,6 +27,8 @@ FOUNDATION_EXPORT NSString *const PGPreferencesChangedNotification;
 /// 0 = 统一圆角（其它值已废弃，恒按统一圆角处理）。
 @property (nonatomic, readonly) NSInteger cornerStyle;
 @property (nonatomic, readonly) NSInteger backgroundMode;
+/// 卡片贴边显示：按呼出位置落在屏幕左半/右半，贴住对应侧的屏幕边缘。
+@property (nonatomic, readonly) BOOL edgeSnap;
 
 + (instancetype)sharedPreferences;
 + (UIColor *)colorFromHexString:(NSString *)value fallback:(UIColor *)fallback;

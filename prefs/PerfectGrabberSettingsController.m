@@ -108,6 +108,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self cornerStyleButtonTitle] action:@selector(cycleCornerStyle)]];
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
     [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
+    [items addObject:[self buttonNamed:[self edgeSnapButtonTitle] action:@selector(toggleEdgeSnap)]];
 
     [items addObject:[self boldGroupNamed:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
@@ -168,6 +169,19 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
     NSString *name = mode == 0 ? @"默认" : (mode == 1 ? @"毛玻璃" : @"高斯模糊");
     return [NSString stringWithFormat:@"卡片质感 · %@（点击切换）", name];
+}
+
+/// 卡片位置：贴边（按呼出位置贴左/贴右屏幕边缘）或跟随手势居中。
+- (NSString *)edgeSnapButtonTitle {
+    BOOL snap = [PGReadValue(@"EdgeSnap", @YES) boolValue];
+    return [NSString stringWithFormat:@"卡片位置 · %@（点击切换）", snap ? @"贴边显示" : @"跟随手势"];
+}
+
+- (void)toggleEdgeSnap {
+    BOOL snap = [PGReadValue(@"EdgeSnap", @YES) boolValue];
+    PGWriteValue(@"EdgeSnap", @(!snap));
+    _specifiers = nil;
+    [self reloadSpecifiers];
 }
 
 - (void)cycleBackgroundMode {

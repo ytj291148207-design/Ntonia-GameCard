@@ -66,7 +66,7 @@ static void PGQuickWrite(NSString *key, double value) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = UIColor.clearColor;
-    self.layer.cornerRadius = 18.0;
+    self.layer.cornerRadius = 16.0;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.masksToBounds = YES;
     self.layer.borderWidth = 0.5;
@@ -82,7 +82,7 @@ static void PGQuickWrite(NSString *key, double value) {
 
     _headerLabel = [UILabel new];
     _headerLabel.text = @"快速调节";
-    _headerLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+    _headerLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
     _headerLabel.textColor = UIColor.whiteColor;
     [self addSubview:_headerLabel];
 
@@ -148,14 +148,16 @@ static void PGQuickWrite(NSString *key, double value) {
 
 - (void)applyTextColor:(UIColor *)color scale:(CGFloat)scale {
     UIColor *textColor = color ?: UIColor.whiteColor;
-    self.contentScale = MAX(0.85, MIN(1.4, scale));
-    self.headerLabel.font = [UIFont systemFontOfSize:12.0 * self.contentScale weight:UIFontWeightSemibold];
+    // 面板是"工具条"，不跟着卡片字号无上限放大：限制在 0.9–1.08，保持紧凑可读。
+    self.contentScale = MAX(0.90, MIN(1.08, scale));
+    CGFloat content = self.contentScale;
+    self.headerLabel.font = [UIFont systemFontOfSize:11.0 * content weight:UIFontWeightSemibold];
     self.headerLabel.textColor = textColor;
     self.closeButton.tintColor = [textColor colorWithAlphaComponent:0.85];
     for (PGQuickRow *row in self.rows) {
-        row.titleLabel.font = [UIFont systemFontOfSize:11.0 * self.contentScale weight:UIFontWeightSemibold];
+        row.titleLabel.font = [UIFont systemFontOfSize:10.5 * content weight:UIFontWeightSemibold];
         row.titleLabel.textColor = [textColor colorWithAlphaComponent:0.72];
-        row.bar.contentScale = self.contentScale;
+        row.bar.contentScale = content;
     }
     [self setNeedsLayout];
 }
@@ -172,6 +174,27 @@ static void PGQuickWrite(NSString *key, double value) {
     if (self.onClose) self.onClose();
 }
 
+#pragma mark - 尺寸
+
+/// 一排滑块的高度（标题与滑块同一行，省掉每行上面的标题行）。
+- (CGFloat)pgRowHeight { return 33.0 * self.contentScale; }
+- (CGFloat)pgRowGap { return 3.0 * self.contentScale; }
+- (CGFloat)pgHeaderHeight { return 17.0 * self.contentScale; }
+- (CGFloat)pgPadding { return 7.0 * self.contentScale; }
+/// 宽度够的时候并成两列，能少一半高度，面板不会太长。
+- (NSUInteger)pgColumnCountForWidth:(CGFloat)width {
+    return (width >= 400.0 && self.rows.count > 4) ? 2 : 1;
+}
+
+- (CGFloat)preferredHeightForWidth:(CGFloat)width {
+    NSUInteger columns = [self pgColumnCountForWidth:width];
+    NSUInteger perColumn = (NSUInteger)ceil((double)self.rows.count / (double)columns);
+    CGFloat rowH = [self pgRowHeight];
+    CGFloat gap = [self pgRowGap];
+    CGFloat content = perColumn * rowH + (perColumn > 0 ? (perColumn - 1) * gap : 0.0);
+    return [self pgPadding] * 2.0 + [self pgHeaderHeight] + 2.0 * self.contentScale + content;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds);
@@ -181,24 +204,35 @@ static void PGQuickWrite(NSString *key, double value) {
     self.blurView.frame = self.bounds;
     self.tintView.frame = self.bounds;
 
-    CGFloat pad = 10.0 * scale;
-    CGFloat headerHeight = 26.0 * scale;
-    self.headerLabel.frame = CGRectMake(pad + 2.0, 6.0 * scale, MAX(0.0, width - pad * 2.0 - 30.0 * scale), headerHeight);
-    self.closeButton.frame = CGRectMake(width - pad - 24.0 * scale, 6.0 * scale, 24.0 * scale, 24.0 * scale);
+    CGFloat pad = [self pgPadding];
+    CGFloat headerHeight = [self pgHeaderHeight];
+    self.headerLabel.frame = CGRectMake(pad + 1.0, 0.0, MAX(0.0, width - pad * 2.0 - 26.0 * scale), headerHeight + pad);
+    CGFloat closeSide = 24.0 * scale;
+    self.closeButton.frame = CGRectMake(width - pad - closeSide, 0.0, closeSide, closeSide + 2.0);
 
-    CGFloat scrollY = 6.0 * scale + headerHeight + 2.0 * scale;
-    self.scrollView.frame = CGRectMake(0.0, scrollY, width, MAX(0.0, height - scrollY - 6.0 * scale));
+    CGFloat scrollY = pad + headerHeight + 2.0 * scale;
+    self.scrollView.frame = CGRectMake(0.0, scrollY, width, MAX(0.0, height - scrollY - pad * 0.5));
 
-    CGFloat titleHeight = 14.0 * scale;
-    CGFloat barHeight = 46.0 * scale;
-    CGFloat rowWidth = MAX(0.0, width - pad * 2.0);
-    CGFloat y = 2.0 * scale;
-    for (PGQuickRow *row in self.rows) {
-        row.titleLabel.frame = CGRectMake(pad + 2.0, y, rowWidth, titleHeight);
-        row.bar.frame = CGRectMake(pad, y + titleHeight + 3.0 * scale, rowWidth, barHeight);
-        y += titleHeight + 3.0 * scale + barHeight + 8.0 * scale;
+    NSUInteger columns = [self pgColumnCountForWidth:width];
+    NSUInteger perColumn = (NSUInteger)ceil((double)self.rows.count / (double)columns);
+    CGFloat columnGap = 8.0 * scale;
+    CGFloat rowWidth = MAX(0.0, (width - pad * 2.0 - columnGap * (CGFloat)(columns - 1)) / (CGFloat)columns);
+    CGFloat titleWidth = MIN(56.0 * scale, MAX(38.0 * scale, rowWidth * 0.26));
+    CGFloat barGap = 6.0 * scale;
+    CGFloat rowH = [self pgRowHeight];
+    CGFloat gap = [self pgRowGap];
+
+    for (NSUInteger index = 0; index < self.rows.count; index++) {
+        PGQuickRow *row = self.rows[index];
+        NSUInteger column = columns > 1 ? index / perColumn : 0;
+        NSUInteger line = columns > 1 ? index % perColumn : index;
+        CGFloat x = pad + (CGFloat)column * (rowWidth + columnGap);
+        CGFloat y = 1.0 * scale + (CGFloat)line * (rowH + gap);
+        row.titleLabel.frame = CGRectMake(x + 1.0, y, titleWidth, rowH);
+        row.bar.frame = CGRectMake(x + titleWidth + barGap, y, MAX(40.0, rowWidth - titleWidth - barGap), rowH);
     }
-    self.scrollView.contentSize = CGSizeMake(width, MAX(CGRectGetHeight(self.scrollView.bounds), y + 4.0 * scale));
+    CGFloat contentHeight = 1.0 * scale + (CGFloat)perColumn * rowH + (CGFloat)(perColumn > 0 ? perColumn - 1 : 0) * gap;
+    self.scrollView.contentSize = CGSizeMake(width, MAX(CGRectGetHeight(self.scrollView.bounds), contentHeight + 2.0 * scale));
 }
 
 @end
