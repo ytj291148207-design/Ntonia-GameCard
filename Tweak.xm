@@ -109,13 +109,22 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 @end
 @implementation PGOverlayWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
-    UIView *container = self.cardContainer;
-    for (UIView *view = hit; view; view = view.superview) if (view == container) return hit;
+    // Route the transformed card first, then claim all outside touches while
+    // dismiss is enabled. Split-screen can reorder sibling views, so avoid
+    // relying on the normal transparent-root hit-test order for the catcher.
+    PGEdgeCardContainer *container = (PGEdgeCardContainer *)self.cardContainer;
+    PGGrabberOverlayView *card = container.card;
+    if (container && !container.hidden && card && !card.hidden && card.userInteractionEnabled) {
+        CGPoint cardPoint = [card convertPoint:point fromView:self];
+        if ([card pointInside:cardPoint withEvent:event]) {
+            UIView *cardHit = [card hitTest:cardPoint withEvent:event];
+            if (cardHit) return cardHit;
+        }
+    }
     PGOutsideTapView *catcher = self.outsideTapView;
     if (catcher && !catcher.hidden && catcher.userInteractionEnabled) {
-        CGPoint local = [catcher convertPoint:point fromView:self];
-        if ([catcher pointInside:local withEvent:event]) return catcher;
+        catcher.frame = self.bounds;
+        return catcher;
     }
     return nil;
 }
@@ -259,12 +268,16 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.container.hidden = NO;
     if (self.overlayWindow) {
         self.overlayWindow.hidden = NO;
+        // Split-view tweaks can constrain the originating scene to one pane.
+        // Keep the transparent dismissal catcher over the complete display.
+        self.overlayWindow.frame = UIScreen.mainScreen.coordinateSpace.bounds;
         self.overlayWindow.cardContainer = self.container;
         self.overlayWindow.outsideTapView = self.outsideTapView;
         UIView *rootView = self.overlayWindow.rootViewController.view;
+        [rootView setNeedsLayout];
+        [rootView layoutIfNeeded];
         self.outsideTapView.frame = rootView.bounds;
-        self.outsideTapView.hidden = !self.isOverlayActive;
-        [rootView bringSubviewToFront:self.outsideTapView];
+        self.outsideTapView.hidden = NO;
     }
     if (self.panelParent) {
         self.container.frame = self.panelParent.bounds;

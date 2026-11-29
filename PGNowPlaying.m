@@ -119,6 +119,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 /// 只信其中一路的话，某些后台（游戏里放歌）场景会一直读到 NO，歌名就永远出不来。
 @property (nonatomic, assign) BOOL mrIsPlaying;          // MRMediaRemoteGetNowPlayingApplicationIsPlaying
 @property (nonatomic, assign) BOOL ratePositive;         // kMRMediaRemoteNowPlayingInfoPlaybackRate > 0
+@property (nonatomic, assign) BOOL hasPlaybackRate;
 @property (nonatomic, assign) BOOL elapsedAdvancing;     // 播放进度在往前走
 @property (nonatomic, assign) double lastElapsed;
 @property (nonatomic, assign) BOOL hasElapsedSample;
@@ -132,7 +133,8 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 
 - (double)elapsed {
     if (!self.monitoring || !self.isPlaying || self.elapsedSampleTime <= 0.0) return _elapsed;
-    double rate = self.lastRate > 0.01 ? self.lastRate : 1.0;
+    if (self.hasPlaybackRate && !self.ratePositive) return _elapsed;
+    double rate = self.hasPlaybackRate ? MAX(0.0, self.lastRate) : 1.0;
     double value = self.elapsedAnchor + MAX(0.0, CACurrentMediaTime() - self.elapsedSampleTime) * rate;
     return self.duration > 0.0 ? MIN(self.duration, value) : MAX(0.0, value);
 }
@@ -326,9 +328,11 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     // 信号二：播放速率。
     id rate = dictionary[@"kMRMediaRemoteNowPlayingInfoPlaybackRate"];
     if ([rate respondsToSelector:@selector(doubleValue)]) {
+        self.hasPlaybackRate = YES;
         self.lastRate = [rate doubleValue];
         self.ratePositive = self.lastRate > 0.01;
     } else {
+        self.hasPlaybackRate = NO;
         self.lastRate = 0.0;
         self.ratePositive = NO;
     }
@@ -338,16 +342,25 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     id elapsed = dictionary[@"kMRMediaRemoteNowPlayingInfoElapsedTime"];
     if ([elapsed respondsToSelector:@selector(doubleValue)]) {
         double value = [elapsed doubleValue];
+        NSTimeInterval sampleTime = CACurrentMediaTime();
         if (self.hasElapsedSample) {
             self.elapsedAdvancing = value > self.lastElapsed + 0.05;
         } else {
             self.elapsedAdvancing = NO;
             self.hasElapsedSample = YES;
         }
-        self.lastElapsed = value;
+        BOOL playingSignal = self.hasPlaybackRate ? self.ratePositive : (self.mrIsPlaying || self.elapsedAdvancing);
+        if (playingSignal && self.elapsedSampleTime > 0.0) {
+            double rate = self.lastRate > 0.01 ? self.lastRate : 1.0;
+            double predicted = self.elapsedAnchor + MAX(0.0, sampleTime - self.elapsedSampleTime) * rate;
+            // Ignore a stale backward MediaRemote sample (often 1 second late);
+            // accept larger jumps as explicit seeks or track changes.
+            if (value < predicted && predicted - value < 2.5) value = predicted;
+        }
+        self.lastElapsed = [elapsed doubleValue];
         self.elapsed = value;
         self.elapsedAnchor = value;
-        self.elapsedSampleTime = CACurrentMediaTime();
+        self.elapsedSampleTime = sampleTime;
     } else {
         self.elapsedAdvancing = NO;
         self.hasElapsedSample = NO;
@@ -413,6 +426,11 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     // arbitrary position. Keep the UI disabled and fail closed in the model too.
     if (!PGMRSetElapsedTime || !isfinite(seconds) || !isfinite(self.duration) || self.duration <= 0.0) return;
     double target = MAX(0.0, MIN(seconds, self.duration));
+    self.elapsed = target;
+    self.elapsedAnchor = target;
+    self.lastElapsed = target;
+    self.hasElapsedSample = YES;
+    self.elapsedSampleTime = CACurrentMediaTime();
     PGMRSetElapsedTime(target);
     [self refresh];
 }

@@ -1,8 +1,8 @@
 Package: com.netskao.perfectgrabber
 Name: Ntonia-PreferenceLoader
-Version: 1.1-77
+Version: 1.1-80
 Architecture: iphoneos-arm64
-Description: RootHide 屏幕顶边卡片与外点关闭修复测试版
+Description: RootHide 分屏全屏外点关闭与进度稳定修复版
 Maintainer: Huayuarc
 Author: NetSkao
 Section: Tweaks
