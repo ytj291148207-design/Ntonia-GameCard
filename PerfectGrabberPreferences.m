@@ -60,7 +60,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.enabled = [[self valueForKey:@"EnabledPerfectGrabber" fallback:@NO] boolValue];
     self.vibrationFeedback = [[self valueForKey:@"VibrationFeedback" fallback:@YES] boolValue];
     self.disable24Hour = NO;   // 固定 24 小时制，设置项已移除
-    self.fontSize = MAX(8.0, MIN(28.0, [[self valueForKey:@"FontSize" fallback:@15.0] doubleValue]));
+    self.fontSize = MAX(8.0, MIN(50.0, [[self valueForKey:@"FontSize" fallback:@15.0] doubleValue]));
     self.textColor = [PerfectGrabberPreferences colorFromHexString:
                       [self valueForKey:@"TextColor" fallback:@"#FFFFFF"] fallback:UIColor.whiteColor];
     self.cardBackgroundColor = [PerfectGrabberPreferences colorFromHexString:
@@ -78,7 +78,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cardOpacity = MAX(0.05, MIN(1.0, [[self valueForKey:@"CardOpacity" fallback:@0.32] doubleValue]));
     self.cardCornerRadius = MAX(0.0, MIN(48.0,
                             [[self valueForKey:@"CardCornerRadius" fallback:@34.0] doubleValue]));
-    self.cornerStyle = 0;
+    self.cornerStyle = MAX(0, MIN(1, [[self valueForKey:@"CornerStyle" fallback:@0] integerValue]));
     self.backgroundMode = MAX(0, MIN(2, [[self valueForKey:@"BackgroundMode" fallback:@1] integerValue]));
 }
 

@@ -90,7 +90,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
         @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.6, @"max":@2.2},
-        @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@24.0},
+        @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@50.0},
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
         @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0},
@@ -105,7 +105,9 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                                                     min:option[@"min"]
                                                     max:option[@"max"]]];
     }
+    [items addObject:[self buttonNamed:[self cornerStyleButtonTitle] action:@selector(cycleCornerStyle)]];
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
+    [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
 
     [items addObject:[self boldGroupNamed:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
@@ -133,6 +135,34 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (hex.length == 8) hex = [hex substringFromIndex:2];   // 去掉 alpha，只显示 RRGGBB
     return [NSString stringWithFormat:@"卡片背景颜色 · #%@（点击选择）", hex.uppercaseString];
+}
+
+/// 圆角模式：0 = 全圆角（半径取半高），1 = 小圆角。
+- (NSString *)cornerStyleButtonTitle {
+    NSInteger style = [PGReadValue(@"CornerStyle", @0) integerValue];
+    return [NSString stringWithFormat:@"圆角模式 · %@（点击切换）", style == 1 ? @"小圆角" : @"全圆角"];
+}
+
+- (void)cycleCornerStyle {
+    NSInteger style = [PGReadValue(@"CornerStyle", @0) integerValue];
+    PGWriteValue(@"CornerStyle", @(style == 1 ? 0 : 1));
+    _specifiers = nil;
+    [self reloadSpecifiers];
+}
+
+/// 卡片质感：0 = 默认，1 = 毛玻璃，2 = 高斯模糊。
+- (NSString *)backgroundModeButtonTitle {
+    NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
+    NSString *name = mode == 0 ? @"默认" : (mode == 1 ? @"毛玻璃" : @"高斯模糊");
+    return [NSString stringWithFormat:@"卡片质感 · %@（点击切换）", name];
+}
+
+- (void)cycleBackgroundMode {
+    NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
+    NSInteger next = (mode + 1) % 3;
+    PGWriteValue(@"BackgroundMode", @(next));
+    _specifiers = nil;
+    [self reloadSpecifiers];
 }
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {

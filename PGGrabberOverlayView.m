@@ -1,6 +1,7 @@
 #import "PGGrabberOverlayView.h"
 #import "PGControlDeckView.h"
 #import "PGGlowProgressView.h"
+#import "PGQuickPanel.h"
 #import "PGHardwareMetrics.h"
 #import "PGNowPlaying.h"
 #import "PerfectGrabberPreferences.h"
@@ -64,15 +65,52 @@ static NSString *PGBatterySymbol(NSInteger percent, BOOL charging) {
     return charging ? @"bolt.fill" : @"battery.100";
 }
 
-static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NSString *value) {
-    UIFont *font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-    UIColor *color = UIColor.whiteColor;
-    NSMutableAttributedString *result = [NSMutableAttributedString new];
+/// 把图标转成“文字高度”的尺寸：高度与文字行高一致，宽度按原比例缩放。
+/// 电池图标额外逆时针旋转 90°（横向电池 → 竖立电池，电极朝上）。
+static UIImage *PGStatusIcon(NSString *symbol, UIFont *font, UIColor *color, BOOL rotateCCW) {
     UIImage *image = [UIImage systemImageNamed:symbol];
-    if (image) {
+    if (!image) return nil;
+    UIImage *tinted = [image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (!tinted) tinted = image;
+    CGFloat targetHeight = MAX(8.0, ceil(font.pointSize * 1.06));
+    if (rotateCCW) {
+        CGSize rotatedSize = CGSizeMake(tinted.size.height, tinted.size.width);
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+        format.opaque = NO;
+        format.scale = UIScreen.mainScreen.scale;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:rotatedSize format:format];
+        UIImage *rotated = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            CGContextRef ctx = context.CGContext;
+            CGContextTranslateCTM(ctx, rotatedSize.width * 0.5, rotatedSize.height * 0.5);
+            CGContextRotateCTM(ctx, (CGFloat)-M_PI_2);
+            [tinted drawInRect:CGRectMake(-tinted.size.width * 0.5, -tinted.size.height * 0.5,
+                                          tinted.size.width, tinted.size.height)];
+        }];
+        if (rotated) tinted = rotated;
+    }
+    CGFloat scale = targetHeight / MAX(1.0, tinted.size.height);
+    CGSize size = CGSizeMake(ceil(tinted.size.width * scale), targetHeight);
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = NO;
+    format.scale = UIScreen.mainScreen.scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [tinted drawInRect:CGRectMake(0.0, 0.0, size.width, size.height)];
+    }];
+}
+
+static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NSString *value,
+                                        UIFont *font, UIColor *color, BOOL rotateCCW) {
+    font = font ?: [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    color = color ?: UIColor.whiteColor;
+    NSMutableAttributedString *result = [NSMutableAttributedString new];
+    UIImage *icon = PGStatusIcon(symbol, font, color, rotateCCW);
+    if (icon) {
         NSTextAttachment *attachment = [NSTextAttachment new];
-        attachment.image = [image imageWithTintColor:color];
-        attachment.bounds = CGRectMake(0.0, -1.5, 11.0, 11.0);
+        attachment.image = icon;
+        // 图标底边对齐文字基线，垂直方向上与文字同高居中。
+        attachment.bounds = CGRectMake(0.0, (font.capHeight - icon.size.height) * 0.5,
+                                       icon.size.width, icon.size.height);
         [result appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];
     } else {
         [result appendAttributedString:[[NSAttributedString alloc] initWithString:fallback attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:color}]];
@@ -108,6 +146,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UILongPressGestureRecognizer *cardLongPress;
 @property (nonatomic, strong) UIPanGestureRecognizer *expandPan;
 @property (nonatomic, strong) UITapGestureRecognizer *modeTap;
+/// 双指长按 → 快速调节面板（每个滑块的调节项直接搬进卡片）。
+@property (nonatomic, strong) UILongPressGestureRecognizer *quickPanelPress;
+@property (nonatomic, strong) PGQuickPanel *quickPanel;
+@property (nonatomic, assign) BOOL quickPanelVisible;
+@property (nonatomic, assign) CGFloat quickPanelRestoreHeight;
 @property (nonatomic, strong, readwrite) UISwipeGestureRecognizer *dismissSwipeRecognizer;
 @property (nonatomic, strong) PGControlDeckView *controlDeck;
 @property (nonatomic, strong, readwrite) UITapGestureRecognizer *interactionShieldRecognizer;
@@ -380,6 +423,16 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _expandPan.cancelsTouchesInView = NO;
     _expandPan.delegate = self;
     [self addGestureRecognizer:_expandPan];
+
+    // 双指长按 = 打开快速调节面板（单指长按仍是切换媒体卡/控制卡）。
+    _quickPanelPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleQuickPanelPress:)];
+    _quickPanelPress.numberOfTouchesRequired = 2;
+    _quickPanelPress.minimumPressDuration = 0.45;
+    _quickPanelPress.allowableMovement = 24.0;
+    _quickPanelPress.cancelsTouchesInView = NO;
+    _quickPanelPress.delegate = self;
+    [self addGestureRecognizer:_quickPanelPress];
+
     self.interactionShieldRecognizer=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(ignoreInteractionShieldTap:)];
     self.interactionShieldRecognizer.cancelsTouchesInView=NO;
     self.interactionShieldRecognizer.delaysTouchesBegan=NO;
@@ -559,32 +612,47 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
     CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
-    return MAX(82.0 * scale, (self.compactMode ? 94.0 : 112.0) * vertical * scale);
+    BOOL compact = self.compactMode;
+    CGFloat statusH = [self statusRowHeightForCompact:compact scale:scale];
+    CGFloat baseline = (compact ? 94.0 : 112.0) * scale;
+    // 大字号时状态行变高，卡片最小高度同步长高，避免内容被裁切。
+    return MAX(82.0 * scale, baseline * vertical + MAX(0.0, statusH - (compact ? 22.0 : 27.0) * scale));
 }
 
 /// 控制卡（亮度/音量）的固定高度：状态行 + 两条滑杆。
 - (CGFloat)controlsHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
     CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
-    CGFloat content = (8.0 + 22.0 + 5.0 + 88.0 + 8.0) * scale;
+    CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
+    CGFloat content = (8.0 + statusH / scale + 5.0 + 88.0 + 8.0) * scale;
     return MAX(104.0 * scale, content * MAX(0.60, MIN(2.20, vertical)));
 }
 
 - (CGFloat)expandedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+    CGFloat delta = MAX(0.0, [self statusRowHeightForCompact:self.compactMode scale:scale] -
+                            (self.compactMode ? 22.0 : 27.0) * scale);
     if (self.compactMode) {
         CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
         // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
         CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
         BOOL landscape = screen.width > screen.height * 1.05;
-        if (landscape) return PGClamp(198.0 * vertical * scale, 182.0 * scale, 520.0 * scale);
-        CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale;
+        if (landscape) return PGClamp(198.0 * vertical * scale + delta * 2.0, 182.0 * scale, 700.0 * scale);
+        CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale + delta * 2.0;
         return MAX(220.0 * vertical * scale, controlContentHeight);
     }
-    return MAX(72.0, (112.0 + 64.0 * self.cardHeightScale) * scale);
+    return MAX(72.0, (112.0 + 64.0 * self.cardHeightScale) * scale + delta);
 }
 
 - (CGFloat)heightForWidth:(CGFloat)width {
+    if (self.quickPanelVisible) {
+        // 快速调节面板打开时，卡片临时长高，保证每个滑块的调节项都放得下。
+        CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+        CGFloat base = self.cardMode == PGCardModeControls
+                           ? [self controlsHeightForWidth:width]
+                           : (self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width]);
+        return MAX(base, 360.0 * scale);
+    }
     if (self.cardMode == PGCardModeControls) return [self controlsHeightForWidth:width];
     return self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
 }
@@ -608,9 +676,13 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat height = CGRectGetHeight(self.bounds);
     if (height <= 1.0) height = [self heightForWidth:CGRectGetWidth(self.bounds)];
     CGFloat half = MAX(0.0, floor(height * 0.5));
-    CGFloat base = MAX(0.0, self.cornerRadius * scale);
-    // 只保留统一圆角；收起态的“胶囊”样式已按需求移除。
-    return MAX(0.0, MIN(base, half));
+    if (self.cornerStyle == 1) {
+        // 小圆角：固定偏小的半径（仍受滑杆微调，最多 18pt），不再受高度影响。
+        CGFloat small = PGClamp(self.cornerRadius * scale * 0.45, 6.0 * scale, 18.0 * scale);
+        return MIN(small, half);
+    }
+    // 全圆角：半径直接取半高，四角与两端都是完整圆弧。
+    return half;
 }
 
 - (void)pgApplyCornerRadius {
@@ -640,11 +712,29 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     // 以前是拿"字体大小"直接当字号用：默认 15 会把 9pt 的状态行撑成 15pt，
     // 结果一排文字把 17pt 的行塞满、被圆角切掉。改成按比例缩放，滑杆仍能整体放大缩小。
     PerfectGrabberPreferences *preferences = PerfectGrabberPreferences.sharedPreferences;
-    CGFloat ratio = PGClamp((preferences.fontSize > 0.0 ? preferences.fontSize : 15.0) / 15.0, 0.60, 1.60);
+    // 字号上限已放宽到 50pt（默认 15），比例上限同步放宽，保证大字号真的变大。
+    CGFloat ratio = PGClamp((preferences.fontSize > 0.0 ? preferences.fontSize : 15.0) / 15.0, 0.55, 2.60);
     CGFloat requested = size * self.cardScale * ratio;
     CGFloat userWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     CGFloat adjustedWeight = PGClamp((CGFloat)weight + (userWeight - 0.5) * 0.8, UIFontWeightUltraLight, UIFontWeightBlack);
-    return [UIFont systemFontOfSize:MAX(7.0, MIN(26.0, requested)) weight:adjustedWeight];
+    return [UIFont systemFontOfSize:MAX(7.0, MIN(40.0, requested)) weight:adjustedWeight];
+}
+
+/// 状态行（时间/电量/温度/CPU）统一的字体与颜色：图标尺寸也跟着这个字体走。
+- (UIFont *)statusItemFont {
+    return [self configuredFontWithSize:11.0 weight:UIFontWeightSemibold];
+}
+
+- (UIColor *)statusTextColor {
+    UIColor *color = PerfectGrabberPreferences.sharedPreferences.textColor;
+    return color ?: UIColor.whiteColor;
+}
+
+/// 状态行高度随字体增长，避免大字号被上下裁切。
+- (CGFloat)statusRowHeightForCompact:(BOOL)compact scale:(CGFloat)scale {
+    UIFont *font = [self statusItemFont];
+    CGFloat base = (compact ? 22.0 : 27.0) * scale;
+    return MAX(base, ceil(font.lineHeight) + (compact ? 6.0 : 8.0) * scale);
 }
 
 - (void)applyAppearance {
@@ -686,10 +776,12 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.dismissButton.layer.borderWidth = 0.5;
     self.dismissButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
     [self.controlDeck applyTextColor:textColor scale:PGClamp(self.cardScale, 0.65, 1.60)];
+    if (self.quickPanel) {
+        [self.quickPanel applyTextColor:textColor scale:PGClamp(self.cardScale, 0.75, 1.35)];
+    }
 
-    self.timeLabel.font = [self configuredFontWithSize:14.0 weight:UIFontWeightSemibold];
-    for (UILabel *label in @[_batteryLabel, _temperatureLabel, _cpuLabel]) {
-        label.font = [self configuredFontWithSize:11.0 weight:UIFontWeightMedium];
+    for (UILabel *label in @[_timeLabel, _batteryLabel, _temperatureLabel, _cpuLabel]) {
+        label.font = [self statusItemFont];
     }
     self.titleLabel.font = [self configuredFontWithSize:15.0 weight:UIFontWeightSemibold];
     self.artistLabel.font = [self configuredFontWithSize:12.0 weight:UIFontWeightRegular];
@@ -709,6 +801,12 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat height = CGRectGetHeight(self.bounds);
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
     [self pgApplyCornerRadius];
+    if (self.quickPanel) {
+        CGFloat inset = 8.0 * scale;
+        self.quickPanel.frame = CGRectInset(self.bounds, inset, inset);
+        self.quickPanel.layer.cornerRadius = 16.0 * scale;
+        if (self.quickPanelVisible) [self bringSubviewToFront:self.quickPanel];
+    }
     self.blurView.frame = self.bounds;
     self.gaussianBlurBackdrop.frame = self.bounds;
     self.tintView.frame = self.bounds;
@@ -725,7 +823,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
         CGFloat statusY = 8.0 * scale;
-        CGFloat statusH = 22.0 * scale;
+        CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
         CGFloat usable = MAX(0.0, width - side * 2.0);
@@ -735,7 +833,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             UILabel *label = statusLabels[index];
             label.frame = CGRectMake(side + index * (col + gap), statusY, col, statusH);
             label.textAlignment = NSTextAlignmentCenter;
-            label.font = [self configuredFontWithSize:11.0 weight:UIFontWeightSemibold];
+            label.font = [self statusItemFont];
             label.adjustsFontSizeToFitWidth = YES;
             label.minimumScaleFactor = 0.72;
             label.hidden = NO;
@@ -774,7 +872,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
         CGFloat statusY = 8.0 * scale;
-        CGFloat statusH = 22.0 * scale;
+        CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
         CGFloat usable = MAX(0.0, width - side * 2.0);
@@ -784,7 +882,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             UILabel *label = status[i];
             label.frame = CGRectMake(side + i * (col + gap), statusY, col, statusH);
             label.textAlignment = NSTextAlignmentCenter;
-            label.font = [self configuredFontWithSize:11.0 weight:UIFontWeightSemibold];
+            label.font = [self statusItemFont];
             label.adjustsFontSizeToFitWidth = YES;
             label.minimumScaleFactor = 0.72;
             label.hidden = NO;
@@ -796,7 +894,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.lyricsLabel.hidden = YES;
 
         // Row two: centered album artwork and track/artist information.
-        CGFloat albumY = 37.0 * scale;
+        CGFloat albumY = statusY + statusH + 7.0 * scale;
         CGFloat art = MIN(42.0 * scale, height - albumY - 12.0 * scale);
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
         CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
@@ -883,7 +981,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
     CGFloat pad = 12.0 * scale;
     CGFloat top = 7.0 * scale;
-    CGFloat statusHeight = 27.0 * scale;
+    CGFloat statusHeight = [self statusRowHeightForCompact:NO scale:scale];
     CGFloat closeSize = 25.0 * scale;
     CGFloat radius = [self pgEffectiveCornerRadius];
     // Reserve independent space for the chevron and unmistakable × dismiss button.
@@ -1098,19 +1196,24 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = NSLocale.currentLocale;
     formatter.dateFormat = @"HH:mm";   // 固定 24 小时制
-    self.timeLabel.attributedText = PGStatusItem(@"clock", @"◷", [formatter stringFromDate:NSDate.date] ?: @"--:--");
+    self.timeLabel.attributedText = PGStatusItem(@"clock", @"◷", [formatter stringFromDate:NSDate.date] ?: @"--:--",
+                                                 [self statusItemFont], [self statusTextColor], NO);
 
     PerfectGrabberPreferences *preferences = PerfectGrabberPreferences.sharedPreferences;
     self.vibrationFeedbackEnabled = preferences.vibrationFeedback;
     NSString *batteryValue = [NSString stringWithFormat:@"%ld%%", (long)[self currentBatteryPercentage]];
     BOOL chargingNow = [self isCharging];
     // 充电时固定显示闪电电池图标（设置里已取消该开关）；未充电用当前电量档位的电池图标。
-    self.batteryLabel.attributedText = PGStatusItem(PGBatterySymbol([self currentBatteryPercentage], chargingNow), @"▤", batteryValue);
+    // 电池图标逆时针旋转 90°：横向电池 → 竖立电池（电极朝上）。
+    self.batteryLabel.attributedText = PGStatusItem(PGBatterySymbol([self currentBatteryPercentage], chargingNow), @"▤", batteryValue,
+                                                    [self statusItemFont], [self statusTextColor], YES);
 
     double temperature = PGBatteryTemperatureCelsius();
-    self.temperatureLabel.attributedText = PGStatusItem(@"thermometer.medium", @"♨", isfinite(temperature) ? [NSString stringWithFormat:@"%.0f°", temperature] : @"—");
+    self.temperatureLabel.attributedText = PGStatusItem(@"thermometer.medium", @"♨", isfinite(temperature) ? [NSString stringWithFormat:@"%.0f°", temperature] : @"—",
+                                                        [self statusItemFont], [self statusTextColor], NO);
     double cpu = PGCPUUsagePercent();
-    self.cpuLabel.attributedText = PGStatusItem(@"cpu", @"▤", isfinite(cpu) ? [NSString stringWithFormat:@"%.0f%%", cpu] : @"—");
+    self.cpuLabel.attributedText = PGStatusItem(@"cpu", @"▤", isfinite(cpu) ? [NSString stringWithFormat:@"%.0f%%", cpu] : @"—",
+                                                [self statusItemFont], [self statusTextColor], NO);
 
     NSString *title = nowPlaying.title;
     NSString *artist = nowPlaying.artist;
@@ -1233,6 +1336,63 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     if (self.cardMode != PGCardModeControls) return;
     [self tapHaptic];
     [self toggleCardMode];
+}
+
+#pragma mark - 快速调节面板（双指长按）
+
+- (void)handleQuickPanelPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateBegan) return;
+    if (self.quickPanelVisible) [self hideQuickPanel];
+    else [self showQuickPanel];
+}
+
+- (void)showQuickPanel {
+    if (self.quickPanelVisible) return;
+    self.quickPanelVisible = YES;
+    if (!self.quickPanel) {
+        PGQuickPanel *panel = [[PGQuickPanel alloc] initWithFrame:CGRectZero];
+        __weak typeof(self) weak = self;
+        panel.onClose = ^{ [weak hideQuickPanel]; };
+        self.quickPanel = panel;
+    }
+    [self.quickPanel applyTextColor:[self statusTextColor] scale:PGClamp(self.cardScale, 0.75, 1.35)];
+    [self.quickPanel reloadValues];
+    [self addSubview:self.quickPanel];
+    [self bringSubviewToFront:self.quickPanel];
+    self.quickPanel.alpha = 0.0;
+    self.quickPanel.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.quickPanel.alpha = 1.0;
+        self.quickPanel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    // 面板打开期间禁用卡片手势，避免滑杆与拖动/长按互相抢。
+    _expandPan.enabled = NO;
+    _cardLongPress.enabled = NO;
+    _modeTap.enabled = NO;
+    _dismissSwipeRecognizer.enabled = NO;
+    [self heavyHaptic];
+    if (self.onHeightChange) self.onHeightChange([self heightForCurrentWidth]);
+}
+
+- (void)hideQuickPanel {
+    if (!self.quickPanelVisible) return;
+    self.quickPanelVisible = NO;
+    PGQuickPanel *panel = self.quickPanel;
+    [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        panel.alpha = 0.0;
+        panel.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    } completion:^(BOOL finished) {
+        [panel removeFromSuperview];
+        panel.transform = CGAffineTransformIdentity;
+    }];
+    _expandPan.enabled = YES;
+    _cardLongPress.enabled = YES;
+    _modeTap.enabled = YES;
+    _dismissSwipeRecognizer.enabled = YES;
+    [self tapHaptic];
+    if (self.onHeightChange) self.onHeightChange([self heightForCurrentWidth]);
 }
 
 - (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {

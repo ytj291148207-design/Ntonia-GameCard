@@ -6,7 +6,7 @@ INSTALL_TARGET_PROCESSES = SpringBoard Preferences
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = PerfectGrabber
-PerfectGrabber_FILES = Tweak.xm PerfectGrabberPreferences.m PGGrabberOverlayView.m PGGlowProgressView.m PGControlDeckView.m PGNowPlaying.m PGHardwareMetrics.m
+PerfectGrabber_FILES = Tweak.xm PerfectGrabberPreferences.m PGGrabberOverlayView.m PGGlowProgressView.m PGControlDeckView.m PGQuickPanel.m PGNowPlaying.m PGHardwareMetrics.m
 PerfectGrabber_CFLAGS = -fobjc-arc
 # MediaRemote 走 dlopen/dlsym 运行时加载，不写进 FRAMEWORKS（SDK 里没有它的 stub）。
 # IOKit 提供电池温度；MediaPlayer 提供 MPVolumeView 控制媒体音量。
