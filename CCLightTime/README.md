@@ -1,4 +1,4 @@
-# CCLightTime 0.1.2
+# CCLightTime 0.1.3
 
 RootHide Control Center Auto-Lock picker for iOS 16+. Requires CCSupport.
 

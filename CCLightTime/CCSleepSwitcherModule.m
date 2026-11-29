@@ -12,10 +12,18 @@ static NSString * const kDimKey = @"SBAutoDimTime";
 static NSString * const kLastTimeoutKey = @"LastFiniteTimeout";
 static NSString * const kLastDimKey = @"LastFiniteDim";
 static NSString * const kLastDimPresentKey = @"LastFiniteDimPresent";
+static NSString * const kSpringBoardPrefsPath = @"/var/mobile/Library/Preferences/com.apple.springboard.plist";
 static const NSInteger kTimeouts[] = {30, 60, 120, 180, 240, 300, -1};
 static NSString * const kTimeoutLabels[] = {@"30秒", @"1分钟", @"2分钟", @"3分钟", @"4分钟", @"5分钟", @"永不"};
 
+static NSMutableDictionary *STReadSpringBoardPreferences(void) {
+    NSMutableDictionary *prefs = [NSMutableDictionary dictionaryWithContentsOfFile:kSpringBoardPrefsPath];
+    return prefs ?: [NSMutableDictionary dictionary];
+}
+
 static id STSystemValue(NSString *key) {
+    id value = STReadSpringBoardPreferences()[key];
+    if (value) return value;
     return CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key,
         (__bridge CFStringRef)kSpringBoardDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
 }
@@ -24,6 +32,8 @@ static NSInteger STCurrentTimeout(void) {
     id value = STSystemValue(kLockKey);
     return value ? [value integerValue] : 30;
 }
+
+static BOOL gSTLastWriteSucceeded = YES;
 
 static void STSavePrivateValue(NSString *key, id value) {
     CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
@@ -49,14 +59,34 @@ static void STNotifySpringBoard(void) {
     }
 }
 
-static void STApplyTimeout(NSInteger timeout, NSNumber *dimValue, BOOL dimPresent) {
-    CFPreferencesSetValue((__bridge CFStringRef)kLockKey, (__bridge CFPropertyListRef)@(timeout),
+static BOOL STApplyTimeout(NSInteger timeout, NSNumber *dimValue, BOOL dimPresent) {
+    NSNumber *lockValue = @(timeout);
+    // Update cfprefsd first, then atomically mirror its values into the
+    // SpringBoard plist. Never sync CFPreferences after the file write, or a
+    // stale daemon cache could overwrite the just-written values.
+    CFPreferencesSetValue((__bridge CFStringRef)kLockKey, (__bridge CFPropertyListRef)lockValue,
         (__bridge CFStringRef)kSpringBoardDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSetValue((__bridge CFStringRef)kDimKey,
-        dimPresent ? (__bridge CFPropertyListRef)dimValue : NULL,
+        dimPresent && dimValue ? (__bridge CFPropertyListRef)dimValue : NULL,
         (__bridge CFStringRef)kSpringBoardDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesAppSynchronize((__bridge CFStringRef)kSpringBoardDomain);
+
+    NSMutableDictionary *prefs = STReadSpringBoardPreferences();
+    prefs[kLockKey] = lockValue;
+    if (dimPresent && dimValue) prefs[kDimKey] = dimValue;
+    else [prefs removeObjectForKey:kDimKey];
+    BOOL fileWritten = [prefs writeToFile:kSpringBoardPrefsPath atomically:YES];
+    if (!fileWritten) {
+        gSTLastWriteSucceeded = NO;
+        NSLog(@"[CCLightTime] Could not write %@", kSpringBoardPrefsPath);
+        return NO;
+    }
     STNotifySpringBoard();
+    NSDictionary *verify = [NSDictionary dictionaryWithContentsOfFile:kSpringBoardPrefsPath];
+    BOOL verified = [verify[kLockKey] integerValue] == timeout;
+    gSTLastWriteSucceeded = verified;
+    if (!verified) NSLog(@"[CCLightTime] Auto-Lock write verification failed: %@", verify[kLockKey]);
+    return verified;
 }
 
 static void STRememberCurrentFinite(void) {
@@ -68,11 +98,10 @@ static void STRememberCurrentFinite(void) {
     if (dim) STSavePrivateValue(kLastDimKey, dim);
 }
 
-static void STSelectTimeout(NSInteger timeout) {
+static BOOL STSelectTimeout(NSInteger timeout) {
     if (timeout == -1) {
         if (STCurrentTimeout() != -1) STRememberCurrentFinite();
-        STApplyTimeout(-1, @(-1), YES);
-        return;
+        return STApplyTimeout(-1, @(-1), YES);
     }
     id dim = STSystemValue(kDimKey);
     BOOL dimPresent = dim != nil;
@@ -85,17 +114,17 @@ static void STSelectTimeout(NSInteger timeout) {
     STSavePrivateValue(kLastTimeoutKey, @(timeout));
     STSavePrivateValue(kLastDimPresentKey, @(dimPresent));
     if (dim) STSavePrivateValue(kLastDimKey, dim);
-    STApplyTimeout(timeout, dim, dimPresent);
+    return STApplyTimeout(timeout, dim, dimPresent);
 }
 
-static void STRestoreLastFinite(void) {
+static BOOL STRestoreLastFinite(void) {
     id timeoutValue = STPrivateValue(kLastTimeoutKey);
     NSInteger timeout = timeoutValue ? [timeoutValue integerValue] : 60;
     id dimPresentValue = STPrivateValue(kLastDimPresentKey);
     BOOL dimPresent = dimPresentValue ? [dimPresentValue boolValue] : YES;
     NSNumber *dim = STPrivateValue(kLastDimKey);
     if (!dim) dim = @(MAX(0, timeout - 15));
-    STApplyTimeout(timeout, dim, dimPresent);
+    return STApplyTimeout(timeout, dim, dimPresent);
 }
 
 static UIImage *STTextGlyph(NSString *text) {
@@ -138,7 +167,7 @@ static NSString *STLongLabel(NSInteger timeout) {
 
 @interface STTimeoutModule : CCUIToggleModule
 @property (nonatomic, strong) STTimeoutPickerController *picker;
-- (void)chooseTimeout:(NSInteger)timeout;
+- (BOOL)chooseTimeout:(NSInteger)timeout;
 @end
 
 @implementation STTimeoutPickerController {
@@ -215,15 +244,29 @@ static NSString *STLongLabel(NSInteger timeout) {
 }
 
 - (void)optionTapped:(UIButton *)button {
-    if (button.tag < 0 || button.tag >= 9) return;
-    [self.module chooseTimeout:kTimeouts[button.tag]];
+    if (button.tag < 0 || button.tag >= 7) return;
+    BOOL success = [self.module chooseTimeout:kTimeouts[button.tag]];
     [self refreshPicker];
+    if (!success) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置未生效"
+            message:@"无法写入自动锁定设置。请确认已安装并正确启用 Dopamine RootHide，并重新安装本插件。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+    }
 }
 
 - (void)refreshPicker {
     if (!self.isViewLoaded) return;
     NSInteger current = STCurrentTimeout();
-    NSString *description = current == -1 ? @"永不自动锁定" : [NSString stringWithFormat:@"当前：%@", STLongLabel(current)];
+    NSString *description;
+    if (!gSTLastWriteSucceeded) {
+        description = @"设置写入失败";
+    } else if (current == -1) {
+        description = @"永不自动锁定";
+    } else {
+        description = [NSString stringWithFormat:@"偏好值：%@", STLongLabel(current)];
+    }
     _currentLabel.text = description;
     for (NSUInteger i = 0; i < _optionButtons.count; i++) {
         UIButton *button = _optionButtons[i];
@@ -254,23 +297,27 @@ static NSString *STLongLabel(NSInteger timeout) {
 
 - (void)setSelected:(BOOL)selected {
     BOOL currentlyNever = [self isSelected];
+    BOOL applied = YES;
     if (selected != currentlyNever) {
         if (selected) {
             STRememberCurrentFinite();
-            STApplyTimeout(-1, @(-1), YES);
+            applied = STApplyTimeout(-1, @(-1), YES);
         } else {
-            STRestoreLastFinite();
+            applied = STRestoreLastFinite();
         }
     }
     [self refreshState];
     [self reconfigureView];
     [_picker refreshPicker];
+    if (!applied) NSLog(@"[CCLightTime] Auto-Lock toggle failed to apply");
 }
 
-- (void)chooseTimeout:(NSInteger)timeout {
-    STSelectTimeout(timeout);
+- (BOOL)chooseTimeout:(NSInteger)timeout {
+    BOOL applied = STSelectTimeout(timeout);
     [self refreshState];
     [self reconfigureView];
+    [_picker refreshPicker];
+    return applied;
 }
 
 - (UIImage *)iconGlyph { return STTextGlyph(STShortLabel(STCurrentTimeout())); }
