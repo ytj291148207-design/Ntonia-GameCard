@@ -142,40 +142,50 @@ static PGBKSDisplayBrightnessSetFn PGBrightnessFunction(void) {
 }
 
 /// 一次性把所有已知路径都下发一遍（签名按实际类型派发），任意一条生效即可。
-static void PGApplyBacklightLevel(float level) {
+/// 返回实际走通的路径条数，便于日志里确认这台设备到底命中哪条。
+static int PGApplyBacklightLevel(float level) {
+    int applied = 0;
     // 1) 最底层：BackBoardServices。
     PGBKSDisplayBrightnessSetFn setDisplayBrightness = PGBrightnessFunction();
-    if (setDisplayBrightness) setDisplayBrightness(level, 1);
+    if (setDisplayBrightness) { setDisplayBrightness(level, 1); applied++; }
     // 2) SBDisplayBrightnessController（iOS 14+ 真正的亮度控制器）。
     id display = PGBrightnessController();
     SEL animatedSelector = NSSelectorFromString(@"setBrightnessLevel:animated:");
     if (display && [display respondsToSelector:animatedSelector]) {
-        PGCallNumberFlagSetter(display, animatedSelector, level, 0.0);
-    } else {
-        PGCallNumberSetter(display, NSSelectorFromString(@"setBrightnessLevel:"), level);
+        if (PGCallNumberFlagSetter(display, animatedSelector, level, 0.0)) applied++;
+    } else if (PGCallNumberSetter(display, NSSelectorFromString(@"setBrightnessLevel:"), level)) {
+        applied++;
     }
     // 3) SBBrightnessController._setBrightnessLevel:showHUD:（旧名/兼容）。
     id brightness = PGSharedInstanceWithSelector(@"SBBrightnessController", NSSelectorFromString(@"sharedBrightnessController"))
                  ?: PGSharedInstance(@"SBBrightnessController");
-    PGCallNumberFlagSetter(brightness, NSSelectorFromString(@"_setBrightnessLevel:showHUD:"), level, 0.0);
+    if (PGCallNumberFlagSetter(brightness, NSSelectorFromString(@"_setBrightnessLevel:showHUD:"), level, 0.0)) applied++;
     // 4) SBBacklightController.setBacklightLevel:source:，失败再试单参数版本。
     id backlight = PGSharedInstance(@"SBBacklightController");
     SEL withSource = NSSelectorFromString(@"setBacklightLevel:source:");
     if (backlight && [backlight respondsToSelector:withSource]) {
-        PGCallNumberFlagSetter(backlight, withSource, level, 0.0);
-    } else {
-        PGCallNumberSetter(backlight, NSSelectorFromString(@"setBacklightLevel:"), level);
+        if (PGCallNumberFlagSetter(backlight, withSource, level, 0.0)) applied++;
+    } else if (PGCallNumberSetter(backlight, NSSelectorFromString(@"setBacklightLevel:"), level)) {
+        applied++;
     }
     // 5) UIApplication.backlightLevel（老牌路径）。
     id application = PGSharedInstanceWithSelector(@"UIApplication", @selector(sharedApplication));
-    PGCallNumberSetter(application, NSSelectorFromString(@"setBacklightLevel:"), level);
+    if (PGCallNumberSetter(application, NSSelectorFromString(@"setBacklightLevel:"), level)) applied++;
     // 6) UIScreen 兜底。
     @try { UIScreen.mainScreen.brightness = level; } @catch (__unused NSException *e) { }
+    return applied;
 }
 
 static void PGSetBacklightLevel(float level) {
     level = (float)MIN(1.0, MAX(0.0, isfinite(level) ? level : 0.5f));
-    PGApplyBacklightLevel(level);
+    int applied = PGApplyBacklightLevel(level);
+    // 拖动时每秒几十次调用，日志按 1s 节流一次，装机排查亮度问题直接看这一行。
+    static CFTimeInterval lastLogTime = 0.0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastLogTime > 1.0) {
+        lastLogTime = now;
+        PGDebugLog(@"[PG] 亮度下发 %.2f，命中路径 %d 条，屏幕读数 %.2f", level, applied, PGBacklightLevel());
+    }
     // 自动亮度会在松手后把值拉回去，这里补两次；用户继续拖动时旧的重试自动作废。
     static NSInteger generation = 0;
     NSInteger token = ++generation;
