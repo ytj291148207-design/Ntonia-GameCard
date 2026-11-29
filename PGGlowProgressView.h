@@ -15,6 +15,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)setProgress:(float)progress animated:(BOOL)animated;
 
+/// 流体主色（设置页「进度条颜色」）。传 nil 恢复默认蓝色。
+- (void)setFluidColor:(UIColor *)color;
+/// 从偏好重新读取进度条颜色（设置变更时调用）。
+- (void)reloadFluidColorFromPreferences;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -2,12 +2,22 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#import <dlfcn.h>
 #import <math.h>
+
+extern void PGDebugLog(NSString *format, ...);
 
 static id PGSharedInstance(NSString *className) {
     Class cls = NSClassFromString(className);
-    if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
-    return ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
+    if (!cls) return nil;
+    // 不同系统上单例方法名可能是 sharedInstance / sharedController / sharedXxxController。
+    for (NSString *selectorName in @[@"sharedInstance", @"sharedController", @"sharedBrightnessController", @"sharedBacklightController"]) {
+        SEL selector = NSSelectorFromString(selectorName);
+        if ([cls respondsToSelector:selector]) {
+            return ((id (*)(id, SEL))objc_msgSend)(cls, selector);
+        }
+    }
+    return nil;
 }
 
 /// 私有 API 的参数类型在不同系统上可能是 float 也可能是 double，
@@ -87,9 +97,18 @@ static BOOL PGReadNumber(id target, SEL selector, double *outValue) {
 }
 
 /// iOS 15/16 用 SBDisplayBrightnessController，旧系统才用 SBBacklightController。
+static id PGBrightnessController(void) {
+    // 不同系统上单例方法名不一样，挨个试。
+    for (NSString *selectorName in @[@"sharedInstance", @"sharedBrightnessController", @"sharedController"]) {
+        id controller = PGSharedInstanceWithSelector(@"SBDisplayBrightnessController", NSSelectorFromString(selectorName));
+        if (controller) return controller;
+    }
+    return nil;
+}
+
 static float PGBacklightLevel(void) {
     double level = 0.0;
-    if (PGReadNumber(PGSharedInstance(@"SBDisplayBrightnessController"), NSSelectorFromString(@"brightnessLevel"), &level) &&
+    if (PGReadNumber(PGBrightnessController(), NSSelectorFromString(@"brightnessLevel"), &level) &&
         isfinite(level) && level >= 0.0 && level <= 1.0) {
         return (float)level;
     }
@@ -106,16 +125,40 @@ static float PGBacklightLevel(void) {
     return (float)UIScreen.mainScreen.brightness;
 }
 
-static void PGSetBacklightLevel(float level) {
-    level = (float)MIN(1.0, MAX(0.0, isfinite(level) ? level : 0.5f));
-    // 五条路径全部下发（签名均按实际类型派发），任意一条生效即可看到亮度变化：
-    // 1) SpringBoard 的 UIApplication.backlightLevel —— 老牌可靠路径，直接驱动背光。
-    id application = PGSharedInstanceWithSelector(@"UIApplication", @selector(sharedApplication));
-    PGCallNumberSetter(application, NSSelectorFromString(@"setBacklightLevel:"), level);
-    // 2) SBBrightnessController._setBrightnessLevel:showHUD: —— 系统亮度管线（不带 HUD）。
-    id brightness = PGSharedInstanceWithSelector(@"SBBrightnessController", NSSelectorFromString(@"sharedBrightnessController"));
+/// BackBoardServices 的 C 接口：直接写显示亮度。这是控制中心/设置里的亮度最终落到的地方，
+/// 比 SpringBoard 上那一串 ObjC setter 更可靠（某些系统上 setter 名对不上就完全没反应）。
+typedef void (*PGBKSDisplayBrightnessSetFn)(float level, int unknown);
+static PGBKSDisplayBrightnessSetFn PGBrightnessFunction(void) {
+    static PGBKSDisplayBrightnessSetFn function = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+        if (handle) function = (PGBKSDisplayBrightnessSetFn)dlsym(handle, "BKSDisplayBrightnessSet");
+        if (!function) function = (PGBKSDisplayBrightnessSetFn)dlsym(RTLD_DEFAULT, "BKSDisplayBrightnessSet");
+        PGDebugLog(@"[PG] 亮度链路：BKSDisplayBrightnessSet %@，SBDisplayBrightnessController %@",
+                   function ? @"可用" : @"不可用", NSClassFromString(@"SBDisplayBrightnessController") ? @"存在" : @"缺失");
+    });
+    return function;
+}
+
+/// 一次性把所有已知路径都下发一遍（签名按实际类型派发），任意一条生效即可。
+static void PGApplyBacklightLevel(float level) {
+    // 1) 最底层：BackBoardServices。
+    PGBKSDisplayBrightnessSetFn setDisplayBrightness = PGBrightnessFunction();
+    if (setDisplayBrightness) setDisplayBrightness(level, 1);
+    // 2) SBDisplayBrightnessController（iOS 14+ 真正的亮度控制器）。
+    id display = PGBrightnessController();
+    SEL animatedSelector = NSSelectorFromString(@"setBrightnessLevel:animated:");
+    if (display && [display respondsToSelector:animatedSelector]) {
+        PGCallNumberFlagSetter(display, animatedSelector, level, 0.0);
+    } else {
+        PGCallNumberSetter(display, NSSelectorFromString(@"setBrightnessLevel:"), level);
+    }
+    // 3) SBBrightnessController._setBrightnessLevel:showHUD:（旧名/兼容）。
+    id brightness = PGSharedInstanceWithSelector(@"SBBrightnessController", NSSelectorFromString(@"sharedBrightnessController"))
+                 ?: PGSharedInstance(@"SBBrightnessController");
     PGCallNumberFlagSetter(brightness, NSSelectorFromString(@"_setBrightnessLevel:showHUD:"), level, 0.0);
-    // 3) SBBacklightController.setBacklightLevel:source:（双参数），失败再试单参数版本。
+    // 4) SBBacklightController.setBacklightLevel:source:，失败再试单参数版本。
     id backlight = PGSharedInstance(@"SBBacklightController");
     SEL withSource = NSSelectorFromString(@"setBacklightLevel:source:");
     if (backlight && [backlight respondsToSelector:withSource]) {
@@ -123,10 +166,26 @@ static void PGSetBacklightLevel(float level) {
     } else {
         PGCallNumberSetter(backlight, NSSelectorFromString(@"setBacklightLevel:"), level);
     }
-    // 4) SBDisplayBrightnessController.setBrightnessLevel:（旧路径，保留）。
-    PGCallNumberSetter(PGSharedInstance(@"SBDisplayBrightnessController"), NSSelectorFromString(@"setBrightnessLevel:"), level);
-    // 5) UIScreen 兜底。
+    // 5) UIApplication.backlightLevel（老牌路径）。
+    id application = PGSharedInstanceWithSelector(@"UIApplication", @selector(sharedApplication));
+    PGCallNumberSetter(application, NSSelectorFromString(@"setBacklightLevel:"), level);
+    // 6) UIScreen 兜底。
     @try { UIScreen.mainScreen.brightness = level; } @catch (__unused NSException *e) { }
+}
+
+static void PGSetBacklightLevel(float level) {
+    level = (float)MIN(1.0, MAX(0.0, isfinite(level) ? level : 0.5f));
+    PGApplyBacklightLevel(level);
+    // 自动亮度会在松手后把值拉回去，这里补两次；用户继续拖动时旧的重试自动作废。
+    static NSInteger generation = 0;
+    NSInteger token = ++generation;
+    for (NSNumber *delay in @[@0.12, @0.45]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (token != generation) return;
+            PGApplyBacklightLevel(level);
+        });
+    }
 }
 
 @interface PGControlDeckView ()

@@ -22,6 +22,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
 @property (nonatomic, readwrite) NSInteger cornerStyle;
 @property (nonatomic, readwrite) NSInteger backgroundMode;
 @property (nonatomic, readwrite) BOOL edgeSnap;
+@property (nonatomic, readwrite) UIColor *progressColor;
 @end
 
 @implementation PerfectGrabberPreferences
@@ -77,11 +78,15 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.lyricsLookupEnabled = [[self valueForKey:@"LyricsLookupEnabled" fallback:@NO] boolValue];
     self.cardBlur = MAX(0.0, MIN(1.0, [[self valueForKey:@"CardBlur" fallback:@0.82] doubleValue]));
     self.cardOpacity = MAX(0.05, MIN(1.0, [[self valueForKey:@"CardOpacity" fallback:@0.32] doubleValue]));
-    self.cardCornerRadius = MAX(0.0, MIN(80.0,
+    self.cardCornerRadius = MAX(0.0, MIN(160.0,
                             [[self valueForKey:@"CardCornerRadius" fallback:@34.0] doubleValue]));
     self.cornerStyle = MAX(0, MIN(1, [[self valueForKey:@"CornerStyle" fallback:@0] integerValue]));
     self.backgroundMode = MAX(0, MIN(2, [[self valueForKey:@"BackgroundMode" fallback:@1] integerValue]));
-    self.edgeSnap = [[self valueForKey:@"EdgeSnap" fallback:@YES] boolValue];
+    // 默认居中显示（不再默认贴边）；贴边由设置页的开关手动开启。
+    self.edgeSnap = [[self valueForKey:@"EdgeSnap" fallback:@NO] boolValue];
+    self.progressColor = [PerfectGrabberPreferences colorFromHexString:
+                          [self valueForKey:@"ProgressColor" fallback:@"#0D6BF2"]
+                          fallback:[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0]];
 }
 
 @end

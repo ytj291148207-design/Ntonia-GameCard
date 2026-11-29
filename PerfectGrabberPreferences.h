@@ -29,6 +29,8 @@ FOUNDATION_EXPORT NSString *const PGPreferencesChangedNotification;
 @property (nonatomic, readonly) NSInteger backgroundMode;
 /// 卡片贴边显示：按呼出位置落在屏幕左半/右半，贴住对应侧的屏幕边缘。
 @property (nonatomic, readonly) BOOL edgeSnap;
+/// 进度条流体主色（键 ProgressColor，默认 #0D6BF2 深蓝）。
+@property (nonatomic, readonly) UIColor *progressColor;
 
 + (instancetype)sharedPreferences;
 + (UIColor *)colorFromHexString:(NSString *)value fallback:(UIColor *)fallback;

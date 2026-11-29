@@ -3,6 +3,7 @@
 #import <Metal/Metal.h>
 #import <math.h>
 #import <string.h>
+#import "PerfectGrabberPreferences.h"
 
 extern void PGDebugLog(NSString *format, ...);
 
@@ -16,7 +17,7 @@ static const CGFloat PGGlowThumbSize = 13.0;
 static NSString *const PGFluidShaderSource =
     @"#include <metal_stdlib>\n"
     "using namespace metal;\n"
-    "struct PGUniforms { float2 size; float progress; float time; float scale; };\n"
+    "struct PGUniforms { float2 size; float progress; float time; float scale; float pad0; float pad1; float pad2; float4 deepColor; float4 aquaColor; };\n"
     "struct PGVertexOut { float4 position [[position]]; float2 uv; };\n"
     "static float pgHash(float2 p) {\n"
     "    p = fract(p * float2(127.1f, 311.7f));\n"
@@ -66,11 +67,11 @@ static NSString *const PGFluidShaderSource =
     "    float n2 = pgFbm(float2(p.x * 0.062f - u.time * 1.65f, (p.y - trackY) * 1.05f - u.time * 0.30f));\n"
     "    float flow = clamp(n1 * 0.62f + n2 * 0.55f, 0.0f, 1.0f);\n"
     "    float band = pow(0.5f + 0.5f * sin(p.x * 0.05f - u.time * 3.6f + flow * 6.0f), 3.0f);\n"
-    "    float3 deep = float3(0.05f, 0.42f, 0.95f);\n"
-    "    float3 aqua = float3(0.42f, 0.90f, 1.0f);\n"
+    "    float3 deep = u.deepColor.rgb;\n"
+    "    float3 aqua = u.aquaColor.rgb;\n"
     "    float3 white = float3(1.0f);\n"
-    "    float3 fill = mix(deep, aqua, smoothstep(0.15f, 0.75f, flow));\n"
-    "    fill = mix(fill, white, smoothstep(0.72f, 1.0f, flow * 0.85f + band * 0.35f));\n"
+    "    float3 fill = mix(deep, aqua, smoothstep(0.10f, 0.78f, flow));\n"
+    "    fill = mix(fill, white, smoothstep(0.82f, 1.0f, flow * 0.72f + band * 0.30f) * 0.42f);\n"
     "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
     "    float edge = progress * w + (flow - 0.5f) * 3.0f;\n"
     "    float fillMask = (1.0f - smoothstep(edge - 1.0f, edge + 1.0f, p.x)) * step(0.0005f, progress);\n"
@@ -79,19 +80,13 @@ static NSString *const PGFluidShaderSource =
     "    float fa = fillMask * trackMask;\n"
     "    color = mix(color, fill, fa);\n"
     "    alpha = mix(alpha, 1.0f, fa);\n"
-    "    color += white * band * fa * 0.55f;\n"
-    "    float halo = (1.0f - smoothstep(0.0f, trackH * 1.4f, abs(p.y - trackY) - trackH * 0.5f)) * (1.0f - trackMask);\n"
-    "    color += float3(0.35f, 0.72f, 1.0f) * halo * fillMask * 0.22f;\n"
-    "    alpha = max(alpha, halo * fillMask * 0.22f);\n"
+    "    color += white * band * fa * 0.40f;\n"
     "    float knobR = min(h * 0.42f, trackH * 2.2f);\n"
     "    float2 knobP = float2(clamp(progress * w, knobR, max(knobR, w - knobR)), trackY);\n"
     "    float knobD = length(p - knobP) - knobR;\n"
     "    float knob = (1.0f - smoothstep(-0.7f, 0.7f, knobD)) * step(0.0005f, progress);\n"
-    "    float glow = (1.0f - smoothstep(0.0f, knobR * 2.4f, length(p - knobP))) * step(0.0005f, progress);\n"
     "    color = mix(color, white, knob);\n"
     "    alpha = mix(alpha, 1.0f, knob);\n"
-    "    color += float3(0.55f, 0.9f, 1.0f) * glow * 0.35f * (1.0f - knob);\n"
-    "    alpha = max(alpha, glow * 0.30f);\n"
     "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
     "    return float4(clamp(color, 0.0f, 1.0f) * alpha, alpha);\n"
     "}\n";
@@ -102,7 +97,17 @@ typedef struct {
     float progress;
     float time;
     float scale;
-    float padding[3];
+    float pad0;
+    float pad1;
+    float pad2;
+    float deepR;
+    float deepG;
+    float deepB;
+    float deepA;
+    float aquaR;
+    float aquaG;
+    float aquaB;
+    float aquaA;
 } PGFluidUniforms;
 
 @interface PGFluidRenderer : NSObject
@@ -113,16 +118,38 @@ typedef struct {
 @property (nonatomic, strong) id<MTLRenderPipelineState> pipeline;
 + (instancetype)sharedRenderer;
 - (void)prepareInBackground;
+- (void)setFluidDeepColor:(UIColor *)deep aquaColor:(UIColor *)aqua;
 - (void)renderInLayer:(CAMetalLayer *)layer progress:(float)progress time:(double)time;
 @end
 
-@implementation PGFluidRenderer
+@implementation PGFluidRenderer {
+    float _deepRGBA[4];
+    float _aquaRGBA[4];
+}
 
 + (instancetype)sharedRenderer {
     static PGFluidRenderer *renderer;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ renderer = [self new]; });
     return renderer;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        // 默认：深蓝 → 青蓝（和旧版视觉一致）。
+        _deepRGBA[0] = 0.05f; _deepRGBA[1] = 0.42f; _deepRGBA[2] = 0.95f; _deepRGBA[3] = 1.0f;
+        _aquaRGBA[0] = 0.42f; _aquaRGBA[1] = 0.90f; _aquaRGBA[2] = 1.00f; _aquaRGBA[3] = 1.0f;
+    }
+    return self;
+}
+
+- (void)setFluidDeepColor:(UIColor *)deep aquaColor:(UIColor *)aqua {
+    CGFloat r = 0.05, g = 0.42, b = 0.95, a = 1.0;
+    if (!deep || ![deep getRed:&r green:&g blue:&b alpha:&a]) { r = 0.05; g = 0.42; b = 0.95; a = 1.0; }
+    _deepRGBA[0] = (float)r; _deepRGBA[1] = (float)g; _deepRGBA[2] = (float)b; _deepRGBA[3] = 1.0f;
+    if (!aqua || ![aqua getRed:&r green:&g blue:&b alpha:&a]) { r = 0.42; g = 0.90; b = 1.0; }
+    _aquaRGBA[0] = (float)r; _aquaRGBA[1] = (float)g; _aquaRGBA[2] = (float)b; _aquaRGBA[3] = 1.0f;
 }
 
 - (void)prepareInBackground {
@@ -191,6 +218,10 @@ typedef struct {
         uniforms.progress = progress;
         uniforms.time = (float)time;
         uniforms.scale = (float)layer.contentsScale;
+        uniforms.deepR = _deepRGBA[0]; uniforms.deepG = _deepRGBA[1];
+        uniforms.deepB = _deepRGBA[2]; uniforms.deepA = _deepRGBA[3];
+        uniforms.aquaR = _aquaRGBA[0]; uniforms.aquaG = _aquaRGBA[1];
+        uniforms.aquaB = _aquaRGBA[2]; uniforms.aquaA = _aquaRGBA[3];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [encoder endEncoding];
@@ -211,15 +242,48 @@ typedef struct {
     CAGradientLayer *_sparkLayer;
     CALayer *_sparkMask;
     CALayer *_thumbLayer;
-    CALayer *_thumbHalo;
     CALayer *_trackContainer;
     CAMetalLayer *_fluidLayer;
     CADisplayLink *_displayLink;
+    UIColor *_fluidColor;
+    BOOL _hasCustomColor;
     double _startTime;
     BOOL _sheenRunning;
     BOOL _tracking;
     BOOL _usingFluid;
     float _progress;
+}
+
+/// 设置页里存的是 #RRGGBB / #AARRGGBB 字符串，这里自己解析，避免依赖单例缓存。
+static UIColor *PGProgressColorFromPreferences(void) {
+    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("ProgressColor"),
+                                                        CFSTR("com.netskao.perfectgrabber"));
+    NSString *hex = CFBridgingRelease(value);
+    if (![hex isKindOfClass:NSString.class]) return nil;
+    hex = [[hex stringByReplacingOccurrencesOfString:@"#" withString:@""] uppercaseString];
+    if (hex.length != 6 && hex.length != 8) return nil;
+    unsigned long long rgba = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:hex];
+    if (![scanner scanHexLongLong:&rgba] || !scanner.isAtEnd) return nil;
+    if (hex.length == 8) rgba &= 0xFFFFFFFFull;
+    CGFloat red = ((rgba >> 16) & 0xff) / 255.0;
+    CGFloat green = ((rgba >> 8) & 0xff) / 255.0;
+    CGFloat blue = (rgba & 0xff) / 255.0;
+    return [UIColor colorWithRed:red green:green blue:blue alpha:1.0];
+}
+
+static UIColor *PGScaleColor(UIColor *color, CGFloat factor) {
+    CGFloat r = 0.05, g = 0.42, b = 0.95, a = 1.0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) { r = 0.05; g = 0.42; b = 0.95; }
+    return [UIColor colorWithRed:MIN(1.0, r * factor) green:MIN(1.0, g * factor)
+                            blue:MIN(1.0, b * factor) alpha:1.0];
+}
+
+static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
+    CGFloat r = 0.05, g = 0.42, b = 0.95, a = 1.0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) { r = 0.05; g = 0.42; b = 0.95; }
+    return [UIColor colorWithRed:r + (1.0 - r) * amount green:g + (1.0 - g) * amount
+                            blue:b + (1.0 - b) * amount alpha:1.0];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -242,8 +306,8 @@ typedef struct {
     [_trackContainer addSublayer:_trackLayer];
 
     _fillLayer = [CAGradientLayer layer];
-    _fillLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.92].CGColor,
-                          (id)[UIColor colorWithRed:0.62 green:0.93 blue:1.0 alpha:1.0].CGColor,
+    _fillLayer.colors = @[(id)[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:0.92].CGColor,
+                          (id)[UIColor colorWithRed:0.42 green:0.90 blue:1.0 alpha:1.0].CGColor,
                           (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
     _fillLayer.locations = @[@0.0, @0.62, @1.0];
     _fillLayer.startPoint = CGPointMake(0.0, 0.5);
@@ -276,22 +340,13 @@ typedef struct {
     _sparkLayer.mask = _sparkMask;
     [_trackContainer addSublayer:_sparkLayer];
 
-    _thumbHalo = [CALayer layer];
-    _thumbHalo.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
-    _thumbHalo.shadowColor = UIColor.whiteColor.CGColor;
-    _thumbHalo.shadowOpacity = 0.85;
-    _thumbHalo.shadowRadius = 5.0;
-    _thumbHalo.shadowOffset = CGSizeZero;
-    [self.layer addSublayer:_thumbHalo];
-
+    // 把手：纯白实心圆点，不带任何外发光/投影（用户要求去掉流体周围的虚影）。
     _thumbLayer = [CALayer layer];
     _thumbLayer.backgroundColor = UIColor.whiteColor.CGColor;
-    _thumbLayer.shadowColor = [UIColor colorWithRed:0.55 green:0.90 blue:1.0 alpha:1.0].CGColor;
-    _thumbLayer.shadowOpacity = 0.9;
-    _thumbLayer.shadowRadius = 4.0;
-    _thumbLayer.shadowOffset = CGSizeZero;
+    _thumbLayer.shadowOpacity = 0.0;
     [self.layer addSublayer:_thumbLayer];
 
+    [self reloadFluidColorFromPreferences];
     [[PGFluidRenderer sharedRenderer] prepareInBackground];
     [self setProgress:0.0 animated:NO];
     return self;
@@ -301,6 +356,29 @@ typedef struct {
     [_displayLink invalidate];
     _displayLink = nil;
     [_sheenLayer removeAllAnimations];
+}
+
+#pragma mark - 颜色
+
+- (void)setFluidColor:(UIColor *)color {
+    _hasCustomColor = (color != nil);
+    _fluidColor = color ?: [UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0];
+    UIColor *deep = PGScaleColor(_fluidColor, 0.82);
+    UIColor *aqua = PGLightenColor(_fluidColor, 0.42);
+    [[PGFluidRenderer sharedRenderer] setFluidDeepColor:deep aquaColor:aqua];
+
+    // CA 回退版本的填充同样跟着走（GPU 未就绪/不可用时看的也是这个颜色）。
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor,
+                          (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
+    [CATransaction commit];
+    // 用户选的颜色优先，关掉自动变色动画，避免把自定义色洗掉。
+    [_fillLayer removeAnimationForKey:@"pg.hueShift"];
+}
+
+- (void)reloadFluidColorFromPreferences {
+    [self setFluidColor:PGProgressColorFromPreferences()];
 }
 
 - (void)setEnabled:(BOOL)enabled {
@@ -351,11 +429,9 @@ typedef struct {
     // GPU 接管后关掉 CA 版本的所有动画，省电也避免两套动效叠加。
     _trackContainer.hidden = YES;
     _thumbLayer.hidden = YES;
-    _thumbHalo.hidden = YES;
     [_sheenLayer removeAllAnimations];
     [_sparkLayer removeAllAnimations];
     [_fillLayer removeAllAnimations];
-    [_thumbHalo removeAllAnimations];
     _sheenRunning = NO;
 
     _startTime = CACurrentMediaTime();
@@ -396,8 +472,7 @@ typedef struct {
         [self pgStopDisplayLink];
         [_sheenLayer removeAllAnimations];
         [_sparkLayer removeAllAnimations];
-        [_thumbHalo removeAllAnimations];
-        [_fillLayer removeAllAnimations];
+            [_fillLayer removeAllAnimations];
         _sheenRunning = NO;
         return;
     }
@@ -456,12 +531,7 @@ typedef struct {
     CGFloat thumbX = MIN(MAX(0.0, filled - PGGlowThumbSize * 0.5), width - PGGlowThumbSize);
     _thumbLayer.frame = CGRectMake(thumbX, thumbY, PGGlowThumbSize, PGGlowThumbSize);
     _thumbLayer.cornerRadius = PGGlowThumbSize * 0.5;
-    CGFloat halo = PGGlowThumbSize * 1.85;
-    _thumbHalo.frame = CGRectMake(thumbX + (PGGlowThumbSize - halo) * 0.5,
-                                  thumbY + (PGGlowThumbSize - halo) * 0.5, halo, halo);
-    _thumbHalo.cornerRadius = halo * 0.5;
     _thumbLayer.hidden = _progress <= 0.0001;
-    _thumbHalo.hidden = _progress <= 0.0001;
 
     [CATransaction commit];
 
@@ -497,26 +567,7 @@ typedef struct {
     spark.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [_sparkLayer addAnimation:spark forKey:@"pg.spark"];
 
-    if (![_thumbHalo animationForKey:@"pg.haloScale"]) {
-        CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        scale.fromValue = @0.86;
-        scale.toValue = @1.18;
-        scale.duration = 1.25;
-        scale.autoreverses = YES;
-        scale.repeatCount = HUGE_VALF;
-        scale.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [_thumbHalo addAnimation:scale forKey:@"pg.haloScale"];
-        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fade.fromValue = @0.45;
-        fade.toValue = @0.95;
-        fade.duration = 1.25;
-        fade.autoreverses = YES;
-        fade.repeatCount = HUGE_VALF;
-        fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [_thumbHalo addAnimation:fade forKey:@"pg.haloFade"];
-    }
-
-    if (![_fillLayer animationForKey:@"pg.hueShift"]) {
+    if (!_hasCustomColor && ![_fillLayer animationForKey:@"pg.hueShift"]) {
         NSArray *paletteA = @[(id)[UIColor colorWithWhite:1.0 alpha:0.92].CGColor,
                               (id)[UIColor colorWithRed:0.62 green:0.93 blue:1.0 alpha:1.0].CGColor,
                               (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];

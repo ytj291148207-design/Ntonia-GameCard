@@ -386,9 +386,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         // manually guessed rotation; this preserves the correct anchor and axes.
         CGFloat cardWidth = MIN(frame.size.width, screen.width - 24.0);
         CGFloat cardHeight = MIN(frame.size.height, screen.height - 24.0);
-        // Do not use the portrait auxiliary window's notch inset here: it
-        // pushes the landscape card far down and sideways from the reference.
-        CGFloat top = 8.0;
+        // 顶边贴屏幕最上沿（0pt）：不再按刘海安全区往下推。
+        CGFloat top = 0.0;
         CGPoint screenCenter = CGPointMake(screen.width * 0.5, top + cardHeight * 0.5);
         CGPoint screenX = CGPointMake(screenCenter.x + 1.0, screenCenter.y);
         id screenSpace = UIScreen.mainScreen.coordinateSpace;
@@ -620,33 +619,24 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         anchor = [self.panelWindow convertPoint:panelPoint toWindow:targetWindow];
     }
     CGFloat xAnchor = (isfinite(anchor.x) && anchor.x >= 0.0) ? anchor.x : canvasWidth * 0.5;
-    // 贴边模式：按呼出位置落在屏幕左半/右半，卡片直接靠住那一侧的屏幕边缘。
-    BOOL snap = YES;
-    @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = YES; }
+    // 默认水平居中；"贴边"模式（用户手动切换）才按呼出位置靠住屏幕左/右边缘。
+    BOOL snap = NO;
+    @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
     CGFloat leftInset = MAX(4.0, canvas.safeAreaInsets.left + 4.0);
     CGFloat rightInset = MAX(4.0, canvas.safeAreaInsets.right + 4.0);
     BOOL anchorValid = isfinite(xAnchor) && xAnchor > 0.0;
     CGFloat left;
-    if (width >= canvasWidth - 12.0) {
-        // 比可视区域还宽：居中对称溢出。
-        left = (canvasWidth - width) * 0.5;
-    } else if (snap) {
+    if (snap && width < canvasWidth - 12.0) {
         BOOL toLeft = anchorValid ? (xAnchor < canvasWidth * 0.5) : (self.anchorRatio < 0.5);
         left = toLeft ? leftInset : (canvasWidth - width - rightInset);
-    } else if (landscape) {
-        left = (canvasWidth - width) * 0.5;
     } else {
-        left = MAX(6.0, MIN(xAnchor - width * 0.5, canvasWidth - width - 6.0));
+        // 默认居中（横竖屏一致）。
+        left = (canvasWidth - width) * 0.5;
     }
-    // 固定贴"下拉通知那条边"：不再跟随胶囊的 y，换手/换握法位置都不变。
-    CGFloat top = MAX(72.0, canvas.safeAreaInsets.top + 24.0);
-    CGFloat h = MIN(height, MAX(1.0, canvasHeight - top - 10.0));
-    if (landscape) {
-        // Reference placement: centered horizontally and pinned just under the
-        // landscape screen's safe-area top, rather than vertically centered.
-        top = MAX(12.0, canvas.safeAreaInsets.top + 8.0);
-        h = MIN(height, MAX(1.0, canvasHeight - top - 12.0));
-    }
+    // 卡片顶边贴屏幕最上沿：不留状态栏 / 灵动岛空位（0pt）。
+    CGFloat top = 0.0;
+    CGFloat h = MIN(height, MAX(1.0, canvasHeight));
+    (void)landscape;
     return CGRectMake(left, top, width, h);
 }
 
@@ -700,17 +690,17 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         CGFloat widthLimit = landscape ? MAX(1.0, landscapeWidth - 24.0) : MAX(1.0, overlayWidth - 16.0);
         CGFloat width = MIN(frame.size.width, widthLimit);
         CGFloat safeTop = self.overlayWindow.safeAreaInsets.top;
-        CGFloat y = landscape ? MAX(12.0, safeTop + 8.0) : MAX(72.0, safeTop + 24.0);
-        CGFloat cardHeight = MIN(frame.size.height, MAX(1.0, overlayHeight - y - 12.0));
-        BOOL snap = YES;
-        @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = YES; }
+        (void)safeTop;
+        // 顶边固定贴屏幕最上沿（0pt），横竖屏一致。
+        CGFloat y = 0.0;
+        CGFloat cardHeight = MIN(frame.size.height, MAX(1.0, overlayHeight));
+        BOOL snap = NO;
+        @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
         BOOL anchorValid = isfinite(anchor.x) && anchor.x > 0.0;
         CGFloat x;
-        if (width >= overlayWidth - 16.0) x = (overlayWidth - width) * 0.5;
-        else if (snap) x = (anchorValid ? (anchor.x < overlayWidth * 0.5) : (self.anchorRatio < 0.5))
+        if (snap && width < overlayWidth - 16.0) x = (anchorValid ? (anchor.x < overlayWidth * 0.5) : (self.anchorRatio < 0.5))
                                   ? 8.0 : (overlayWidth - width - 8.0);
-        else if (landscape) x = (overlayWidth - width) * 0.5;
-        else x = MAX(8.0, MIN(anchor.x - width * 0.5, overlayWidth - width - 8.0));
+        else x = (overlayWidth - width) * 0.5;
         CGRect overlayFrame = CGRectMake(x, y, width, cardHeight);
         [self setCardFrame:overlayFrame inHost:self.overlayWindow.rootViewController.view];
         [self.card setNeedsLayout];
@@ -741,18 +731,16 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         CGFloat landscapeWidth = UIScreen.mainScreen.coordinateSpace.bounds.size.width;
         CGFloat widthLimit = landscape ? MAX(1.0, landscapeWidth - 24.0) : MAX(1.0, overlayWidth - 16.0);
         CGFloat width = MIN(frame.size.width, widthLimit);
-        CGFloat y = landscape ? MAX(12.0, self.overlayWindow.safeAreaInsets.top + 8.0)
-                              : MAX(72.0, self.overlayWindow.safeAreaInsets.top + 24.0);
-        CGFloat cardHeight = MIN(height, MAX(1.0, overlayHeight - y - 12.0));
-        BOOL snap = YES;
-        @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = YES; }
+        // 顶边固定贴屏幕最上沿（0pt），横竖屏一致。
+        CGFloat y = 0.0;
+        CGFloat cardHeight = MIN(height, MAX(1.0, overlayHeight));
+        BOOL snap = NO;
+        @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
         BOOL anchorValid = isfinite(anchor.x) && anchor.x > 0.0;
         CGFloat x;
-        if (width >= overlayWidth - 16.0) x = (overlayWidth - width) * 0.5;
-        else if (snap) x = (anchorValid ? (anchor.x < overlayWidth * 0.5) : (self.anchorRatio < 0.5))
+        if (snap && width < overlayWidth - 16.0) x = (anchorValid ? (anchor.x < overlayWidth * 0.5) : (self.anchorRatio < 0.5))
                                   ? 8.0 : (overlayWidth - width - 8.0);
-        else if (landscape) x = (overlayWidth - width) * 0.5;
-        else x = MAX(8.0, MIN(anchor.x - width * 0.5, overlayWidth - width - 8.0));
+        else x = (overlayWidth - width) * 0.5;
         [self setCardFrame:CGRectMake(x, y, width, cardHeight) inHost:self.overlayWindow.rootViewController.view];
         [self.card setNeedsLayout];
         [self.card layoutIfNeeded];

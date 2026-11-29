@@ -221,7 +221,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _cardScale = PGClamp(preferences.cardScale, 0.65, 1.60);
     _blurAmount = PGClamp(preferences.cardBlur, 0.0, 1.0);
     _backgroundOpacity = PGClamp(preferences.cardOpacity, 0.0, 1.0);
-    _cornerRadius = PGClamp(preferences.cardCornerRadius, 0.0, 80.0);
+    _cornerRadius = PGClamp(preferences.cardCornerRadius, 0.0, 160.0);
     _cornerStyle = MAX(0, MIN(3, preferences.cornerStyle));
     _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.20, 2.00);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
@@ -531,7 +531,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (CGFloat)cornerRadius { return _cornerRadius; }
 - (void)setCornerRadius:(CGFloat)value {
-    _cornerRadius = PGClamp(value, 0.0, 80.0);
+    _cornerRadius = PGClamp(value, 0.0, 160.0);
     [self refreshAppearance];
     [self setNeedsLayout];
 }
@@ -673,8 +673,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (height <= 1.0) height = [self heightForWidth:CGRectGetWidth(self.bounds)];
     CGFloat half = MAX(0.0, floor(height * 0.5));
     if (self.cornerStyle == 1) {
-        // 小圆角：固定偏小的半径（仍受滑杆微调，最多 18pt），不再受高度影响。
-        CGFloat small = PGClamp(self.cornerRadius * scale * 0.45, 6.0 * scale, 18.0 * scale);
+        // 小圆角：受滑杆控制，上限放宽到 40pt（原 18pt 太小，滑杆大半段没有变化）。
+        CGFloat small = PGClamp(self.cornerRadius * scale * 0.45, 6.0 * scale, 40.0 * scale);
         return MIN(small, half);
     }
     // 全圆角：半径直接取半高，四角与两端都是完整圆弧。
@@ -772,6 +772,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.dismissButton.layer.borderWidth = 0.5;
     self.dismissButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
     [self.controlDeck applyTextColor:textColor scale:PGClamp(self.cardScale, 0.65, 1.60)];
+    // 进度条流体颜色跟随设置页（ProgressColor）。
+    [self.progressSlider reloadFluidColorFromPreferences];
     if (self.quickPanel) {
         [self.quickPanel applyTextColor:textColor scale:PGClamp(self.cardScale, 0.75, 1.35)];
     }
@@ -1401,7 +1403,8 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 }
 
 /// 把面板摆到卡片正下方：
-/// 宽度跟卡片对齐，高度取紧凑需求；下方空间不够时压缩（面板内部可滚动），
+/// 宽度固定 500pt（屏幕更窄时按屏宽收），水平居中，和媒体卡片同向；
+/// 高度取紧凑需求；下方空间不够时压缩（面板内部可滚动），
 /// 始终保证面板顶边在卡片底边之下——两者不重叠。
 - (void)pgLayoutQuickPanel {
     PGQuickPanel *panel = self.quickPanel;
@@ -1413,8 +1416,10 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
     CGRect cardFrame = self.frame;
     CGFloat sideGap = 8.0;
-    CGFloat width = MIN(MAX(240.0, CGRectGetWidth(cardFrame)), MAX(160.0, hostW - sideGap * 2.0));
-    CGFloat x = MIN(MAX(sideGap, CGRectGetMinX(cardFrame)), MAX(sideGap, hostW - width - sideGap));
+    // 固定 500pt，屏幕装不下时贴住安全边距。
+    CGFloat width = MIN(500.0, MAX(160.0, hostW - sideGap * 2.0));
+    // 居中：与媒体卡片同一条中轴线。
+    CGFloat x = floor((hostW - width) * 0.5);
     CGFloat bottomInset = MAX(host.safeAreaInsets.bottom, 0.0) + 6.0;
     CGFloat top = CGRectGetMaxY(cardFrame) + 6.0 * scale;
     CGFloat available = hostH - bottomInset - top;

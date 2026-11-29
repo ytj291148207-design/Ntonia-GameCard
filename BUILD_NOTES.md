@@ -282,3 +282,18 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - CAMetalLayer 设置 allowsNextDrawableTimeout = NO、maximumDrawableCount = 3，避免在 SpringBoard 里偶发等待 drawable 卡住。
 - 卡片位置固定贴"下拉通知中心那条边"：竖屏固定贴状态栏下方，横屏固定贴视觉顶部，不再跟随胶囊 y 值。
 - 修复横屏顺时针/逆时针握持时卡片跑到屏幕下方：overlay 根控制器的界面方向改为以游戏场景的真实方向（targetScene.interfaceOrientation）为准，不再用设备方向反推（旧映射在另一种握法下会把窗口转 180°）。
+
+## 1.1-91（2026-11-30）
+- 卡片位置改回**默认水平居中**（EdgeSnap 默认关闭）：无论竖屏/横屏、从左还是从右呼出，卡片都在屏幕中线；「卡片位置」仍可切到贴边模式。
+- 卡片顶边改为**贴屏幕最上沿（0pt）**：去掉竖屏 72pt / 横屏 12pt 的预留，浮层分支与横屏旋转分支同步为 0。
+- 「快速调节」面板：宽度固定 **500pt**（屏幕更窄时按安全边距收）、**水平居中**在媒体卡片正下方，方向随卡片（横竖屏一致）；面板与卡片同一条中轴线。
+- 圆角上限放大：设置页/快速面板滑杆 80 → **160**，小圆角模式实际上限 18 → **40**（全圆角仍按半高）。
+- **修复设置页闪退（重点）**：bundle 以 `-undefined dynamic_lookup` 链接，之前直接引用了 `_OBJC_IVAR_$_PSListController._specifiers` 以及一批 `PS*Key` 外部常量；只要系统里这些符号名对不上，dyld 在加载 bundle 时就会 "Symbol not found" 直接崩（表现就是一进插件页闪退）。现在：
+  - specifier 键名全部改成等价字符串字面量（PGSpecifierKeys.h），不再产生 PS* 常量符号引用；
+  - 不再读写父类 `_specifiers` ivar，改用 `[super specifiers]` 读取、`setSpecifiers:nil` + `reloadSpecifiers` 刷新；
+  - 删掉依赖私有 `specifierAtIndexPath:` 的行高重写（Preferences 自己会读 `height` 键）；
+  - PGSliderCell 兼容两种 PSTableCell 初始化路径，`refreshCellContentsWithSpecifier:` 全部加异常保护；
+  - 新增未捕获异常日志 `/var/mobile/Media/PerfectGrabber-settings.log`，再闪退可直接把这个文件发回来定位。
+- **修复亮度调节无效**：新增最底层的 `BKSDisplayBrightnessSet`（BackBoardServices，用 dlopen/dlsym 运行时取），并补上 `SBDisplayBrightnessController` 的多种单例名（sharedInstance / sharedBrightnessController / sharedController）与 `setBrightnessLevel:animated:`；松手后 0.12s / 0.45s 再各下发一次，抵消自动亮度把值拉回；启动时把可用链路写进日志。
+- 新增设置项「**进度条颜色**」（ProgressColor，调色板选择）：流体的 deep / aqua 双色由所选颜色派生，实时生效；选了自定义色后不再自动变色。
+- **去掉流体周围的虚影**：删掉轨道外圈 halo 与把手 glow 两段着色器发光，把手改为纯白实心圆点（CA 回退版本同步去掉 halo 层与投影）。

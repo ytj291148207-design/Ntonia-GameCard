@@ -114,7 +114,7 @@ static void PGQuickWrite(NSString *key, double value) {
         @{@"key":@"FontWeight", @"title":@"文字粗细", @"min":@0.0, @"max":@1.0, @"fallback":@0.6, @"percent":@YES},
         @{@"key":@"CardOpacity", @"title":@"透明度", @"min":@0.05, @"max":@1.0, @"fallback":@0.32, @"percent":@YES},
         @{@"key":@"CardBlur", @"title":@"模糊度", @"min":@0.0, @"max":@1.0, @"fallback":@0.82, @"percent":@YES},
-        @{@"key":@"CardCornerRadius", @"title":@"卡片圆角", @"min":@0.0, @"max":@80.0, @"fallback":@34.0, @"percent":@NO}
+        @{@"key":@"CardCornerRadius", @"title":@"卡片圆角", @"min":@0.0, @"max":@160.0, @"fallback":@34.0, @"percent":@NO}
     ];
     self.rows = [NSMutableArray array];
     for (NSDictionary *definition in definitions) {

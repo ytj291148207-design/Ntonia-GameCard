@@ -5,6 +5,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
 #import "PGSliderCell.h"
+#import "PGSpecifierKeys.h"
 
 extern char **environ;
 
@@ -43,9 +44,38 @@ static void PGWriteValue(NSString *key, id value) {
 @property (nonatomic, copy) NSString *activeColorKey;
 @end
 
+/// 设置页崩溃自诊断：把异常原因写到 /var/mobile/Media，装不上/闪退时可以直接发日志定位。
+static void PGAppendSettingsLog(NSString *text) {
+    if (!text.length) return;
+    static NSString *const path = @"/var/mobile/Media/PerfectGrabber-settings.log";
+    NSString *line = [NSString stringWithFormat:@"[%@] %@\n", [NSDate date], text];
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!handle) {
+        [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        return;
+    }
+    @try {
+        [handle seekToEndOfFile];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [handle closeFile];
+    } @catch (__unused NSException *exception) { }
+}
+
+static void PGHandleSettingsException(NSException *exception) {
+    PGAppendSettingsLog([NSString stringWithFormat:@"异常 %@：%@\n调用栈：%@",
+                         exception.name, exception.reason,
+                         [exception.callStackSymbols componentsJoinedByString:@"\n"]]);
+}
+
 static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
-@implementation PerfectGrabberSettingsController
+@implementation PerfectGrabberSettingsController {
+    NSArray *_pgCachedSpecifiers;
+}
+
++ (void)load {
+    NSSetUncaughtExceptionHandler(&PGHandleSettingsException);
+}
 
 /// group 标题打标记，willDisplayCell 时把标题字号加大加粗。
 - (PSSpecifier *)boldGroupNamed:(NSString *)name {
@@ -63,10 +93,10 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                                                             detail:Nil
                                                               cell:cell
                                                               edit:Nil];
-    [specifier setProperty:key forKey:PSKeyNameKey];
-    [specifier setProperty:PGDomain forKey:PSDefaultsKey];
-    [specifier setProperty:defaultValue forKey:PSDefaultValueKey];
-    [specifier setProperty:(__bridge NSString *)PGChanged forKey:PSValueChangedNotificationKey];
+    [specifier setProperty:key forKey:PGPSKeyNameKey];
+    [specifier setProperty:PGDomain forKey:PGPSDefaultsKey];
+    [specifier setProperty:defaultValue forKey:PGPSDefaultValueKey];
+    [specifier setProperty:(__bridge NSString *)PGChanged forKey:PGPSValueChangedNotificationKey];
     return specifier;
 }
 
@@ -78,12 +108,16 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (NSArray *)specifiers {
-    if (_specifiers) return _specifiers;
+    // 不直接读写父类的 _specifiers ivar：那个 ivar 的符号名在不同系统上不一定存在，
+    // 以 -undefined dynamic_lookup 链接时会在加载 bundle 阶段绑定失败直接闪退。
+    if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
+    NSArray *existing = [super specifiers];
+    if (existing.count) { _pgCachedSpecifiers = existing; return existing; }
     NSMutableArray *items = [NSMutableArray array];
 
     PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏卡片"];
     [main setProperty:@"下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度/音量）之间切换。"
-               forKey:PSFooterTextGroupKey];
+               forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
 
@@ -94,7 +128,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
         @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0},
-        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@80.0}
+        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@160.0}
     ];
     for (NSDictionary *option in sliderOptions) {
         // 标题用 group header，稳定显示在每个滑块左上角（PSSliderCell 自带 label 在部分系统上不渲染）。
@@ -107,6 +141,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
     [items addObject:[self buttonNamed:[self cornerStyleButtonTitle] action:@selector(cycleCornerStyle)]];
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
+    [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
     [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
     [items addObject:[self buttonNamed:[self edgeSnapButtonTitle] action:@selector(toggleEdgeSnap)]];
 
@@ -114,10 +149,10 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"Ntonia-游戏卡片 · 顶部单卡播放器" forKey:PSFooterTextGroupKey];
+    [footer setProperty:@"Ntonia-游戏卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
     [items addObject:footer];
-    _specifiers = items;
-    return _specifiers;
+    _pgCachedSpecifiers = items;
+    return _pgCachedSpecifiers;
 }
 
 - (PSSpecifier *)sliderSpecifierWithTitle:(NSString *)title key:(NSString *)key
@@ -125,22 +160,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 标题只放在 group header 上，cell 内只画胶囊滑块（和卡片里的快速调节面板同一套外观）。
     (void)title;
     PSSpecifier *slider = [self preferenceNamed:@"" key:key defaultValue:value cell:PSSliderCell];
-    [slider setProperty:minimum forKey:PSControlMinimumKey];
-    [slider setProperty:maximum forKey:PSControlMaximumKey];
-    [slider setProperty:@"PGSliderCell" forKey:PSCellClassKey];
-    [slider setProperty:@66 forKey:PSTableCellHeightKey];
+    [slider setProperty:minimum forKey:PGPSControlMinimumKey];
+    [slider setProperty:maximum forKey:PGPSControlMaximumKey];
+    [slider setProperty:@"PGSliderCell" forKey:PGPSCellClassKey];
+    [slider setProperty:@66 forKey:PGPSTableCellHeightKey];
     return slider;
-}
-
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
-    NSNumber *height = [specifier propertyForKey:PSTableCellHeightKey];
-    if (height) return MAX(44.0, height.doubleValue);
-    // 其余行（含带 footer 的 group 行）交回系统算，避免把说明文字裁掉。
-    if ([PSListController instancesRespondToSelector:@selector(tableView:heightForRowAtIndexPath:)]) {
-        return [super tableView:tableView heightForRowAtIndexPath:indexPath];
-    }
-    return 44.0;
 }
 
 - (NSString *)backgroundButtonTitle {
@@ -160,7 +184,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)cycleCornerStyle {
     NSInteger style = [PGReadValue(@"CornerStyle", @0) integerValue];
     PGWriteValue(@"CornerStyle", @(style == 1 ? 0 : 1));
-    _specifiers = nil;
+    _pgCachedSpecifiers = nil;
+    [self setSpecifiers:nil];
     [self reloadSpecifiers];
 }
 
@@ -171,16 +196,25 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     return [NSString stringWithFormat:@"卡片质感 · %@（点击切换）", name];
 }
 
-/// 卡片位置：贴边（按呼出位置贴左/贴右屏幕边缘）或跟随手势居中。
+/// 卡片位置：贴边（按呼出位置贴左/贴右屏幕边缘）或居中显示。
 - (NSString *)edgeSnapButtonTitle {
-    BOOL snap = [PGReadValue(@"EdgeSnap", @YES) boolValue];
-    return [NSString stringWithFormat:@"卡片位置 · %@（点击切换）", snap ? @"贴边显示" : @"跟随手势"];
+    BOOL snap = [PGReadValue(@"EdgeSnap", @NO) boolValue];
+    return [NSString stringWithFormat:@"卡片位置 · %@（点击切换）", snap ? @"贴边显示" : @"居中显示"];
+}
+
+- (NSString *)progressColorButtonTitle {
+    NSString *hex = PGReadValue(@"ProgressColor", @"#0D6BF2");
+    if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0D6BF2";
+    hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (hex.length == 8) hex = [hex substringFromIndex:2];
+    return [NSString stringWithFormat:@"进度条颜色 · #%@（点击选择）", hex.uppercaseString];
 }
 
 - (void)toggleEdgeSnap {
-    BOOL snap = [PGReadValue(@"EdgeSnap", @YES) boolValue];
+    BOOL snap = [PGReadValue(@"EdgeSnap", @NO) boolValue];
     PGWriteValue(@"EdgeSnap", @(!snap));
-    _specifiers = nil;
+    _pgCachedSpecifiers = nil;
+    [self setSpecifiers:nil];
     [self reloadSpecifiers];
 }
 
@@ -188,17 +222,18 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
     NSInteger next = (mode + 1) % 3;
     PGWriteValue(@"BackgroundMode", @(next));
-    _specifiers = nil;
+    _pgCachedSpecifiers = nil;
+    [self setSpecifiers:nil];
     [self reloadSpecifiers];
 }
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
-    NSString *key = [specifier propertyForKey:PSKeyNameKey];
-    return PGReadValue(key, [specifier propertyForKey:PSDefaultValueKey]);
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    return PGReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]);
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    PGWriteValue([specifier propertyForKey:PSKeyNameKey], value);
+    PGWriteValue([specifier propertyForKey:PGPSKeyNameKey], value);
 }
 
 - (BOOL)vibrationEnabled {
@@ -206,12 +241,13 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    id cellSpecifier = nil;
-    @try { cellSpecifier = [cell valueForKey:@"specifier"]; } @catch (__unused NSException *e) { cellSpecifier = nil; }
+    // 不用 KVC 取 specifier（valueForKey: 有抛异常的可能），直接走 PSTableCell 的属性。
+    PSSpecifier *cellSpecifier = nil;
+    if ([cell isKindOfClass:PSTableCell.class]) cellSpecifier = ((PSTableCell *)cell).specifier;
+    if (![cellSpecifier isKindOfClass:PSSpecifier.class]) return;
 
     // group 标题（粗大版）：把 cell 里的 UILabel 全部放大加粗，兼容 PSTableCell 的各种实现。
-    if ([cellSpecifier isKindOfClass:PSSpecifier.class] &&
-        objc_getAssociatedObject(cellSpecifier, PGGroupBoldKey) != nil) {
+    if (objc_getAssociatedObject(cellSpecifier, PGGroupBoldKey) != nil) {
         UIFont *headerFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
         if (cell.textLabel) cell.textLabel.font = headerFont;
         NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
@@ -221,7 +257,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             if ([view isKindOfClass:UILabel.class]) ((UILabel *)view).font = headerFont;
             [pending addObjectsFromArray:view.subviews];
         }
-        return;
     }
 }
 
@@ -262,6 +297,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [self showColorPickerForKey:@"CardBackgroundColor" fallback:fallback];
 }
 
+- (void)chooseProgressColor {
+    UIColor *fallback = [self colorForHex:@"#0D6BF2"
+                                 fallback:[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0]];
+    [self showColorPickerForKey:@"ProgressColor" fallback:fallback];
+}
+
 - (void)storeSelectedColor:(UIColor *)color {
     if (!self.activeColorKey.length) return;
     CFPreferencesSetAppValue((__bridge CFStringRef)self.activeColorKey,
@@ -285,7 +326,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
     [self storeSelectedColor:viewController.selectedColor];
     self.activeColorKey = nil;
-    _specifiers = nil;
+    _pgCachedSpecifiers = nil;
+    [self setSpecifiers:nil];
     [self reloadSpecifiers];
 }
 
@@ -294,7 +336,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                       @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
                       @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
-                      @"CornerStyle", @"BackgroundMode"];
+                      @"ProgressColor", @"CornerStyle", @"BackgroundMode", @"EdgeSnap"];
     for (NSString *key in keys) {
         CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, (__bridge CFStringRef)PGDomain);
     }
