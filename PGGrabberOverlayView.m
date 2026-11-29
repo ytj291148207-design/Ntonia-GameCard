@@ -89,7 +89,6 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIView *sheenContainer;
 @property (nonatomic, strong) CAGradientLayer *topSheenLayer;
 @property (nonatomic, strong) CAGradientLayer *sweepSheenLayer;
-@property (nonatomic, strong) CAShapeLayer *sweepWaveMask;
 @property (nonatomic, strong) CAGradientLayer *bottomSheenLayer;
 @property (nonatomic, assign) BOOL sheenRunning;
 @property (nonatomic, strong) UILabel *timeLabel;
@@ -108,6 +107,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UILongPressGestureRecognizer *cardLongPress;
 @property (nonatomic, strong) UIPanGestureRecognizer *expandPan;
+@property (nonatomic, strong) UITapGestureRecognizer *modeTap;
 @property (nonatomic, strong, readwrite) UISwipeGestureRecognizer *dismissSwipeRecognizer;
 @property (nonatomic, strong) PGControlDeckView *controlDeck;
 @property (nonatomic, strong, readwrite) UITapGestureRecognizer *interactionShieldRecognizer;
@@ -148,8 +148,6 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)toggleCardMode;
 - (void)applyModeVisibility;
 - (void)updateSheenAnimation;
-- (CGPathRef)pgWavePathForWidth:(CGFloat)width height:(CGFloat)height phase:(CGFloat)phase CF_RETURNS_RETAINED;
-- (void)pgUpdateSweepWaveForWidth:(CGFloat)width height:(CGFloat)height;
 @end
 
 @implementation PGGrabberOverlayView
@@ -179,7 +177,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _backgroundOpacity = PGClamp(preferences.cardOpacity, 0.0, 1.0);
     _cornerRadius = PGClamp(preferences.cardCornerRadius, 0.0, 80.0);
     _cornerStyle = MAX(0, MIN(3, preferences.cornerStyle));
-    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.70, 1.60);
+    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.60, 2.20);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     _longPressControls = YES;
     _expanded = NO; // 固定两行默认；下拉展开进度与控制，长按切换形态，上滑回收卡片。
@@ -236,17 +234,15 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     [_sheenContainer.layer addSublayer:_topSheenLayer];
 
     _sweepSheenLayer = [CAGradientLayer layer];
+    // 全覆盖扫光：与卡片同宽同高的水平渐变光带，从左滑到右，整张卡片都会被扫过。
     _sweepSheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-                                (id)[UIColor colorWithWhite:1.0 alpha:0.58].CGColor,
+                                (id)[UIColor colorWithWhite:1.0 alpha:0.50].CGColor,
+                                (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor,
                                 (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
-    _sweepSheenLayer.locations = @[@0.0, @0.46, @1.0];
-    _sweepSheenLayer.startPoint = CGPointMake(0.0, 0.0);
-    _sweepSheenLayer.endPoint = CGPointMake(0.7, 1.0);
+    _sweepSheenLayer.locations = @[@0.0, @0.34, @0.58, @1.0];
+    _sweepSheenLayer.startPoint = CGPointMake(0.0, 0.5);
+    _sweepSheenLayer.endPoint = CGPointMake(1.0, 0.5);
     _sweepSheenLayer.compositingFilter = @"plusLighter";
-    // 扫光不再是斜向直条，而是波浪形光带：用正弦带做遮罩，再叠加相位动画。
-    _sweepWaveMask = [CAShapeLayer layer];
-    _sweepWaveMask.fillColor = UIColor.whiteColor.CGColor;
-    _sweepSheenLayer.mask = _sweepWaveMask;
     [_sheenContainer.layer addSublayer:_sweepSheenLayer];
 
     _bottomSheenLayer = [CAGradientLayer layer];
@@ -362,6 +358,14 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _cardLongPress.delegate = self;
     [self addGestureRecognizer:_cardLongPress];
 
+    // 控制卡模式下单击空白处退回媒体卡；滑杆/按钮（UIControl）上的点击不触发。
+    _modeTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleModeTap:)];
+    _modeTap.cancelsTouchesInView = NO;
+    _modeTap.delaysTouchesBegan = NO;
+    _modeTap.delegate = self;
+    [_modeTap requireGestureRecognizerToFail:_cardLongPress];
+    [self addGestureRecognizer:_modeTap];
+
     _dismissSwipeRecognizer = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(handleSwipeUpDismiss:)];
     _dismissSwipeRecognizer.direction = UISwipeGestureRecognizerDirectionUp;
     _dismissSwipeRecognizer.numberOfTouchesRequired = 1;
@@ -410,7 +414,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     button.layer.cornerRadius = 0.0;
     button.layer.borderWidth = 0.0;
     if (@available(iOS 13.0, *)) {
-        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
+        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:24.0 weight:UIImageSymbolWeightSemibold];
         [button setPreferredSymbolConfiguration:configuration forImageInState:UIControlStateNormal];
     }
     button.accessibilityLabel = accessibility;
@@ -484,7 +488,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
 - (void)setCardHeightScale:(CGFloat)value {
-    CGFloat next = PGClamp(value, 0.70, 1.60);
+    CGFloat next = PGClamp(value, 0.60, 2.20);
     if (fabs(next - _cardHeightScale) < 0.001) return;
     _cardHeightScale = next;
     CGFloat height = [self heightForCurrentWidth];
@@ -554,26 +558,26 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.60);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
     return MAX(82.0 * scale, (self.compactMode ? 94.0 : 112.0) * vertical * scale);
 }
 
 /// 控制卡（亮度/音量）的固定高度：状态行 + 两条滑杆。
 - (CGFloat)controlsHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.60);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
     CGFloat content = (8.0 + 22.0 + 5.0 + 88.0 + 8.0) * scale;
-    return MAX(104.0 * scale, content * MAX(0.88, MIN(1.10, vertical)));
+    return MAX(104.0 * scale, content * MAX(0.60, MIN(2.20, vertical)));
 }
 
 - (CGFloat)expandedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
     if (self.compactMode) {
-        CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.60);
+        CGFloat vertical = PGClamp(self.cardHeightScale, 0.60, 2.20);
         // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
         CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
         BOOL landscape = screen.width > screen.height * 1.05;
-        if (landscape) return PGClamp(198.0 * vertical * scale, 182.0 * scale, 268.0 * scale);
+        if (landscape) return PGClamp(198.0 * vertical * scale, 182.0 * scale, 520.0 * scale);
         CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale;
         return MAX(220.0 * vertical * scale, controlContentHeight);
     }
@@ -709,14 +713,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.gaussianBlurBackdrop.frame = self.bounds;
     self.tintView.frame = self.bounds;
 
-    // 光感层：顶部柔光 + 斜向扫光 + 底部反光。
+    // 光感层：顶部柔光 + 全覆盖扫光 + 底部反光。
     self.sheenContainer.frame = self.bounds;
     self.topSheenLayer.frame = CGRectMake(0.0, 0.0, width, MAX(1.0, height * 0.62));
     self.bottomSheenLayer.frame = CGRectMake(0.0, height * 0.76, width, MAX(1.0, height * 0.24));
-    CGFloat sweepWidth = MAX(110.0, width * 0.56);
-    CGFloat sweepHeight = MAX(1.0, height * 1.5);
-    self.sweepSheenLayer.frame = CGRectMake(0.0, -height * 0.25, sweepWidth, sweepHeight);
-    [self pgUpdateSweepWaveForWidth:sweepWidth height:sweepHeight];
+    self.sweepSheenLayer.frame = CGRectMake(0.0, 0.0, width, height);
     [self updateSheenAnimation];
 
     // 控制卡：状态行 + 亮度/音量两条滑杆，媒体元素全部退场。
@@ -851,9 +852,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             self.durationLabel.frame = CGRectMake(sliderX + sliderW * 0.5, timeY, sliderW * 0.5, 13.0 * scale);
             self.elapsedLabel.textAlignment = NSTextAlignmentLeft;
             self.durationLabel.textAlignment = NSTextAlignmentRight;
-            // Row four: transport controls centered as one group.
-            CGFloat buttonSize = 34.0 * scale;
-            CGFloat buttonGap = 30.0 * scale;
+            // Row four: transport controls centered as one group（按钮加大版）。
+            CGFloat buttonSize = 46.0 * scale;
+            CGFloat buttonGap = 36.0 * scale;
             CGFloat controlsW = buttonSize * 3.0 + buttonGap * 2.0;
             CGFloat controlsX = (width - controlsW) * 0.5;
             CGFloat controlsY = height - buttonSize - 10.0 * scale;
@@ -913,10 +914,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.cpuLabel.frame = CGRectMake(cursor, top, cpuWidth, statusHeight);
 
     if (self.isExpanded) {
-        CGFloat buttonSize = 38.0 * scale;
-        CGFloat gap = 24.0 * scale;
+        CGFloat buttonSize = 52.0 * scale;
+        CGFloat gap = 34.0 * scale;
         CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
-        CGFloat controlsY = MAX(0.0, height - 47.0 * scale);
+        CGFloat controlsY = MAX(0.0, height - buttonSize - 9.0 * scale);
         CGFloat startX = MAX(pad, (width - controlsWidth) / 2.0);
         self.previousButton.frame = CGRectMake(startX, controlsY, buttonSize, buttonSize);
         self.playPauseButton.frame = CGRectMake(startX + buttonSize + gap, controlsY, buttonSize, buttonSize);
@@ -1226,6 +1227,14 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     if (self.onLongPressStateChange) self.onLongPressStateChange(NO);
 }
 
+/// 控制卡上单击 → 退回默认媒体卡（长按仍可再次切换，两种方式都通）。
+- (void)handleModeTap:(UITapGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateRecognized) return;
+    if (self.cardMode != PGCardModeControls) return;
+    [self tapHaptic];
+    [self toggleCardMode];
+}
+
 - (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {
     if (recognizer.state != UIGestureRecognizerStateRecognized) return;
     if (self.cardMode == PGCardModeMedia && (self.isExpanded || self.interactiveExpansion)) {
@@ -1272,69 +1281,27 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     [self setNeedsLayout];
 }
 
-/// 正弦光带路径：上下两条同相位的正弦线围出一条波浪形亮带。
-- (CGPathRef)pgWavePathForWidth:(CGFloat)width height:(CGFloat)height phase:(CGFloat)phase CF_RETURNS_RETAINED {
-    CGMutablePathRef path = CGPathCreateMutable();
-    const NSUInteger steps = 36;
-    const CGFloat mid = height * 0.52;
-    const CGFloat amplitude = height * 0.075;
-    const CGFloat thickness = height * 0.20;
-    const CGFloat waves = 1.6;
-    for (NSUInteger index = 0; index <= steps; index++) {
-        CGFloat progress = (CGFloat)index / (CGFloat)steps;
-        CGFloat x = width * progress;
-        CGFloat y = mid + sin(waves * 2.0 * M_PI * progress + phase) * amplitude;
-        if (index == 0) CGPathMoveToPoint(path, NULL, x, y);
-        else CGPathAddLineToPoint(path, NULL, x, y);
-    }
-    for (NSInteger index = (NSInteger)steps; index >= 0; index--) {
-        CGFloat progress = (CGFloat)index / (CGFloat)steps;
-        CGFloat x = width * progress;
-        CGFloat y = mid + thickness + sin(waves * 2.0 * M_PI * progress + phase) * amplitude;
-        CGPathAddLineToPoint(path, NULL, x, y);
-    }
-    CGPathCloseSubpath(path);
-    return path;
-}
-
-- (void)pgUpdateSweepWaveForWidth:(CGFloat)width height:(CGFloat)height {
-    if (!self.sweepWaveMask || width < 2.0 || height < 2.0) return;
-    self.sweepWaveMask.frame = CGRectMake(0.0, 0.0, width, height);
-    NSMutableArray *paths = [NSMutableArray arrayWithCapacity:4];
-    for (NSInteger phase = 0; phase < 4; phase++) {
-        CGPathRef path = [self pgWavePathForWidth:width height:height phase:(CGFloat)phase * (CGFloat)M_PI_2];
-        [paths addObject:(__bridge_transfer id)path];
-    }
-    self.sweepWaveMask.path = (__bridge CGPathRef)paths.firstObject;
-    if (self.window) {
-        CAKeyframeAnimation *morph = [CAKeyframeAnimation animationWithKeyPath:@"path"];
-        morph.values = paths;
-        morph.duration = 3.4;
-        morph.repeatCount = HUGE_VALF;
-        morph.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-        [self.sweepWaveMask addAnimation:morph forKey:@"pg.wave"];
-    }
-}
-
 - (void)updateSheenAnimation {
     if (!self.sweepSheenLayer) return;
     if (!self.window) {
         [self.sweepSheenLayer removeAnimationForKey:@"pg.sweep"];
-        [self.sweepWaveMask removeAnimationForKey:@"pg.wave"];
         self.sheenRunning = NO;
         return;
     }
     if (self.sheenRunning && [self.sweepSheenLayer animationForKey:@"pg.sweep"]) return;
     CGFloat width = CGRectGetWidth(self.bounds);
     if (width <= 1.0) return;
-    CGFloat sweepWidth = MAX(96.0, width * 0.52);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    // 光层与卡片同宽：中心从 -w/2（完全在左侧外）滑到 1.5w（完全在右侧外），
+    // 保证任意宽度的卡片都被完整扫过一遍。
     CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    slide.fromValue = @(-sweepWidth * 0.7);
-    slide.toValue = @(width + sweepWidth * 0.7);
-    slide.duration = 7.4;
+    slide.fromValue = @(-width * 0.5);
+    slide.toValue = @(width * 1.5);
+    slide.duration = MAX(4.2, 2.6 + width / 220.0);
     slide.repeatCount = HUGE_VALF;
     slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
     [self.sweepSheenLayer addAnimation:slide forKey:@"pg.sweep"];
+    (void)height;
     self.sheenRunning = YES;
 }
 

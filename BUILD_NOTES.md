@@ -237,3 +237,12 @@ macOS GitHub Actions 出 rootless 与 roothide 两种包，命令不变：
 make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 ./roothide-repack.sh packages/*rootless.deb dist/xxx_roothide.deb
 ```
+
+## 1.1-86（2026-11-30）
+- 卡片宽度滑块改为 240–900pt（代码内钳制同步收紧）。
+- 亮度第三次修复：新增 5 路并发 setter（UIApplication.backlightLevel、SBBrightnessController._setBrightnessLevel:showHUD:、SBBacklightController.setBacklightLevel:source: 及单参版、SBDisplayBrightnessController.setBrightnessLevel:、UIScreen.brightness），全部按 ObjC 类型编码经 NSInvocation 派发；读值路径加 UIApplication.backlightLevel。
+- 控制卡（亮度/音量）上单击空白处即可退回媒体卡（滑杆/按钮上的点击不触发，长按仍可用）。
+- 设置页：数值标签移到最右侧并垂直居中，滑块相应缩短，不再重合；所有 group 标题字号加大到 17pt Semibold。
+- 流光弃用波浪遮罩，改为与卡片同宽同高的水平渐变光带，从左到右全卡覆盖扫过（时长随宽度自适应）。
+- 播放控制按钮加大（非紧凑 34→52pt、紧凑 34→46pt，图标 pointSize 18→24）。
+- 卡片高度滑块重新加入设置页，范围放宽 60%–220%（CardHeightScale，按百分比显示），代码内所有高度钳制同步放宽。

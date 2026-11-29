@@ -43,7 +43,16 @@ static void PGWriteValue(NSString *key, id value) {
 @property (nonatomic, strong) UISelectionFeedbackGenerator *sliderHaptics;
 @end
 
+static const void *PGGroupBoldKey = &PGGroupBoldKey;
+
 @implementation PerfectGrabberSettingsController
+
+/// group 标题打标记，willDisplayCell 时把标题字号加大加粗。
+- (PSSpecifier *)boldGroupNamed:(NSString *)name {
+    PSSpecifier *specifier = [PSSpecifier groupSpecifierWithName:name];
+    objc_setAssociatedObject(specifier, PGGroupBoldKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return specifier;
+}
 
 
 - (PSSpecifier *)preferenceNamed:(NSString *)name key:(NSString *)key defaultValue:(id)defaultValue cell:(PSCellType)cell {
@@ -72,14 +81,15 @@ static void PGWriteValue(NSString *key, id value) {
     if (_specifiers) return _specifiers;
     NSMutableArray *items = [NSMutableArray array];
 
-    PSSpecifier *main = [PSSpecifier groupSpecifierWithName:@"Ntonia-游戏卡片"];
+    PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏卡片"];
     [main setProperty:@"下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度/音量）之间切换。"
                forKey:PSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
-        @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@2000.0},
+        @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
+        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.6, @"max":@2.2},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@24.0},
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
@@ -88,7 +98,7 @@ static void PGWriteValue(NSString *key, id value) {
     ];
     for (NSDictionary *option in sliderOptions) {
         // 标题用 group header，稳定显示在每个滑块左上角（PSSliderCell 自带 label 在部分系统上不渲染）。
-        [items addObject:[PSSpecifier groupSpecifierWithName:option[@"title"]]];
+        [items addObject:[self boldGroupNamed:option[@"title"]]];
         [items addObject:[self sliderSpecifierWithTitle:option[@"title"]
                                                     key:option[@"key"]
                                                 default:option[@"value"]
@@ -97,7 +107,7 @@ static void PGWriteValue(NSString *key, id value) {
     }
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
 
-    [items addObject:[PSSpecifier groupSpecifierWithName:@"操作"]];
+    [items addObject:[self boldGroupNamed:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
@@ -150,6 +160,7 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
     if ([key isEqualToString:@"CardWidth"] || [key isEqualToString:@"FontSize"] || [key isEqualToString:@"CardCornerRadius"]) {
         return [NSString stringWithFormat:@"%.0f pt", value];
     }
+    // 卡片高度是 0.6–2.2 的倍率，按百分比显示（60%–220%）。
     return [NSString stringWithFormat:@"%.0f%%", value * 100.0];
 }
 
@@ -193,6 +204,24 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    id cellSpecifier = nil;
+    @try { cellSpecifier = [cell valueForKey:@"specifier"]; } @catch (__unused NSException *e) { cellSpecifier = nil; }
+
+    // group 标题（粗大版）：把 cell 里的 UILabel 全部放大加粗，兼容 PSTableCell 的各种实现。
+    if ([cellSpecifier isKindOfClass:PSSpecifier.class] &&
+        objc_getAssociatedObject(cellSpecifier, PGGroupBoldKey) != nil) {
+        UIFont *headerFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+        if (cell.textLabel) cell.textLabel.font = headerFont;
+        NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
+        while (pending.count) {
+            UIView *view = pending.lastObject;
+            [pending removeLastObject];
+            if ([view isKindOfClass:UILabel.class]) ((UILabel *)view).font = headerFont;
+            [pending addObjectsFromArray:view.subviews];
+        }
+        return;
+    }
+
     NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
     while (pending.count) {
         UIView *view = pending.lastObject;
@@ -201,19 +230,23 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
             UISlider *slider = (UISlider *)view;
             // 关键：continuous = YES，拖动过程中才发 valueChanged。
             slider.continuous = YES;
-            id specifier = nil;
-            @try { specifier = [cell valueForKey:@"specifier"]; } @catch (__unused NSException *e) { specifier = nil; }
             NSInteger detents = 30;
-            if (specifier) {
-                CGFloat minimum = [[specifier propertyForKey:PSControlMinimumKey] doubleValue];
-                CGFloat maximum = [[specifier propertyForKey:PSControlMaximumKey] doubleValue];
+            if ([cellSpecifier isKindOfClass:PSSpecifier.class]) {
+                CGFloat minimum = [[cellSpecifier propertyForKey:PSControlMinimumKey] doubleValue];
+                CGFloat maximum = [[cellSpecifier propertyForKey:PSControlMaximumKey] doubleValue];
                 if (maximum > minimum) detents = 40;
+                objc_setAssociatedObject(slider, PGSliderSpecifierKey, cellSpecifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
             objc_setAssociatedObject(slider, PGSliderDetentsKey, @(detents), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if ([specifier isKindOfClass:PSSpecifier.class]) {
-                objc_setAssociatedObject(slider, PGSliderSpecifierKey, specifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            // 滑块右上角常显当前数值，取代原来的底部说明文字。
+
+            CGFloat containerWidth = CGRectGetWidth(cell.contentView.bounds);
+            if (containerWidth <= 1.0) containerWidth = CGRectGetWidth(cell.bounds);
+            CGFloat containerHeight = CGRectGetHeight(cell.contentView.bounds);
+            if (containerHeight <= 1.0) containerHeight = CGRectGetHeight(cell.bounds);
+            CGFloat centerY = containerHeight * 0.5;
+            CGFloat labelWidth = 78.0;
+
+            // 数值标签贴最右侧、垂直居中；滑块相应缩短，两者彻底错开不再重合。
             UILabel *valueLabel = (UILabel *)[cell.contentView viewWithTag:PGSliderValueLabelTag];
             if (!valueLabel) {
                 valueLabel = [UILabel new];
@@ -225,10 +258,14 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
                 valueLabel.backgroundColor = UIColor.clearColor;
                 [cell.contentView addSubview:valueLabel];
             }
-            CGFloat containerWidth = CGRectGetWidth(cell.contentView.bounds);
-            if (containerWidth <= 1.0) containerWidth = CGRectGetWidth(cell.bounds);
-            valueLabel.frame = CGRectMake(MAX(0.0, containerWidth - 80.0), 7.0, 66.0, 20.0);
+            valueLabel.frame = CGRectMake(MAX(0.0, containerWidth - labelWidth - 6.0), centerY - 11.0, labelWidth, 22.0);
             valueLabel.text = [self valueTextForSlider:slider];
+
+            CGRect sliderFrame = slider.frame;
+            CGFloat sliderX = CGRectGetMinX(sliderFrame);
+            sliderFrame.size.width = MAX(80.0, containerWidth - sliderX - labelWidth - 22.0);
+            slider.frame = sliderFrame;
+
             [slider removeTarget:self action:@selector(settingsSliderChanged:) forControlEvents:UIControlEventValueChanged];
             [slider addTarget:self action:@selector(settingsSliderChanged:) forControlEvents:UIControlEventValueChanged];
             [slider removeTarget:self action:@selector(settingsSliderBegan:) forControlEvents:UIControlEventTouchDown];
@@ -306,6 +343,7 @@ static const NSInteger PGSliderValueLabelTag = 0x9E31;
 - (void)onResetSettings {
     NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback",
                       @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
+                      @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
                       @"CornerStyle", @"BackgroundMode"];
     for (NSString *key in keys) {

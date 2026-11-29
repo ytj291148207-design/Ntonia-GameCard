@@ -66,11 +66,11 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cardBackgroundColor = [PerfectGrabberPreferences colorFromHexString:
                       [self valueForKey:@"CardBackgroundColor" fallback:@"#0A1420"]
                       fallback:[UIColor colorWithRed:0.039 green:0.078 blue:0.125 alpha:1.0]];
-    // 不再设上限：滑块拖多宽就多宽（只保留一个防溢出的绝对上限）。
-    self.cardWidth = MAX(240.0, MIN(3000.0,
+    // 宽度滑块 240–900pt，这里同步钳制。
+    self.cardWidth = MAX(240.0, MIN(900.0,
                       [[self valueForKey:@"CardWidth" fallback:@460.0] doubleValue]));
     self.cardScale = MAX(0.7, MIN(1.6, [[self valueForKey:@"CardScale" fallback:@1.0] doubleValue]));
-    self.cardHeightScale = 1.0;   // 高度滑块已移除，统一按内容高度
+    self.cardHeightScale = MAX(0.60, MIN(2.20, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
     self.fontWeight = MAX(0.0, MIN(1.0, [[self valueForKey:@"FontWeight" fallback:@0.6] doubleValue]));
     self.longPressControls = [[self valueForKey:@"LongPressControls" fallback:@YES] boolValue];
     self.lyricsLookupEnabled = [[self valueForKey:@"LyricsLookupEnabled" fallback:@NO] boolValue];

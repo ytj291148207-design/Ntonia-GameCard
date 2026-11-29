@@ -30,6 +30,39 @@ static BOOL PGCallNumberSetter(id target, SEL selector, double value) {
     return YES;
 }
 
+// 双参数 setter（值 + 标志/来源）：按 ObjC 类型编码写入，避免 float/double、
+// BOOL/int 传错寄存器（私有方法在不同系统上签名不同）。
+static BOOL PGCallNumberFlagSetter(id target, SEL selector, double value, double flag) {
+    if (!target || ![target respondsToSelector:selector]) return NO;
+    NSMethodSignature *signature = [target methodSignatureForSelector:selector];
+    if (!signature || signature.numberOfArguments < 4) return NO;
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+    invocation.target = target;
+    invocation.selector = selector;
+    const char *valueType = [signature getArgumentTypeAtIndex:2];
+    if (valueType[0] == 'd') {
+        double v = value;
+        [invocation setArgument:&v atIndex:2];
+    } else {
+        float v = (float)value;
+        [invocation setArgument:&v atIndex:2];
+    }
+    const char *flagType = [signature getArgumentTypeAtIndex:3];
+    switch (flagType[0]) {
+        case 'B': case 'c': { BOOL v = flag > 0.5; [invocation setArgument:&v atIndex:3]; break; }
+        case 'q': case 'Q': { long long v = (long long)flag; [invocation setArgument:&v atIndex:3]; break; }
+        default: { int v = (int)flag; [invocation setArgument:&v atIndex:3]; break; }
+    }
+    [invocation invoke];
+    return YES;
+}
+
+static id PGSharedInstanceWithSelector(NSString *className, SEL instanceSelector) {
+    Class cls = NSClassFromString(className);
+    if (!cls || ![cls respondsToSelector:instanceSelector]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(cls, instanceSelector);
+}
+
 static BOOL PGReadNumber(id target, SEL selector, double *outValue) {
     if (!target || ![target respondsToSelector:selector]) return NO;
     NSMethodSignature *signature = [target methodSignatureForSelector:selector];
@@ -60,6 +93,12 @@ static float PGBacklightLevel(void) {
         isfinite(level) && level >= 0.0 && level <= 1.0) {
         return (float)level;
     }
+    // SpringBoard 的 UIApplication.backlightLevel（UIKit 私有属性，背光真实值）。
+    id application = PGSharedInstanceWithSelector(@"UIApplication", @selector(sharedApplication));
+    if (PGReadNumber(application, NSSelectorFromString(@"backlightLevel"), &level) &&
+        isfinite(level) && level >= 0.0 && level <= 1.0) {
+        return (float)level;
+    }
     if (PGReadNumber(PGSharedInstance(@"SBBacklightController"), NSSelectorFromString(@"backlightLevel"), &level) &&
         isfinite(level) && level >= 0.0 && level <= 1.0) {
         return (float)level;
@@ -69,9 +108,24 @@ static float PGBacklightLevel(void) {
 
 static void PGSetBacklightLevel(float level) {
     level = (float)MIN(1.0, MAX(0.0, isfinite(level) ? level : 0.5f));
-    // 三条路径都发一遍：任意一条生效就能看到亮度变化，多余的调用没有副作用。
+    // 五条路径全部下发（签名均按实际类型派发），任意一条生效即可看到亮度变化：
+    // 1) SpringBoard 的 UIApplication.backlightLevel —— 老牌可靠路径，直接驱动背光。
+    id application = PGSharedInstanceWithSelector(@"UIApplication", @selector(sharedApplication));
+    PGCallNumberSetter(application, NSSelectorFromString(@"setBacklightLevel:"), level);
+    // 2) SBBrightnessController._setBrightnessLevel:showHUD: —— 系统亮度管线（不带 HUD）。
+    id brightness = PGSharedInstanceWithSelector(@"SBBrightnessController", NSSelectorFromString(@"sharedBrightnessController"));
+    PGCallNumberFlagSetter(brightness, NSSelectorFromString(@"_setBrightnessLevel:showHUD:"), level, 0.0);
+    // 3) SBBacklightController.setBacklightLevel:source:（双参数），失败再试单参数版本。
+    id backlight = PGSharedInstance(@"SBBacklightController");
+    SEL withSource = NSSelectorFromString(@"setBacklightLevel:source:");
+    if (backlight && [backlight respondsToSelector:withSource]) {
+        PGCallNumberFlagSetter(backlight, withSource, level, 0.0);
+    } else {
+        PGCallNumberSetter(backlight, NSSelectorFromString(@"setBacklightLevel:"), level);
+    }
+    // 4) SBDisplayBrightnessController.setBrightnessLevel:（旧路径，保留）。
     PGCallNumberSetter(PGSharedInstance(@"SBDisplayBrightnessController"), NSSelectorFromString(@"setBrightnessLevel:"), level);
-    PGCallNumberSetter(PGSharedInstance(@"SBBacklightController"), NSSelectorFromString(@"setBacklightLevel:"), level);
+    // 5) UIScreen 兜底。
     @try { UIScreen.mainScreen.brightness = level; } @catch (__unused NSException *e) { }
 }
 
