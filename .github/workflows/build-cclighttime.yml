@@ -34,7 +34,7 @@ jobs:
           mkdir -p "$HOME/theos/sdks"
           cd "$HOME/theos/sdks"
           if [ ! -d iPhoneOS16.5.sdk ]; then
-            curl -fL --retry 3 "https://github.com/theos/sdks/releases/download/master/iPhoneOS16.5.sdk.tar.xz" -o sdk.tar.xz
+            curl -fL --retry 3 "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o sdk.tar.xz
             tar -xf sdk.tar.xz
             rm sdk.tar.xz
           fi
