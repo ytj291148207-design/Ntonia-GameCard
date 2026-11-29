@@ -16,7 +16,7 @@ chmod 0755 "$bundle/CCLightTimeModule"
 # RootHide dylib IDs must not retain the rootless /var/jb install name.
 install_name_tool -id '@loader_path/.jbroot/Library/ControlCenter/Bundles/CCLightTimeModule.bundle/CCLightTimeModule' "$bundle/CCLightTimeModule"
 "${THEOS:-$HOME/theos}/bin/ldid" -S "$bundle/CCLightTimeModule"
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.1.3+roothide/m' "$root/DEBIAN/control"
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.1.4+roothide/m' "$root/DEBIAN/control"
 mkdir -p "$(dirname "$dst")"
 dpkg-deb -Zlzma --root-owner-group -b "$root" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$root" "$dst"
 printf '%s\n' '--- Package metadata ---'

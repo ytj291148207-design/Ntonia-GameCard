@@ -11,7 +11,7 @@ BUNDLE_NAME = CCLightTimeModule
 CCLightTimeModule_BUNDLE_EXTENSION = bundle
 CCLightTimeModule_FILES = CCSleepSwitcherModule.m
 CCLightTimeModule_FRAMEWORKS = UIKit CoreGraphics
-CCLightTimeModule_PRIVATE_FRAMEWORKS = ControlCenterUIKit
+CCLightTimeModule_PRIVATE_FRAMEWORKS = ControlCenterUIKit ManagedConfiguration
 CCLightTimeModule_INSTALL_PATH = /Library/ControlCenter/Bundles
 CCLightTimeModule_CFLAGS = -fobjc-arc
 

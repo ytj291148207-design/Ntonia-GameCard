@@ -1,6 +1,8 @@
-# CCLightTime 0.1.3
+# CCLightTime 0.1.4
 
-RootHide Control Center Auto-Lock picker for iOS 16+. Requires CCSupport.
+Control Center Auto-Lock picker for iOS 15+. Requires CCSupport.
+
+Uses the same ManagedConfiguration setting path as Display & Brightness Settings (`MCProfileConnection` / `MCFeatureAutoLockTime`). The Never choice is submitted as `INT_MAX`; the async setter completion and both user/effective values are verified before success is shown. A SpringBoard `SBDontLockEver` fallback is used for Never only if ManagedConfiguration does not take it and no restrictions block the setting.
 
 - Long-press the tile and choose 30s, 1/2/3/4/5 min, or Never.
 - Short-press toggles Never and the last finite interval.
