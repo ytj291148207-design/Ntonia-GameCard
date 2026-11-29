@@ -108,7 +108,11 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 @property (nonatomic, copy, nullable) NSString *frontmostBundleIdentifier;
 @property (nonatomic, assign) double elapsed;
 @property (nonatomic, assign) double elapsedAnchor;
+@property (nonatomic, assign) double lastRawElapsed;
 @property (nonatomic, assign) NSTimeInterval elapsedSampleTime;
+@property (nonatomic, copy) NSString *elapsedTrackKey;
+@property (nonatomic, assign) double pendingSeekTarget;
+@property (nonatomic, assign) NSTimeInterval pendingSeekDeadline;
 @property (nonatomic, assign) double duration;
 @property (nonatomic, copy, nullable) NSData *artworkData;
 @property (nonatomic, copy) NSString *signature;
@@ -293,6 +297,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 }
 
 - (void)applyInformation:(NSDictionary *)dictionary {
+    BOOL wasPlaying = self.playing;
     if (!dictionary) {
         self.title = nil;
         self.artist = nil;
@@ -324,6 +329,16 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         }
     }
     self.title = resolvedTitle;
+    id durationObject = dictionary[@"kMRMediaRemoteNowPlayingInfoDuration"];
+    double incomingDuration = [durationObject respondsToSelector:@selector(doubleValue)] ? [durationObject doubleValue] : 0.0;
+    NSString *timelineKey = [NSString stringWithFormat:@"%@|%@|%@|%.2f", resolvedTitle ?: @"", self.artist ?: @"", self.album ?: @"", incomingDuration];
+    BOOL timelineChanged = self.elapsedTrackKey.length && ![self.elapsedTrackKey isEqualToString:timelineKey];
+    if (timelineChanged) {
+        self.hasElapsedSample = NO;
+        self.pendingSeekDeadline = 0.0;
+    }
+    self.elapsedTrackKey = timelineKey;
+    self.duration = incomingDuration;
 
     // 信号二：播放速率。
     id rate = dictionary[@"kMRMediaRemoteNowPlayingInfoPlaybackRate"];
@@ -349,15 +364,28 @@ static NSString *PGBundleIdentifierForPID(int pid) {
             self.elapsedAdvancing = NO;
             self.hasElapsedSample = YES;
         }
-        BOOL playingSignal = self.hasPlaybackRate ? self.ratePositive : (self.mrIsPlaying || self.elapsedAdvancing);
+        BOOL playingSignal = self.hasPlaybackRate ? self.ratePositive : (wasPlaying || self.mrIsPlaying || self.elapsedAdvancing);
+        double rawValue = value;
+        double rate = self.hasPlaybackRate ? MAX(0.0, self.lastRate) : 1.0;
+        double predicted = self.elapsedAnchor;
         if (playingSignal && self.elapsedSampleTime > 0.0) {
-            double rate = self.lastRate > 0.01 ? self.lastRate : 1.0;
-            double predicted = self.elapsedAnchor + MAX(0.0, sampleTime - self.elapsedSampleTime) * rate;
-            // Ignore a stale backward MediaRemote sample (often 1 second late);
-            // accept larger jumps as explicit seeks or track changes.
-            if (value < predicted && predicted - value < 2.5) value = predicted;
+            predicted += MAX(0.0, sampleTime - self.elapsedSampleTime) * rate;
         }
-        self.lastElapsed = [elapsed doubleValue];
+        if (self.pendingSeekDeadline > sampleTime) {
+            if (fabs(rawValue - self.pendingSeekTarget) <= 2.0) {
+                self.pendingSeekDeadline = 0.0;
+            } else {
+                // Ignore queued pre-seek samples; the user's target is authoritative.
+                value = self.pendingSeekTarget;
+            }
+        } else if (!timelineChanged && playingSignal && self.hasElapsedSample && value < predicted) {
+            // Same-track MediaRemote callbacks can arrive out of order by several
+            // seconds. Keep playback monotonic; our seek method rebases explicitly.
+            BOOL naturalRestart = self.duration > 0.0 && predicted >= self.duration - 1.5 && rawValue <= 1.5;
+            if (!naturalRestart) value = predicted;
+        }
+        self.lastRawElapsed = rawValue;
+        self.lastElapsed = rawValue;
         self.elapsed = value;
         self.elapsedAnchor = value;
         self.elapsedSampleTime = sampleTime;
@@ -428,8 +456,12 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     double target = MAX(0.0, MIN(seconds, self.duration));
     self.elapsed = target;
     self.elapsedAnchor = target;
+    self.elapsed = target;
     self.lastElapsed = target;
+    self.lastRawElapsed = target;
     self.hasElapsedSample = YES;
+    self.pendingSeekTarget = target;
+    self.pendingSeekDeadline = CACurrentMediaTime() + 3.0;
     self.elapsedSampleTime = CACurrentMediaTime();
     PGMRSetElapsedTime(target);
     [self refresh];

@@ -28,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onClose)(void);
 @property (nonatomic, copy, nullable) void (^onLongPressStateChange)(BOOL active);
 @property (nonatomic, strong, readonly) UILongPressGestureRecognizer *cardLongPressRecognizer;
+@property (nonatomic, strong, readonly) UISwipeGestureRecognizer *swipeUpDismissRecognizer;
 @property (nonatomic, strong, readonly) UITapGestureRecognizer *interactionShieldRecognizer;
 @property (nonatomic, assign) BOOL compactMode;
 @property (nonatomic, assign) BOOL deferNativeGrabberDismissal;

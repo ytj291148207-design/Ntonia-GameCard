@@ -714,7 +714,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     for(UIView *view=host;view&&view!=window;view=view.superview){
         for(UIGestureRecognizer *r in [view.gestureRecognizers copy]){
             if(r==self.card.interactionShieldRecognizer||r==self.card.cardLongPressRecognizer||![r isKindOfClass:UITapGestureRecognizer.class])continue;
-            @try{[r requireGestureRecognizerToFail:self.card.interactionShieldRecognizer];[r requireGestureRecognizerToFail:self.card.cardLongPressRecognizer];}@catch(__unused NSException *e){}
+            @try{[r requireGestureRecognizerToFail:self.card.interactionShieldRecognizer];[r requireGestureRecognizerToFail:self.card.cardLongPressRecognizer];[r requireGestureRecognizerToFail:self.card.swipeUpDismissRecognizer];}@catch(__unused NSException *e){}
         }
     }
     if (chevron) chevron.hidden = YES;

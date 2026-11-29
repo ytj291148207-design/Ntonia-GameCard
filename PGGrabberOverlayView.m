@@ -73,6 +73,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIButton *playPauseButton;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UILongPressGestureRecognizer *cardLongPress;
+@property (nonatomic, strong) UISwipeGestureRecognizer *swipeUpDismiss;
 @property (nonatomic, strong, readwrite) UITapGestureRecognizer *interactionShieldRecognizer;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) NSTimer *progressTimer;
@@ -273,6 +274,12 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _cardLongPress.cancelsTouchesInView = NO;
     _cardLongPress.delegate = self;
     [self addGestureRecognizer:_cardLongPress];
+    _swipeUpDismiss = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(handleSwipeUpDismiss:)];
+    _swipeUpDismiss.direction = UISwipeGestureRecognizerDirectionUp;
+    _swipeUpDismiss.numberOfTouchesRequired = 1;
+    _swipeUpDismiss.cancelsTouchesInView = NO;
+    _swipeUpDismiss.delegate = self;
+    [self addGestureRecognizer:_swipeUpDismiss];
     self.interactionShieldRecognizer=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(ignoreInteractionShieldTap:)];
     self.interactionShieldRecognizer.cancelsTouchesInView=NO;
     self.interactionShieldRecognizer.delaysTouchesBegan=NO;
@@ -356,6 +363,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (BOOL)isExpanded { return _expanded; }
 - (UILongPressGestureRecognizer *)cardLongPressRecognizer { return _cardLongPress; }
+- (UISwipeGestureRecognizer *)swipeUpDismissRecognizer { return _swipeUpDismiss; }
 - (UITapGestureRecognizer *)interactionShieldRecognizer { return _interactionShieldRecognizer; }
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
@@ -977,6 +985,19 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     self.isSeeking = NO;
 }
 
+- (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateRecognized) return;
+    [self stopUpdating];
+    CGAffineTransform target = CGAffineTransformTranslate(self.transform, 0.0, -18.0);
+    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
+        self.alpha = 0.0;
+        self.transform = target;
+    } completion:^(BOOL finished) {
+        if (self.onClose) self.onClose();
+        else [self removeFromSuperview];
+    }];
+}
+
 - (void)handleCardLongPress:(UILongPressGestureRecognizer *)recognizer {
     if (recognizer.state == UIGestureRecognizerStateBegan) {
         if (self.vibrationFeedbackEnabled) {
@@ -989,8 +1010,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
         [self setExpanded:!self.isExpanded animated:YES];
         if (self.onLongPressStateChange) self.onLongPressStateChange(self.isExpanded);
     } else if (recognizer.state == UIGestureRecognizerStateEnded || recognizer.state == UIGestureRecognizerStateCancelled || recognizer.state == UIGestureRecognizerStateFailed) {
-        // Keep the expanded card visible after the user's long press ends.
-        // The arrow button is the explicit collapse control.
+        // Finish the panel-transfer deferral; a later long press can collapse.
         if (self.onLongPressStateChange) self.onLongPressStateChange(NO);
     }
 }
