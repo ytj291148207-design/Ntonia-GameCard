@@ -7,8 +7,6 @@
 #import <limits.h>
 #import <dlfcn.h>
 
-static NSString * const kPrefsDomain = @"com.minis.sleeptimeswitcher";
-static NSString * const kLastTimeoutKey = @"LastFiniteTimeout";
 static const NSInteger kNeverTimeout = INT_MAX;
 static const NSInteger kTimeouts[] = {30, 60, 120, 180, 240, 300, -1};
 static NSString * const kTimeoutLabels[] = {@"30秒", @"1分钟", @"2分钟", @"3分钟", @"4分钟", @"5分钟", @"永不"};
@@ -74,17 +72,6 @@ static NSInteger STCurrentTimeout(void) {
 
 static BOOL gSTLastWriteSucceeded = YES;
 static BOOL gSTIsApplying = NO;
-
-static void STSavePrivateValue(NSString *key, id value) {
-    CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
-        (__bridge CFStringRef)kPrefsDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
-}
-
-static id STPrivateValue(NSString *key) {
-    return CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key,
-        (__bridge CFStringRef)kPrefsDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
-}
 
 static BOOL STTimeoutMatches(id value, NSInteger timeout) {
     if (!value) return NO;
@@ -171,19 +158,7 @@ static void STApplyTimeout(NSInteger timeout, void (^completion)(BOOL)) {
 }
 
 
-static void STRememberCurrentFinite(void) {
-    NSInteger timeout = STCurrentTimeout();
-    if (timeout <= 0) timeout = 60;
-    STSavePrivateValue(kLastTimeoutKey, @(timeout));
-}
-
 static void STSelectTimeout(NSInteger timeout, void (^completion)(BOOL)) {
-    if (timeout < 0) {
-        if (STCurrentTimeout() != -1) STRememberCurrentFinite();
-        STApplyTimeout(-1, completion);
-        return;
-    }
-    STSavePrivateValue(kLastTimeoutKey, @(timeout));
     STApplyTimeout(timeout, completion);
 }
 

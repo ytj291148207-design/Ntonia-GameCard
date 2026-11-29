@@ -12,9 +12,11 @@ fi
 bundle="$root/Library/ControlCenter/Bundles/CCLightTimeModule.bundle"
 test -x "$bundle/CCLightTimeModule"
 # Single user-replaceable source asset: icon@3x.png (120x120 RGBA).
-# Alias it to the standard Settings and CC names used by module code/UIKit.
-for icon in Icon@3x.png SettingsIcon@3x.png icon@3x.png; do
-  [ "$icon" = icon@3x.png ] || cp -f "$bundle/icon@3x.png" "$bundle/$icon"
+# Keep both 3x display names as symlinks so replacing the source in-place also
+# updates the CC tile and Settings → Control Center add-list icon.
+for icon in Icon@3x.png SettingsIcon@3x.png; do
+  rm -f "$bundle/$icon"
+  ln -s icon@3x.png "$bundle/$icon"
 done
 for pair in 'Icon.png:40' 'Icon@2x.png:80' 'SettingsIcon@2x.png:80'; do
   name="${pair%%:*}"
