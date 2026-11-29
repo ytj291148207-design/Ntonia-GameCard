@@ -735,8 +735,10 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.isOverlayActive = YES;
     self.panelParent = self.overlayWindow.rootViewController.view;
     self.window = self.overlayWindow;
+    self.outsideTapView.frame = self.panelParent.bounds;
     self.outsideTapView.hidden = NO;
     self.overlayWindow.outsideTapView = self.outsideTapView;
+    [self.panelParent bringSubviewToFront:self.outsideTapView];
     self.card.hidden = NO;
     self.container.hidden = NO;
     self.container.frame = self.panelParent.bounds;
