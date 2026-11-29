@@ -84,48 +84,16 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 }
 @end
 
-@interface PGOutsideTapView : UIView
-@property (nonatomic, copy) void (^onOutsideTap)(void);
-@end
-@implementation PGOutsideTapView
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        self.backgroundColor = UIColor.clearColor;
-        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(outsideTapped)];
-        tap.cancelsTouchesInView = YES;
-        tap.delaysTouchesBegan = NO;
-        [self addGestureRecognizer:tap];
-    }
-    return self;
-}
-- (void)outsideTapped { if (self.onOutsideTap) self.onOutsideTap(); }
-@end
-
-/// Keep outside touches observable only while a card is shown.
+/// High-priority overlay handles only hits inside the card; outside points
+/// pass through so the swipe-to-dismiss gesture stays on the card itself.
 @interface PGOverlayWindow : UIWindow
 @property (nonatomic, weak) UIView *cardContainer;
-@property (nonatomic, weak) PGOutsideTapView *outsideTapView;
 @end
 @implementation PGOverlayWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    // Route the transformed card first, then claim all outside touches while
-    // dismiss is enabled. Split-screen can reorder sibling views, so avoid
-    // relying on the normal transparent-root hit-test order for the catcher.
-    PGEdgeCardContainer *container = (PGEdgeCardContainer *)self.cardContainer;
-    PGGrabberOverlayView *card = container.card;
-    if (container && !container.hidden && card && !card.hidden && card.userInteractionEnabled) {
-        CGPoint cardPoint = [card convertPoint:point fromView:self];
-        if ([card pointInside:cardPoint withEvent:event]) {
-            UIView *cardHit = [card hitTest:cardPoint withEvent:event];
-            if (cardHit) return cardHit;
-        }
-    }
-    PGOutsideTapView *catcher = self.outsideTapView;
-    if (catcher && !catcher.hidden && catcher.userInteractionEnabled) {
-        catcher.frame = self.bounds;
-        return catcher;
-    }
+    UIView *hit = [super hitTest:point withEvent:event];
+    UIView *container = self.cardContainer;
+    for (UIView *view = hit; view; view = view.superview) if (view == container) return hit;
     return nil;
 }
 @end
@@ -184,7 +152,6 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 @property (nonatomic, strong) PGEdgeCardContainer *container;
 @property (nonatomic, strong) PGGrabberOverlayView *card;
 @property (nonatomic, strong) PGOverlayWindow *overlayWindow;
-@property (nonatomic, strong) PGOutsideTapView *outsideTapView;
 @property (nonatomic, weak) UIWindow *window;
 @property (nonatomic, weak) UIWindow *panelWindow;
 @property (nonatomic, weak) UIView *panelParent;
@@ -259,7 +226,6 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     if (!self.card || !self.container || !window) return;
     self.isLandscapeVisible = [self isLandscapeForWindow:window];
     if (!self.isLandscapeVisible) {
-        if (self.outsideTapView) self.outsideTapView.hidden = YES;
         self.card.hidden = YES;
         self.container.hidden = YES;
         return;
@@ -268,16 +234,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.container.hidden = NO;
     if (self.overlayWindow) {
         self.overlayWindow.hidden = NO;
-        // Split-view tweaks can constrain the originating scene to one pane.
-        // Keep the transparent dismissal catcher over the complete display.
-        self.overlayWindow.frame = UIScreen.mainScreen.coordinateSpace.bounds;
         self.overlayWindow.cardContainer = self.container;
-        self.overlayWindow.outsideTapView = self.outsideTapView;
-        UIView *rootView = self.overlayWindow.rootViewController.view;
-        [rootView setNeedsLayout];
-        [rootView layoutIfNeeded];
-        self.outsideTapView.frame = rootView.bounds;
-        self.outsideTapView.hidden = NO;
     }
     if (self.panelParent) {
         self.container.frame = self.panelParent.bounds;
@@ -363,23 +320,6 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     root.targetScene = scene;
     root.targetHostWindow = hostWindow;
     root.view.backgroundColor = UIColor.clearColor;
-    self.outsideTapView = [[PGOutsideTapView alloc] initWithFrame:root.view.bounds];
-    self.outsideTapView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    __weak typeof(self) weakManager = self;
-    self.outsideTapView.onOutsideTap = ^{
-        PGNativeCardHost *manager = weakManager;
-        PGGrabberOverlayView *card = manager.card;
-        if (!manager || !card) return;
-        CGAffineTransform target = CGAffineTransformScale(card.transform, 0.84, 0.84);
-        [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
-            card.alpha = 0.0;
-            card.transform = target;
-        } completion:^(BOOL finished) {
-            [manager hide];
-        }];
-    };
-    self.outsideTapView.hidden = YES;
-    [root.view addSubview:self.outsideTapView];
     overlay.rootViewController = root;
     overlay.hidden = NO;
     self.overlayWindow = overlay;
@@ -748,10 +688,6 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.isOverlayActive = YES;
     self.panelParent = self.overlayWindow.rootViewController.view;
     self.window = self.overlayWindow;
-    self.outsideTapView.frame = self.panelParent.bounds;
-    self.outsideTapView.hidden = NO;
-    self.overlayWindow.outsideTapView = self.outsideTapView;
-    [self.panelParent bringSubviewToFront:self.outsideTapView];
     self.card.hidden = NO;
     self.container.hidden = NO;
     self.container.frame = self.panelParent.bounds;
@@ -790,11 +726,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 
 - (void)hide {
     [self.orientationVisibilityTimer invalidate];self.orientationVisibilityTimer=nil;self.isLandscapeVisible=NO;
-    self.outsideTapView.hidden = YES;
-    self.outsideTapView.onOutsideTap = nil;
     if (self.overlayWindow) {
         self.overlayWindow.cardContainer = nil;
-        self.overlayWindow.outsideTapView = nil;
         self.overlayWindow.hidden = YES;
         self.overlayWindow = nil;
     }

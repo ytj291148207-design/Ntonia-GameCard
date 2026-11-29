@@ -108,7 +108,6 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 @property (nonatomic, copy, nullable) NSString *frontmostBundleIdentifier;
 @property (nonatomic, assign) double elapsed;
 @property (nonatomic, assign) double elapsedAnchor;
-@property (nonatomic, assign) double lastRawElapsed;
 @property (nonatomic, assign) NSTimeInterval elapsedSampleTime;
 @property (nonatomic, copy) NSString *elapsedTrackKey;
 @property (nonatomic, assign) double pendingSeekTarget;
@@ -331,13 +330,15 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     self.title = resolvedTitle;
     id durationObject = dictionary[@"kMRMediaRemoteNowPlayingInfoDuration"];
     double incomingDuration = [durationObject respondsToSelector:@selector(doubleValue)] ? [durationObject doubleValue] : 0.0;
-    NSString *timelineKey = [NSString stringWithFormat:@"%@|%@|%@|%.2f", resolvedTitle ?: @"", self.artist ?: @"", self.album ?: @"", incomingDuration];
-    BOOL timelineChanged = self.elapsedTrackKey.length && ![self.elapsedTrackKey isEqualToString:timelineKey];
+    NSString *rawTrackTitle = [title isKindOfClass:NSString.class] ? title : nil;
+    NSString *timelineKey = rawTrackTitle.length && incomingDuration > 0.0
+        ? [NSString stringWithFormat:@"%@|%.2f", rawTrackTitle, incomingDuration] : nil;
+    BOOL timelineChanged = timelineKey.length && self.elapsedTrackKey.length && ![self.elapsedTrackKey isEqualToString:timelineKey];
     if (timelineChanged) {
         self.hasElapsedSample = NO;
         self.pendingSeekDeadline = 0.0;
     }
-    self.elapsedTrackKey = timelineKey;
+    if (timelineKey.length) self.elapsedTrackKey = timelineKey;
     self.duration = incomingDuration;
 
     // 信号二：播放速率。
@@ -384,17 +385,15 @@ static NSString *PGBundleIdentifierForPID(int pid) {
             BOOL naturalRestart = self.duration > 0.0 && predicted >= self.duration - 1.5 && rawValue <= 1.5;
             if (!naturalRestart) value = predicted;
         }
-        self.lastRawElapsed = rawValue;
         self.lastElapsed = rawValue;
         self.elapsed = value;
         self.elapsedAnchor = value;
         self.elapsedSampleTime = sampleTime;
     } else {
+        // Some MediaRemote replies omit elapsed time transiently. Preserve the
+        // last timeline anchor; resetting to zero here produced visible jumps.
         self.elapsedAdvancing = NO;
         self.hasElapsedSample = NO;
-        self.elapsed = 0.0;
-        self.elapsedAnchor = 0.0;
-        self.elapsedSampleTime = CACurrentMediaTime();
     }
 
     // 进度条要用的总时长与封面。这两个不进签名（否则每秒都在回调），
@@ -458,7 +457,6 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     self.elapsedAnchor = target;
     self.elapsed = target;
     self.lastElapsed = target;
-    self.lastRawElapsed = target;
     self.hasElapsedSample = YES;
     self.pendingSeekTarget = target;
     self.pendingSeekDeadline = CACurrentMediaTime() + 3.0;
