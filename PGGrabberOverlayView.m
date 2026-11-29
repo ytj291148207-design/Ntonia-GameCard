@@ -1,4 +1,6 @@
 #import "PGGrabberOverlayView.h"
+#import "PGControlDeckView.h"
+#import "PGGlowProgressView.h"
 #import "PGHardwareMetrics.h"
 #import "PGNowPlaying.h"
 #import "PerfectGrabberPreferences.h"
@@ -37,6 +39,31 @@ static CGFloat PGClamp(CGFloat value, CGFloat minimum, CGFloat maximum) {
     return MIN(maximum, MAX(minimum, value));
 }
 
+/// 电池图标按剩余电量分档；iOS 15 用 battery.75，iOS 16+ 用 battery.75percent，
+/// 取不到就继续降级，绝不退回“▣”这种方块字符。
+static NSString *PGBatterySymbol(NSInteger percent, BOOL charging) {
+    NSInteger bucket = 100;
+    if (percent <= 12) bucket = 0;
+    else if (percent <= 37) bucket = 25;
+    else if (percent <= 62) bucket = 50;
+    else if (percent <= 87) bucket = 75;
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    if (charging) {
+        [candidates addObject:[NSString stringWithFormat:@"battery.%ldpercent.bolt", (long)bucket]];
+        [candidates addObject:[NSString stringWithFormat:@"battery.%ld.bolt", (long)bucket]];
+        [candidates addObject:@"battery.100.bolt"];
+        [candidates addObject:@"bolt.fill"];
+    } else {
+        [candidates addObject:[NSString stringWithFormat:@"battery.%ldpercent", (long)bucket]];
+        [candidates addObject:[NSString stringWithFormat:@"battery.%ld", (long)bucket]];
+        [candidates addObject:@"battery.100"];
+    }
+    for (NSString *name in candidates) {
+        if ([UIImage systemImageNamed:name]) return name;
+    }
+    return charging ? @"bolt.fill" : @"battery.100";
+}
+
 static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NSString *value) {
     UIFont *font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
     UIColor *color = UIColor.whiteColor;
@@ -58,6 +85,12 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIVisualEffectView *blurView;
 @property (nonatomic, strong) UIView *tintView;
 @property (nonatomic, strong) UIView *gaussianBlurBackdrop;
+// 光感材质：顶部柔光 + 缓慢扫过的高光带 + 底部反光。
+@property (nonatomic, strong) UIView *sheenContainer;
+@property (nonatomic, strong) CAGradientLayer *topSheenLayer;
+@property (nonatomic, strong) CAGradientLayer *sweepSheenLayer;
+@property (nonatomic, strong) CAGradientLayer *bottomSheenLayer;
+@property (nonatomic, assign) BOOL sheenRunning;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UILabel *batteryLabel;
 @property (nonatomic, strong) UILabel *temperatureLabel;
@@ -73,8 +106,13 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIButton *playPauseButton;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UILongPressGestureRecognizer *cardLongPress;
-@property (nonatomic, strong) UISwipeGestureRecognizer *swipeUpDismiss;
+@property (nonatomic, strong) UIPanGestureRecognizer *expandPan;
+@property (nonatomic, strong, readwrite) UISwipeGestureRecognizer *dismissSwipeRecognizer;
+@property (nonatomic, strong) PGControlDeckView *controlDeck;
 @property (nonatomic, strong, readwrite) UITapGestureRecognizer *interactionShieldRecognizer;
+@property (nonatomic, assign, readwrite) BOOL interactiveExpansion;
+@property (nonatomic, assign) CGFloat interactiveProgress;
+@property (nonatomic, assign) CGFloat interactiveStartProgress;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) NSTimer *progressTimer;
 @property (nonatomic, copy) NSData *displayedArtworkData;
@@ -89,7 +127,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, assign) BOOL hasPendingPlaybackState;
 @property (nonatomic, assign) BOOL pendingPlaybackState;
 @property (nonatomic, strong) NSDate *pendingPlaybackDeadline;
-@property (nonatomic, strong) UISlider *progressSlider;
+@property (nonatomic, strong) PGGlowProgressView *progressSlider;
 @property (nonatomic, assign) BOOL isSeeking;
 @property (nonatomic, assign) double displayedSeekElapsed;
 @property (nonatomic, assign) NSInteger lastHapticStep;
@@ -101,6 +139,14 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (UILabel *)newLabelWithWeight:(UIFontWeight)weight alignment:(NSTextAlignment)alignment;
 - (UIButton *)buttonWithSymbol:(NSString *)symbol fallback:(NSString *)fallback accessibility:(NSString *)accessibility;
 - (void)updateContents;
+- (CGFloat)collapsedHeightForWidth:(CGFloat)width;
+- (CGFloat)expandedHeightForWidth:(CGFloat)width;
+- (CGFloat)expansionProgress;
+- (void)finishInteractiveExpansion:(BOOL)expand velocity:(CGFloat)velocity;
+- (void)dismissCardAnimated;
+- (void)toggleCardMode;
+- (void)applyModeVisibility;
+- (void)updateSheenAnimation;
 @end
 
 @implementation PGGrabberOverlayView
@@ -117,6 +163,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @synthesize expanded = _expanded;
 @synthesize compactMode = _compactMode;
 @synthesize deferNativeGrabberDismissal = _deferNativeGrabberDismissal;
+@synthesize cardMode = _cardMode;
+@synthesize cardBackgroundColor = _cardBackgroundColor;
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -131,7 +179,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.70, 1.60);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     _longPressControls = YES;
-    _expanded = NO; // 固定两行默认；长按负责展开/收回媒体控制。
+    _expanded = NO; // 固定两行默认；下拉展开进度与控制，长按切换形态，上滑回收卡片。
+    _cardMode = PGCardModeMedia;
+    _cardBackgroundColor = preferences.cardBackgroundColor ?: [UIColor colorWithRed:0.035 green:0.06 blue:0.095 alpha:1.0];
     _lyricsLookupEnabled = preferences.lyricsLookupEnabled;
     _lyricsCache = [NSMutableDictionary dictionary];
     _seekHaptics = [UISelectionFeedbackGenerator new];
@@ -165,6 +215,47 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _tintView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:_backgroundOpacity];
     [self addSubview:_tintView];
     [self insertSubview:_gaussianBlurBackdrop belowSubview:_blurView];
+
+    // 光感材质：顶部柔光、斜向缓慢扫过的高光、底部反光，叠在底色之上、内容之下。
+    _sheenContainer = [UIView new];
+    _sheenContainer.userInteractionEnabled = NO;
+    _sheenContainer.backgroundColor = UIColor.clearColor;
+    _sheenContainer.clipsToBounds = YES;
+    [self addSubview:_sheenContainer];
+
+    _topSheenLayer = [CAGradientLayer layer];
+    _topSheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
+                              (id)[UIColor colorWithWhite:1.0 alpha:0.045].CGColor,
+                              (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
+    _topSheenLayer.locations = @[@0.0, @0.42, @1.0];
+    _topSheenLayer.startPoint = CGPointMake(0.0, 0.0);
+    _topSheenLayer.endPoint = CGPointMake(0.15, 1.0);
+    [_sheenContainer.layer addSublayer:_topSheenLayer];
+
+    _sweepSheenLayer = [CAGradientLayer layer];
+    _sweepSheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                                (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor,
+                                (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
+    _sweepSheenLayer.locations = @[@0.0, @0.5, @1.0];
+    _sweepSheenLayer.startPoint = CGPointMake(0.0, 0.0);
+    _sweepSheenLayer.endPoint = CGPointMake(0.7, 1.0);
+    _sweepSheenLayer.compositingFilter = @"plusLighter";
+    [_sheenContainer.layer addSublayer:_sweepSheenLayer];
+
+    _bottomSheenLayer = [CAGradientLayer layer];
+    _bottomSheenLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                                 (id)[UIColor colorWithWhite:1.0 alpha:0.055].CGColor];
+    _bottomSheenLayer.startPoint = CGPointMake(0.0, 0.0);
+    _bottomSheenLayer.endPoint = CGPointMake(0.0, 1.0);
+    [_sheenContainer.layer addSublayer:_bottomSheenLayer];
+
+    _controlDeck = [PGControlDeckView new];
+    _controlDeck.hidden = YES;
+    __weak typeof(self) weakDeckSelf = self;
+    _controlDeck.onInteract = ^(BOOL began) {
+        if (began) [weakDeckSelf tapHaptic];
+    };
+    [self addSubview:_controlDeck];
 
     _timeLabel = [self newLabelWithWeight:UIFontWeightSemibold alignment:NSTextAlignmentLeft];
     _timeLabel.adjustsFontSizeToFitWidth = YES;
@@ -228,24 +319,12 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _lyricsLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.66];
     _lyricsLabel.text = @"暂无歌词";
     [self addSubview:_lyricsLabel];
-    _progressSlider = [UISlider new];
-    _progressSlider.minimumValue=0; _progressSlider.maximumValue=1;
-    _progressSlider.minimumTrackTintColor=UIColor.whiteColor;
-    _progressSlider.maximumTrackTintColor=[UIColor colorWithWhite:1 alpha:0.3];
-    _progressSlider.thumbTintColor=UIColor.whiteColor; _progressSlider.hidden=YES;
-    if (@available(iOS 13.0, *)) {
-        UIGraphicsImageRenderer *thumbRenderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(12.0, 12.0)];
-        UIImage *smallThumb = [thumbRenderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-            CGRect circle = CGRectMake(1.0, 1.0, 10.0, 10.0);
-            [[UIColor.whiteColor colorWithAlphaComponent:0.96] setFill];
-            [[UIBezierPath bezierPathWithOvalInRect:circle] fill];
-        }];
-        [_progressSlider setThumbImage:smallThumb forState:UIControlStateNormal];
-        [_progressSlider setThumbImage:smallThumb forState:UIControlStateHighlighted];
-    }
-    [_progressSlider addTarget:self action:@selector(progressBegan:) forControlEvents:UIControlEventTouchDown];
-    [_progressSlider addTarget:self action:@selector(progressChanged:) forControlEvents:UIControlEventValueChanged];
-    [_progressSlider addTarget:self action:@selector(progressEnded:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
+    _progressSlider = [PGGlowProgressView new];
+    _progressSlider.hidden = YES;
+    __weak typeof(self) weakSliderSelf = self;
+    _progressSlider.onSeekBegan = ^(float value) { [weakSliderSelf progressBeganAtValue:value]; };
+    _progressSlider.onSeekChanged = ^(float value) { [weakSliderSelf progressChangedToValue:value]; };
+    _progressSlider.onSeekEnded = ^(float value) { [weakSliderSelf progressEndedAtValue:value]; };
     [self addSubview:_progressSlider];
 
     _elapsedLabel = [self newLabelWithWeight:UIFontWeightRegular alignment:NSTextAlignmentLeft];
@@ -268,18 +347,28 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         [self addSubview:button];
     }
 
+    // 长按 = 在媒体卡与控制卡之间切换；上滑 = 回收卡片。
     _cardLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleCardLongPress:)];
-    _cardLongPress.minimumPressDuration = 0.32;
-    _cardLongPress.allowableMovement = 24.0;
+    _cardLongPress.minimumPressDuration = 0.55;
+    _cardLongPress.allowableMovement = 12.0;
     _cardLongPress.cancelsTouchesInView = NO;
     _cardLongPress.delegate = self;
     [self addGestureRecognizer:_cardLongPress];
-    _swipeUpDismiss = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(handleSwipeUpDismiss:)];
-    _swipeUpDismiss.direction = UISwipeGestureRecognizerDirectionUp;
-    _swipeUpDismiss.numberOfTouchesRequired = 1;
-    _swipeUpDismiss.cancelsTouchesInView = NO;
-    _swipeUpDismiss.delegate = self;
-    [self addGestureRecognizer:_swipeUpDismiss];
+
+    _dismissSwipeRecognizer = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(handleSwipeUpDismiss:)];
+    _dismissSwipeRecognizer.direction = UISwipeGestureRecognizerDirectionUp;
+    _dismissSwipeRecognizer.numberOfTouchesRequired = 1;
+    _dismissSwipeRecognizer.cancelsTouchesInView = NO;
+    _dismissSwipeRecognizer.delegate = self;
+    [self addGestureRecognizer:_dismissSwipeRecognizer];
+
+    // 下拉卡片：高度跟手增长，松手按进度/速度吸附到展开或收起，过渡全程连续。
+    _expandPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleExpandPan:)];
+    _expandPan.minimumNumberOfTouches = 1;
+    _expandPan.maximumNumberOfTouches = 1;
+    _expandPan.cancelsTouchesInView = NO;
+    _expandPan.delegate = self;
+    [self addGestureRecognizer:_expandPan];
     self.interactionShieldRecognizer=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(ignoreInteractionShieldTap:)];
     self.interactionShieldRecognizer.cancelsTouchesInView=NO;
     self.interactionShieldRecognizer.delaysTouchesBegan=NO;
@@ -309,10 +398,14 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (image) [button setImage:image forState:UIControlStateNormal];
     else [button setTitle:fallback forState:UIControlStateNormal];
     button.tintColor = UIColor.whiteColor;
-    button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
-    button.layer.cornerRadius = 12.0;
-    button.layer.borderWidth = 0.5;
-    button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+    // 极简：只有白色图标，没有底色、描边和圆角。
+    button.backgroundColor = UIColor.clearColor;
+    button.layer.cornerRadius = 0.0;
+    button.layer.borderWidth = 0.0;
+    if (@available(iOS 13.0, *)) {
+        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
+        [button setPreferredSymbolConfiguration:configuration forImageInState:UIControlStateNormal];
+    }
     button.accessibilityLabel = accessibility;
     button.hidden = YES;
     return button;
@@ -320,6 +413,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (void)dealloc {
     [_timer invalidate];
+    [_sweepSheenLayer removeAllAnimations];
 }
 
 #pragma mark - Public configuration
@@ -345,13 +439,28 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     [self refreshAppearance];
 }
 
-- (NSInteger)cornerStyle { return _cornerStyle; }
-- (void)setCornerStyle:(NSInteger)value {
-    NSInteger next = MAX(0, MIN(3, value));
-    if (next == _cornerStyle) return;
-    _cornerStyle = next;
-    [self refreshAppearance];
+- (PGCardMode)cardMode { return _cardMode; }
+- (void)setCardMode:(PGCardMode)mode {
+    PGCardMode next = mode == PGCardModeControls ? PGCardModeControls : PGCardModeMedia;
+    if (next == _cardMode) return;
+    _cardMode = next;
+    if (next == PGCardModeControls) {
+        if (_expanded || self.interactiveExpansion) {
+            _expanded = NO;
+            self.interactiveExpansion = NO;
+            self.interactiveProgress = 0.0;
+        }
+        [self.controlDeck refreshValues];
+    }
+    [self applyModeVisibility];
     [self setNeedsLayout];
+    if (self.onModeChange) self.onModeChange(next);
+}
+
+- (UIColor *)cardBackgroundColor { return _cardBackgroundColor; }
+- (void)setCardBackgroundColor:(UIColor *)color {
+    _cardBackgroundColor = color;
+    [self refreshAppearance];
 }
 
 - (CGFloat)cornerRadius { return _cornerRadius; }
@@ -363,7 +472,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (BOOL)isExpanded { return _expanded; }
 - (UILongPressGestureRecognizer *)cardLongPressRecognizer { return _cardLongPress; }
-- (UISwipeGestureRecognizer *)swipeUpDismissRecognizer { return _swipeUpDismiss; }
+- (UIPanGestureRecognizer *)cardPanRecognizer { return _expandPan; }
 - (UITapGestureRecognizer *)interactionShieldRecognizer { return _interactionShieldRecognizer; }
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
@@ -406,8 +515,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)setDeferNativeGrabberDismissal:(BOOL)value { _deferNativeGrabberDismissal=value; }
 
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
+    if (self.cardMode == PGCardModeControls) expanded = NO;   // 控制卡不参与展开
     if (_expanded == expanded) return;
     _expanded = expanded;
+    self.interactiveExpansion = NO;
+    self.interactiveProgress = expanded ? 1.0 : 0.0;
     CGFloat targetHeight = [self heightForCurrentWidth];
     [self setNeedsLayout];
 
@@ -424,27 +536,52 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         [self layoutIfNeeded];
     };
     if (animated) {
-        [UIView animateWithDuration:0.26 delay:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+        [UIView animateWithDuration:0.36 delay:0
+             usingSpringWithDamping:0.86 initialSpringVelocity:0.2
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:layoutBlock completion:nil];
     } else {
         layoutBlock();
     }
 }
 
-- (CGFloat)heightForWidth:(CGFloat)width {
+- (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    if (self.compactMode && self.isExpanded) {
-        CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.25);
-        CGRect hostBounds = self.window.bounds;
-        if (CGRectGetWidth(hostBounds) <= 0.0 && self.superview) hostBounds = self.superview.bounds;
-        BOOL landscape = CGRectGetWidth(hostBounds) > CGRectGetHeight(hostBounds) * 1.15;
-        if (landscape) return PGClamp(198.0 * vertical * scale, 182.0 * scale, 216.0 * scale);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.60);
+    return MAX(82.0 * scale, (self.compactMode ? 94.0 : 112.0) * vertical * scale);
+}
+
+/// 控制卡（亮度/音量）的固定高度：状态行 + 两条滑杆。
+- (CGFloat)controlsHeightForWidth:(CGFloat)width {
+    CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.60);
+    CGFloat content = (8.0 + 22.0 + 5.0 + 88.0 + 8.0) * scale;
+    return MAX(104.0 * scale, content * MAX(0.88, MIN(1.10, vertical)));
+}
+
+- (CGFloat)expandedHeightForWidth:(CGFloat)width {
+    CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+    if (self.compactMode) {
+        CGFloat vertical = PGClamp(self.cardHeightScale, 0.70, 1.60);
+        // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
+        CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
+        BOOL landscape = screen.width > screen.height * 1.05;
+        if (landscape) return PGClamp(198.0 * vertical * scale, 182.0 * scale, 268.0 * scale);
         CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale;
         return MAX(220.0 * vertical * scale, controlContentHeight);
     }
-    CGFloat height = self.compactMode ? 94.0 : (112.0 + (self.isExpanded ? 64.0 * self.cardHeightScale : 0.0));
-    return MAX(72.0, height * scale);
+    return MAX(72.0, (112.0 + 64.0 * self.cardHeightScale) * scale);
+}
+
+- (CGFloat)heightForWidth:(CGFloat)width {
+    if (self.cardMode == PGCardModeControls) return [self controlsHeightForWidth:width];
+    return self.isExpanded ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
+}
+
+/// 0 = 完全收起，1 = 完全展开。拖动时取手指进度，否则取稳定状态。
+- (CGFloat)expansionProgress {
+    if (self.interactiveExpansion) return PGClamp(self.interactiveProgress, 0.0, 1.0);
+    return self.isExpanded ? 1.0 : 0.0;
 }
 
 - (CGFloat)heightForCurrentWidth {
@@ -461,14 +598,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (height <= 1.0) height = [self heightForWidth:CGRectGetWidth(self.bounds)];
     CGFloat half = MAX(0.0, floor(height * 0.5));
     CGFloat base = MAX(0.0, self.cornerRadius * scale);
-    CGFloat radius = base;
-    switch (self.cornerStyle) {
-        case 1: radius = self.isExpanded ? base : half; break;  // 收起永远正圆，展开跟滑杆
-        case 2: radius = half; break;                            // 收起/展开都半高
-        case 3: radius = MIN(base, 16.0 * scale); break;         // 小圆角
-        default: radius = base; break;                           // 统一
-    }
-    return MAX(0.0, MIN(radius, half));
+    // 只保留统一圆角；收起态的“胶囊”样式已按需求移除。
+    return MAX(0.0, MIN(base, half));
 }
 
 - (void)pgApplyCornerRadius {
@@ -476,7 +607,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.cornerRadius = radius;
     self.layer.masksToBounds = YES;
-    for (UIView *view in @[_blurView, _tintView, _gaussianBlurBackdrop]) {
+    for (UIView *view in @[_blurView, _tintView, _gaussianBlurBackdrop, _sheenContainer]) {
         if (!view.superview) continue;
         view.layer.cornerCurve = kCACornerCurveContinuous;
         view.layer.cornerRadius = radius;
@@ -524,9 +655,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.blurView.alpha = (0.35 + blur * 0.65) * (mode == 2 ? 0.35 : 1.0);
     self.gaussianBlurBackdrop.hidden = mode != 2;
     self.gaussianBlurBackdrop.backgroundColor = [UIColor colorWithWhite:0.70 alpha:0.18 + blur * 0.48];
-    // Keep one predictable dark tint; only the opacity slider controls its strength.
-    CGFloat glassOpacity = PGClamp(0.20 + self.backgroundOpacity * 0.68, 0.30, 0.84);
-    self.tintView.backgroundColor = [UIColor colorWithRed:0.025 green:0.045 blue:0.075 alpha:glassOpacity];
+    // 背景色由用户自定义，透明度滑杆控制其上叠加的实色比例。
+    CGFloat alpha = PGClamp(0.10 + self.backgroundOpacity * 0.88, 0.06, 1.0);
+    UIColor *base = self.cardBackgroundColor ?: [UIColor colorWithRed:0.035 green:0.06 blue:0.095 alpha:1.0];
+    self.tintView.backgroundColor = [base colorWithAlphaComponent:alpha];
     self.blurView.hidden = NO;
     [self pgApplyCornerRadius];
     self.timeLabel.textColor = textColor;
@@ -539,9 +671,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.artworkFallbackLabel.textColor = textColor;
     self.closeButton.tintColor = textColor;
     self.dismissButton.tintColor = textColor;
-    self.dismissButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
+    self.dismissButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
     self.dismissButton.layer.borderWidth = 0.5;
-    self.dismissButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
+    self.dismissButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
+    [self.controlDeck applyTextColor:textColor scale:PGClamp(self.cardScale, 0.65, 1.60)];
 
     self.timeLabel.font = [self configuredFontWithSize:14.0 weight:UIFontWeightSemibold];
     for (UILabel *label in @[_batteryLabel, _temperatureLabel, _cpuLabel]) {
@@ -568,6 +701,59 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.blurView.frame = self.bounds;
     self.gaussianBlurBackdrop.frame = self.bounds;
     self.tintView.frame = self.bounds;
+
+    // 光感层：顶部柔光 + 斜向扫光 + 底部反光。
+    self.sheenContainer.frame = self.bounds;
+    self.topSheenLayer.frame = CGRectMake(0.0, 0.0, width, MAX(1.0, height * 0.62));
+    self.bottomSheenLayer.frame = CGRectMake(0.0, height * 0.76, width, MAX(1.0, height * 0.24));
+    CGFloat sweepWidth = MAX(96.0, width * 0.52);
+    self.sweepSheenLayer.frame = CGRectMake(0.0, -height * 0.25, sweepWidth, MAX(1.0, height * 1.5));
+    [self updateSheenAnimation];
+
+    // 控制卡：状态行 + 亮度/音量两条滑杆，媒体元素全部退场。
+    if (self.cardMode == PGCardModeControls) {
+        CGFloat radius = [self pgEffectiveCornerRadius];
+        CGFloat pad = 12.0 * scale;
+        CGFloat statusY = 8.0 * scale;
+        CGFloat statusH = 22.0 * scale;
+        CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
+        CGFloat gap = 5.0 * scale;
+        CGFloat usable = MAX(0.0, width - side * 2.0);
+        CGFloat col = MAX(0.0, (usable - gap * 3.0) / 4.0);
+        NSArray<UILabel *> *statusLabels = @[_timeLabel, _batteryLabel, _temperatureLabel, _cpuLabel];
+        for (NSUInteger index = 0; index < statusLabels.count; index++) {
+            UILabel *label = statusLabels[index];
+            label.frame = CGRectMake(side + index * (col + gap), statusY, col, statusH);
+            label.textAlignment = NSTextAlignmentCenter;
+            label.font = [self configuredFontWithSize:11.0 weight:UIFontWeightSemibold];
+            label.adjustsFontSizeToFitWidth = YES;
+            label.minimumScaleFactor = 0.72;
+            label.hidden = NO;
+        }
+        self.closeButton.hidden = YES;
+        self.closeButton.frame = CGRectZero;
+        self.dismissButton.hidden = YES;
+        self.dismissButton.frame = CGRectZero;
+        for (UIView *view in @[_artworkView, _artworkFallbackLabel, _titleLabel, _artistLabel, _lyricsLabel,
+                               _progressSlider, _elapsedLabel, _durationLabel,
+                               _previousButton, _playPauseButton, _nextButton]) {
+            view.hidden = YES;
+            view.alpha = 0.0;
+        }
+        CGFloat deckTop = statusY + statusH + 5.0 * scale;
+        CGFloat deckHeight = MAX(0.0, height - deckTop - 8.0 * scale);
+        CGFloat deckInset = pad + PGFrameInset(deckTop, deckTop + deckHeight, height, radius);
+        self.controlDeck.frame = CGRectMake(deckInset, deckTop, MAX(0.0, width - deckInset * 2.0), deckHeight);
+        self.controlDeck.hidden = NO;
+        [self bringSubviewToFront:self.controlDeck];
+        return;
+    }
+    self.controlDeck.hidden = YES;
+    for (UIView *view in @[_artworkView, _artworkFallbackLabel, _titleLabel, _artistLabel, _lyricsLabel,
+                           _progressSlider, _elapsedLabel, _durationLabel,
+                           _previousButton, _playPauseButton, _nextButton]) {
+        view.alpha = 1.0;
+    }
     // 圆按钮的半径必须正好是边长的一半；超过一半 CALayer 会把圆弧切平（× 和上一首/下一首会变形）
     self.closeButton.layer.cornerRadius = 10.0 * scale;
     for (UIButton *button in @[_previousButton, _playPauseButton, _nextButton]) {
@@ -607,7 +793,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat albumGroupW = art + 10.0 * scale + albumTextW;
         CGFloat albumX = (width - albumGroupW) * 0.5;
         self.artworkView.frame = CGRectMake(albumX, albumY, art, art);
-        self.artworkView.layer.cornerRadius = 8.0 * scale;
+        // 专辑封面默认圆形。
+        self.artworkView.layer.cornerRadius = art * 0.5;
+        self.artworkView.layer.borderWidth = 1.0 / MAX(UIScreen.mainScreen.scale, 1.0);
+        self.artworkView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.20].CGColor;
         self.artworkFallbackLabel.frame = self.artworkView.frame;
         self.artworkFallbackLabel.font = [UIFont systemFontOfSize:MAX(8.0, art * 0.55) weight:UIFontWeightLight];
         self.artworkView.hidden = NO;
@@ -632,13 +821,15 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.titleLabel.hidden = NO;
         self.artistLabel.hidden = NO;
 
-        self.progressSlider.hidden = !self.isExpanded;
-        self.elapsedLabel.hidden = !self.isExpanded;
-        self.durationLabel.hidden = !self.isExpanded;
-        self.previousButton.hidden = !self.isExpanded;
-        self.playPauseButton.hidden = !self.isExpanded;
-        self.nextButton.hidden = !self.isExpanded;
-        if (self.isExpanded) {
+        BOOL expandedLayout = self.isExpanded || self.interactiveExpansion;
+        CGFloat expansion = [self expansionProgress];
+        self.progressSlider.hidden = !expandedLayout;
+        self.elapsedLabel.hidden = !expandedLayout;
+        self.durationLabel.hidden = !expandedLayout;
+        self.previousButton.hidden = !expandedLayout;
+        self.playPauseButton.hidden = !expandedLayout;
+        self.nextButton.hidden = !expandedLayout;
+        if (expandedLayout) {
             // Row three: seek bar and time labels.
             CGFloat progressY = albumY + art + 7.0 * scale;
             CGFloat sliderH = 17.0 * scale;
@@ -660,6 +851,15 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             self.previousButton.frame = CGRectMake(controlsX, controlsY, buttonSize, buttonSize);
             self.playPauseButton.frame = CGRectMake(controlsX + buttonSize + buttonGap, controlsY, buttonSize, buttonSize);
             self.nextButton.frame = CGRectMake(controlsX + (buttonSize + buttonGap) * 2.0, controlsY, buttonSize, buttonSize);
+            // 拖动时按进度淡入：底部按钮先从下缘滑出，进度条最后出现，避免半高时两行重叠。
+            CGFloat controlsAlpha = PGClamp((expansion - 0.30) / 0.30, 0.0, 1.0);
+            CGFloat seekAlpha = PGClamp((expansion - 0.68) / 0.32, 0.0, 1.0);
+            self.previousButton.alpha = controlsAlpha;
+            self.playPauseButton.alpha = controlsAlpha;
+            self.nextButton.alpha = controlsAlpha;
+            self.progressSlider.alpha = seekAlpha;
+            self.elapsedLabel.alpha = seekAlpha;
+            self.durationLabel.alpha = seekAlpha;
         } else {
             self.progressSlider.frame = CGRectZero;
             self.elapsedLabel.frame = CGRectZero;
@@ -724,7 +924,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat artSize = MIN(60.0 * scale, MAX(36.0 * scale, mediaHeight - 2.0 * scale));
     CGFloat artY = mediaTop + MAX(0.0, (mediaHeight - artSize) / 2.0);
     self.artworkView.frame = CGRectMake(pad, artY, artSize, artSize);
-    self.artworkView.layer.cornerRadius = 9.0 * scale;
+    self.artworkView.layer.cornerRadius = artSize * 0.5;
+    self.artworkView.layer.borderWidth = 1.0 / MAX(UIScreen.mainScreen.scale, 1.0);
+    self.artworkView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.20].CGColor;
     self.artworkFallbackLabel.frame = self.artworkView.frame;
 
     CGFloat textX = CGRectGetMaxX(self.artworkView.frame) + 10.0 * scale;
@@ -891,7 +1093,9 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PerfectGrabberPreferences *preferences = PerfectGrabberPreferences.sharedPreferences;
     self.vibrationFeedbackEnabled = preferences.vibrationFeedback;
     NSString *batteryValue = [NSString stringWithFormat:@"%ld%%", (long)[self currentBatteryPercentage]];
-    self.batteryLabel.attributedText = PGStatusItem((preferences.chargingIcon && [self isCharging]) ? @"bolt.fill" : @"battery.75percent", @"▣", batteryValue);
+    BOOL chargingNow = [self isCharging];
+    // 充电时固定显示闪电电池图标（设置里已取消该开关）；未充电用当前电量档位的电池图标。
+    self.batteryLabel.attributedText = PGStatusItem(PGBatterySymbol([self currentBatteryPercentage], chargingNow), @"▤", batteryValue);
 
     double temperature = PGBatteryTemperatureCelsius();
     self.temperatureLabel.attributedText = PGStatusItem(@"thermometer.medium", @"♨", isfinite(temperature) ? [NSString stringWithFormat:@"%.0f°", temperature] : @"—");
@@ -936,7 +1140,8 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     self.durationLabel.text = [self formattedTime:nowPlaying.duration];
     self.compactStatusText = [NSString stringWithFormat:@"%@ %@ ♨%.0f° CPU%.0f%%", self.timeLabel.text ?: @"--:--", self.batteryLabel.text ?: @"—", isfinite(temperature)?temperature:0.0, isfinite(cpu)?cpu:0.0];
     self.compactTrackText = title.length ? title : (showPlaying ? @"正在播放" : @"未播放");
-    if(!self.isSeeking&&nowPlaying.duration>0)self.progressSlider.value=(float)MIN(1.0,MAX(0.0,nowPlaying.elapsed/nowPlaying.duration));
+    if(!self.isSeeking&&nowPlaying.duration>0)[self.progressSlider setProgress:(float)MIN(1.0,MAX(0.0,nowPlaying.elapsed/nowPlaying.duration)) animated:NO];
+    self.progressSlider.enabled = nowPlaying.canSeek;
     self.artworkFallbackLabel.hidden = (self.artworkView.image != nil);
 
     if (showPlaying) {
@@ -953,43 +1158,49 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 
 #pragma mark - Gestures and controls
 
-- (void)progressBegan:(UISlider *)slider {
+- (void)progressBeganAtValue:(float)value {
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     if (nowPlaying.duration <= 0.0) { self.isSeeking = NO; return; }
     self.isSeeking = YES;
     // 把 0–1 切成固定 30 格：每跨一格给一次 selection 触感，就是"一格格"的手感。
     self.seekDetentCount = 30;
-    self.lastHapticStep = (NSInteger)floor(slider.value * (CGFloat)self.seekDetentCount + 0.5);
-    self.displayedSeekElapsed = slider.value * nowPlaying.duration;
+    self.lastHapticStep = (NSInteger)floor(value * (CGFloat)self.seekDetentCount + 0.5);
+    self.displayedSeekElapsed = value * nowPlaying.duration;
     [self.seekHaptics prepare];
 }
-- (void)progressChanged:(UISlider *)slider {
+
+- (void)progressChangedToValue:(float)value {
     double duration = PGNowPlaying.sharedInstance.duration;
     if (!self.isSeeking || duration <= 0.0) return;
     NSInteger detents = MAX(1, self.seekDetentCount);
-    NSInteger step = (NSInteger)floor(slider.value * (CGFloat)detents + 0.5);
+    NSInteger step = (NSInteger)floor(value * (CGFloat)detents + 0.5);
     if (self.vibrationFeedbackEnabled && step != self.lastHapticStep) {
         // 拖动过程中就逐格触发，不等松手。
         [self.seekHaptics selectionChanged];
         [self.seekHaptics prepare];
     }
     self.lastHapticStep = step;
-    self.displayedSeekElapsed = slider.value * duration;
+    self.displayedSeekElapsed = value * duration;
+    self.elapsedLabel.text = [self formattedTime:self.displayedSeekElapsed];
 }
-- (void)progressEnded:(UISlider *)slider {
+
+- (void)progressEndedAtValue:(float)value {
     double duration = PGNowPlaying.sharedInstance.duration;
     if (self.isSeeking && duration > 0.0) {
-        self.displayedSeekElapsed = slider.value * duration;
+        self.displayedSeekElapsed = value * duration;
         [PGNowPlaying.sharedInstance seekToElapsedTime:self.displayedSeekElapsed];
     }
     self.isSeeking = NO;
 }
 
-- (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {
-    if (recognizer.state != UIGestureRecognizerStateRecognized) return;
+/// 上滑回收：展开态先收回两行，收起态直接移除卡片；都有震动。
+- (void)dismissCardAnimated {
     [self stopUpdating];
-    CGAffineTransform target = CGAffineTransformTranslate(self.transform, 0.0, -18.0);
-    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
+    self.interactiveExpansion = NO;
+    [self heavyHaptic];
+    CGAffineTransform target = CGAffineTransformConcat(self.transform, CGAffineTransformMakeScale(0.92, 0.92));
+    target = CGAffineTransformTranslate(target, 0.0, -26.0);
+    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
         self.alpha = 0.0;
         self.transform = target;
     } completion:^(BOOL finished) {
@@ -999,20 +1210,188 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 }
 
 - (void)handleCardLongPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateBegan) return;
+    [self heavyHaptic];
+    // 长按在“媒体卡 ⇄ 控制卡（亮度/音量）”之间切换。
+    [self toggleCardMode];
+    if (self.onLongPressStateChange) self.onLongPressStateChange(NO);
+}
+
+- (void)handleSwipeUpDismiss:(UISwipeGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateRecognized) return;
+    if (self.cardMode == PGCardModeMedia && (self.isExpanded || self.interactiveExpansion)) {
+        // 展开时上滑先收起到两行，再次上滑才回收。
+        [self lightHaptic];
+        [self setExpanded:NO animated:YES];
+        return;
+    }
+    [self dismissCardAnimated];
+}
+
+- (void)toggleCardMode {
+    PGCardMode next = self.cardMode == PGCardModeMedia ? PGCardModeControls : PGCardModeMedia;
+    if (next == PGCardModeControls && self.isExpanded) {
+        _expanded = NO;
+        self.interactiveExpansion = NO;
+        self.interactiveProgress = 0.0;
+    }
+    self.cardMode = next;                                   // 内部会刷新可见性并回调 onModeChange
+    if (self.onHeightChange) self.onHeightChange([self heightForCurrentWidth]);
+    [UIView transitionWithView:self duration:0.26
+                       options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+        [self applyModeVisibility];
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+    } completion:nil];
+    if (next == PGCardModeControls) [self.controlDeck refreshValues];
+    [self updateContents];
+}
+
+- (void)applyModeVisibility {
+    BOOL controls = self.cardMode == PGCardModeControls;
+    self.controlDeck.hidden = !controls;
+    if (controls) {
+        for (UIView *view in @[_artworkView, _artworkFallbackLabel, _titleLabel, _artistLabel, _lyricsLabel,
+                               _progressSlider, _elapsedLabel, _durationLabel]) {
+            view.hidden = YES;
+        }
+        self.previousButton.hidden = YES;
+        self.playPauseButton.hidden = YES;
+        self.nextButton.hidden = YES;
+    }
+    [self setNeedsLayout];
+}
+
+- (void)updateSheenAnimation {
+    if (!self.sweepSheenLayer) return;
+    if (!self.window) {
+        [self.sweepSheenLayer removeAnimationForKey:@"pg.sweep"];
+        self.sheenRunning = NO;
+        return;
+    }
+    if (self.sheenRunning && [self.sweepSheenLayer animationForKey:@"pg.sweep"]) return;
+    CGFloat width = CGRectGetWidth(self.bounds);
+    if (width <= 1.0) return;
+    CGFloat sweepWidth = MAX(96.0, width * 0.52);
+    CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
+    slide.fromValue = @(-sweepWidth * 0.7);
+    slide.toValue = @(width + sweepWidth * 0.7);
+    slide.duration = 7.4;
+    slide.repeatCount = HUGE_VALF;
+    slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    [self.sweepSheenLayer addAnimation:slide forKey:@"pg.sweep"];
+    self.sheenRunning = YES;
+}
+
+- (void)lightHaptic {
+    if (!PerfectGrabberPreferences.sharedPreferences.vibrationFeedback) return;
+    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [generator prepare];
+    [generator impactOccurred];
+}
+
+- (void)heavyHaptic {
+    if (!PerfectGrabberPreferences.sharedPreferences.vibrationFeedback) return;
+    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
+    [generator prepare];
+    [generator impactOccurred];
+}
+
+#pragma mark - 下拉展开 / 上推收起
+
+- (void)handleExpandPan:(UIPanGestureRecognizer *)recognizer {
+    CGFloat width = CGRectGetWidth(self.bounds);
+    if (width <= 1.0) return;
+    CGFloat collapsedHeight = [self collapsedHeightForWidth:width];
+    CGFloat expandedHeight = [self expandedHeightForWidth:width];
+    CGFloat distance = MAX(1.0, expandedHeight - collapsedHeight);
+
     if (recognizer.state == UIGestureRecognizerStateBegan) {
+        self.interactiveExpansion = YES;
+        self.interactiveStartProgress = self.isExpanded ? 1.0 : 0.0;
+        self.interactiveProgress = self.interactiveStartProgress;
+        // 立即切到展开排版（仅为拖拽服务，isExpanded 保持原值，避免宿主宽度跳变）。
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
         if (self.vibrationFeedbackEnabled) {
-            UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+            UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
             [generator prepare];
             [generator impactOccurred];
         }
-        // Long-press toggles between the two-row card and the expanded player;
-        // this keeps it retractable without adding an arrow or close button.
-        [self setExpanded:!self.isExpanded animated:YES];
-        if (self.onLongPressStateChange) self.onLongPressStateChange(self.isExpanded);
-    } else if (recognizer.state == UIGestureRecognizerStateEnded || recognizer.state == UIGestureRecognizerStateCancelled || recognizer.state == UIGestureRecognizerStateFailed) {
-        // Finish the panel-transfer deferral; a later long press can collapse.
-        if (self.onLongPressStateChange) self.onLongPressStateChange(NO);
+        return;
     }
+
+    if (recognizer.state == UIGestureRecognizerStateChanged) {
+        // 手指在卡片自身坐标系里“向下”为正，横屏旋转后依然成立。
+        CGFloat delta = [recognizer translationInView:self].y;
+        CGFloat progress = PGClamp(self.interactiveStartProgress + delta / distance, 0.0, 1.0);
+        if (fabs(progress - self.interactiveProgress) < 0.0005) return;
+        self.interactiveProgress = progress;
+        CGFloat height = collapsedHeight + distance * progress;
+        [self setNeedsLayout];
+        if (self.onInteractiveResize) self.onInteractiveResize(height);
+        else {
+            CGRect frame = self.frame;
+            frame.size.height = height;
+            self.frame = frame;
+        }
+        return;
+    }
+
+    if (recognizer.state == UIGestureRecognizerStateEnded ||
+        recognizer.state == UIGestureRecognizerStateCancelled ||
+        recognizer.state == UIGestureRecognizerStateFailed) {
+        CGFloat progress = self.interactiveProgress;
+        CGFloat velocity = [recognizer velocityInView:self].y;
+        BOOL expand;
+        if (recognizer.state != UIGestureRecognizerStateEnded) {
+            expand = progress > 0.5;
+        } else if (progress >= 0.5) {
+            expand = velocity > -350.0;   // 过中点：除非明显上甩，否则展开
+        } else {
+            expand = velocity > 550.0;    // 未过中点：只有明显下甩才继续展开
+        }
+        [self finishInteractiveExpansion:expand velocity:velocity];
+    }
+}
+
+- (void)finishInteractiveExpansion:(BOOL)expand velocity:(CGFloat)velocity {
+    self.interactiveExpansion = NO;
+    self.interactiveProgress = expand ? 1.0 : 0.0;
+    _expanded = expand;
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat targetHeight = expand ? [self expandedHeightForWidth:width] : [self collapsedHeightForWidth:width];
+    [self setNeedsLayout];
+    CGFloat springVelocity = MIN(2.0, fabs(velocity) / 1400.0);
+    [UIView animateWithDuration:0.36 delay:0
+         usingSpringWithDamping:0.86 initialSpringVelocity:springVelocity
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                     animations:^{ [self layoutIfNeeded]; }
+                     completion:nil];
+    if (self.onHeightChange) self.onHeightChange(targetHeight);
+    else {
+        [UIView animateWithDuration:0.36 delay:0
+             usingSpringWithDamping:0.86 initialSpringVelocity:springVelocity
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            CGRect frame = self.frame;
+            frame.size.height = targetHeight;
+            self.frame = frame;
+            [self layoutIfNeeded];
+        } completion:nil];
+    }
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == _expandPan) {
+        // 控制卡没有“展开”概念；向上拖动交给上滑回收，避免两个手势抢。
+        if (self.cardMode != PGCardModeMedia) return NO;
+        CGPoint velocity = [_expandPan velocityInView:self];
+        if (velocity.y < -30.0) return NO;
+        return YES;
+    }
+    return YES;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
@@ -1065,7 +1444,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     if (nowPlaying.duration <= 0.0) return;
     double elapsed = MIN(nowPlaying.duration, MAX(0.0, nowPlaying.elapsed));
-    self.progressSlider.value = (float)(elapsed / nowPlaying.duration);
+    [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
     self.elapsedLabel.text = [self formattedTime:elapsed];
     self.durationLabel.text = [self formattedTime:nowPlaying.duration];
 }
@@ -1074,6 +1453,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     [self stopUpdating];
     [PGNowPlaying.sharedInstance startMonitoring];
     [self refreshAppearance];
+    [self updateSheenAnimation];
     [self updateContents];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(updateContents) userInfo:nil repeats:YES];
     self.progressTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(refreshProgressOnly) userInfo:nil repeats:YES];

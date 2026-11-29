@@ -11,9 +11,10 @@ FOUNDATION_EXPORT NSString *const PGPreferencesChangedNotification;
 @property (nonatomic, readonly, getter=isEnabled) BOOL enabled;
 @property (nonatomic, readonly) BOOL vibrationFeedback;
 @property (nonatomic, readonly) BOOL disable24Hour;
-@property (nonatomic, readonly) BOOL chargingIcon;
 @property (nonatomic, readonly) CGFloat fontSize;
 @property (nonatomic, readonly) UIColor *textColor;
+/// 卡片底色（hex 字符串解析后的 UIColor）。
+@property (nonatomic, readonly) UIColor *cardBackgroundColor;
 @property (nonatomic, readonly) CGFloat cardWidth;
 @property (nonatomic, readonly) CGFloat cardScale;
 @property (nonatomic, readonly) CGFloat cardHeightScale;
@@ -23,7 +24,7 @@ FOUNDATION_EXPORT NSString *const PGPreferencesChangedNotification;
 @property (nonatomic, readonly) CGFloat cardBlur;
 @property (nonatomic, readonly) CGFloat cardOpacity;
 @property (nonatomic, readonly) CGFloat cardCornerRadius;
-/// 0 = 统一圆角 / 1 = 收起强制胶囊 / 2 = 全部半高胶囊 / 3 = 小圆角。
+/// 0 = 统一圆角（其它值已废弃，恒按统一圆角处理）。
 @property (nonatomic, readonly) NSInteger cornerStyle;
 @property (nonatomic, readonly) NSInteger backgroundMode;
 
