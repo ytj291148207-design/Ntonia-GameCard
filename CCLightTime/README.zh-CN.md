@@ -66,7 +66,9 @@ SF Symbol 兜底
 ```
 make package
 # RootHide 重打包（改架构与 dylib id）
-./roothide-repack.sh build/com.minis.cclighttime_0.1.9_iphoneos-arm64.deb build/CCLightTime_0.1.9_roothide.deb
+./roothide-repack.sh build/com.minis.cclighttime_0.1.9_iphoneos-arm64.deb build/CCLightTime_0.1.9-r1_RootHide.deb
+python3 ci/verify-package.py build/CCLightTime_0.1.9-r1_RootHide.deb
+
 ```
 
 依赖 Theos 与 iOS SDK；`sips` 缺失时（如非 macOS 构建机）图标别名由 `roothide-repack.sh` 生成。

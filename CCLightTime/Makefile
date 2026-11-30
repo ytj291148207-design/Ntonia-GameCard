@@ -13,9 +13,8 @@ CCLightTimeModule_RESOURCE_DIRS = Resources
 CCLightTimeModule_FRAMEWORKS = UIKit CoreGraphics QuartzCore
 CCLightTimeModule_INSTALL_PATH = /Library/ControlCenter/Bundles
 CCLightTimeModule_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)/ci/include
-# ControlCenterUIKit / ManagedConfiguration 由 SpringBoard 在运行时提供，
-# 这里用动态符号解析，避免私有框架缺少 .tbd 时链接失败。
-CCLightTimeModule_LDFLAGS = -undefined dynamic_lookup
+# The pinned SDK provides this stub. ManagedConfiguration is opened on demand.
+CCLightTimeModule_PRIVATE_FRAMEWORKS = ControlCenterUIKit
 
 include $(THEOS_MAKE_PATH)/bundle.mk
 

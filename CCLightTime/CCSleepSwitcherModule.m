@@ -306,11 +306,23 @@ static UIImage *STFallbackGlyph(void) {
 
 static UIViewController *STTopViewController(void) {
     UIWindow *best = nil;
-    for (UIWindow *window in [UIApplication sharedApplication].windows) {
-        if (window.isHidden || window.alpha <= 0.01) continue;
+    UIWindowScene *activeScene = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *candidate = (UIWindowScene *)scene;
+        if (candidate.activationState == UISceneActivationStateForegroundActive) {
+            activeScene = candidate;
+            break;
+        }
+        if (!activeScene && candidate.activationState == UISceneActivationStateForegroundInactive) {
+            activeScene = candidate;
+        }
+    }
+    for (UIWindow *window in activeScene.windows) {
+        if (window.isHidden || window.alpha <= 0.01 || window.windowLevel >= UIWindowLevelAlert) continue;
         if (!best || window.windowLevel > best.windowLevel) best = window;
     }
-    if (!best) best = [UIApplication sharedApplication].keyWindow;
+    if (!best) return nil;
     UIViewController *controller = best.rootViewController;
     while (controller.presentedViewController) controller = controller.presentedViewController;
     return controller;
