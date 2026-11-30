@@ -1,0 +1,9 @@
+Package: com.netskao.batterycycletime
+Name: 电池周期亮屏统计
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: 在电池页面切换查看上次充电后的屏幕亮屏/熄屏时间
+Maintainer: Huayuarc
+Author: NetSkao
+Section: Tweaks
+Depends: mobilesubstrate, firmware (>= 15.0)

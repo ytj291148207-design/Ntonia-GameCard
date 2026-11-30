@@ -1,0 +1,64 @@
+name: Build BatteryCycleTime DEBs
+on:
+  push:
+    branches: [battery-cycle-time]
+    paths:
+      - 'BatteryCycleTime/**'
+      - '.github/workflows/batterycycletime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      THEOS: /Users/runner/theos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Theos
+        run: |
+          if [ ! -f "$HOME/theos/makefiles/common.mk" ]; then
+            git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          fi
+          echo "$HOME/theos/bin" >> "$GITHUB_PATH"
+      - name: Install ldid and packaging tools
+        run: |
+          if [ ! -x "$HOME/theos/bin/ldid" ]; then
+            mkdir -p "$HOME/theos/bin"
+            if [ "$(uname -m)" = arm64 ]; then A=ldid_macosx_arm64; else A=ldid_macosx_x86_64; fi
+            curl -fsSL --retry 3 "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/$A" -o "$HOME/theos/bin/ldid"
+            chmod +x "$HOME/theos/bin/ldid"
+          fi
+          brew install dpkg xz || true
+      - name: Fetch iOS 16.5 SDK
+        run: |
+          mkdir -p "$HOME/theos/sdks"
+          cd "$HOME/theos/sdks"
+          if [ ! -d iPhoneOS16.5.sdk ]; then
+            URL="https://github.com/theos/sdks/releases/download/master/iPhoneOS16.5.sdk.tar.xz"
+            curl -fL --retry 3 "$URL" -o sdk.tar.xz
+            tar -xf sdk.tar.xz
+          fi
+          ls -d *.sdk
+      - name: Build Rootless package
+        run: |
+          set -euo pipefail
+          make -C BatteryCycleTime clean || true
+          make -C BatteryCycleTime package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 DEBUG=0
+          mkdir -p dist/batterycycletime
+          cp BatteryCycleTime/packages/*.deb dist/batterycycletime/BatteryCycleTime_rootless.deb
+          dpkg-deb -I dist/batterycycletime/BatteryCycleTime_rootless.deb
+          dpkg-deb -c dist/batterycycletime/BatteryCycleTime_rootless.deb
+      - name: Build RootHide package
+        run: |
+          set -euo pipefail
+          chmod +x BatteryCycleTime/build-roothide.sh
+          BatteryCycleTime/build-roothide.sh dist/batterycycletime/BatteryCycleTime_rootless.deb dist/batterycycletime/BatteryCycleTime_roothide.deb
+          shasum -a 256 dist/batterycycletime/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BatteryCycleTime-rootless-roothide
+          path: dist/batterycycletime/*.deb
+          if-no-files-found: error
+          retention-days: 30
