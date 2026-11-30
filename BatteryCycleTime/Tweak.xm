@@ -234,6 +234,30 @@ static void BCToggleMode(void) {
 - (void)buttonTapped:(UIButton *)button { BCToggleMode(); }
 @end
 static BCTapTarget *gTapTarget;
+static void BCAttachTapOverlay(UILabel *title, UILabel *value) {
+    if (!title || !title.superview) return;
+    UIView *host = title.superview;
+    if (value && value.window == title.window) {
+        for (UIView *ancestor = title.superview; ancestor; ancestor = ancestor.superview) {
+            if (value == ancestor || [value isDescendantOfView:ancestor]) { host = ancestor; break; }
+        }
+    }
+    gTapTarget = gTapTarget ?: [BCTapTarget new];
+    UIButton *overlay = objc_getAssociatedObject(title, BCTapOverlayKey);
+    if (!overlay || overlay.superview != host) {
+        [overlay removeFromSuperview];
+        overlay = [UIButton buttonWithType:UIButtonTypeCustom];
+        overlay.backgroundColor = UIColor.clearColor;
+        overlay.accessibilityLabel = @"切换屏幕亮灭统计（轻点屏幕打开/关闭标题或时长）";
+        [overlay addTarget:gTapTarget action:@selector(buttonTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [host addSubview:overlay];
+        objc_setAssociatedObject(title, BCTapOverlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect frame = [title convertRect:title.bounds toView:host];
+    if (value && value.window == title.window) frame = CGRectUnion(frame, [value convertRect:value.bounds toView:host]);
+    overlay.frame = CGRectInset(frame, -18.0, -12.0);
+    overlay.hidden = NO;
+}
 static UILabel *BCNearestValue(UILabel *title, NSArray<UILabel *> *labels) {
     CGRect tr = [title convertRect:title.bounds toView:title.window];
     UILabel *best = nil;
@@ -254,23 +278,17 @@ static void BCScanVisibleWindows(void) {
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     if (now - gLastPageScan < 0.8) return;
     gLastPageScan = now;
-    UIWindow *key = nil;
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            if (![scene isKindOfClass:[UIWindowScene class]] || scene.activationState != UISceneActivationStateForegroundActive) continue;
             for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-                if (!window.hidden && window.alpha > 0.01 && window.rootViewController && (!key || window.isKeyWindow)) {
-                    key = window;
-                    if (window.isKeyWindow) break;
-                }
+                if (!window.hidden && window.alpha > 0.01 && window.rootViewController) BCRefreshBatteryPage(window.rootViewController.view);
             }
         }
     }
-    if (key.rootViewController) BCRefreshBatteryPage(key.rootViewController.view);
 }
 static void BCRefreshBatteryPage(UIView *root) {
     if (!root || !root.window) return;
-    BCRememberPageRoot(root);
     NSArray<UILabel *> *labels = BCCollectLabels(root);
     if (!gState) gState = BCReadState();
     UILabel *onTitle = nil, *offTitle = nil;
@@ -282,6 +300,7 @@ static void BCRefreshBatteryPage(UIView *root) {
     // The row labels themselves are the most reliable page marker. Some iOS
     // builds do not expose the chart caption as a UILabel at all.
     if (!onTitle || !offTitle) return;
+    BCRememberPageRoot(root);
     NSArray<UILabel *> *titles = @[onTitle ?: (id)[NSNull null], offTitle ?: (id)[NSNull null]];
     for (NSUInteger i = 0; i < 2; i++) {
         id item = titles[i];
@@ -300,23 +319,9 @@ static void BCRefreshBatteryPage(UIView *root) {
         if (![visibleTitle isEqualToString:wantedTitle]) title.text = wantedTitle;
         UILabel *value = BCNearestValue(title, labels);
         if (!value) continue;
-        if (!objc_getAssociatedObject(value, BCNativeTextKey)) objc_setAssociatedObject(value, BCNativeTextKey, value.text ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        gTapTarget = gTapTarget ?: [BCTapTarget new];
-        UIView *host = value.superview;
-        if (host && !objc_getAssociatedObject(value, BCTapOverlayKey)) {
-            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-            button.backgroundColor = UIColor.clearColor;
-            button.accessibilityLabel = @"切换上次充电后亮屏统计";
-            [button addTarget:gTapTarget action:@selector(buttonTapped:) forControlEvents:UIControlEventTouchUpInside];
-            [host addSubview:button];
-            objc_setAssociatedObject(value, BCTapOverlayKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        UIButton *overlay = objc_getAssociatedObject(value, BCTapOverlayKey);
-        if (overlay && overlay.superview == host) {
-            CGRect frame = [value convertRect:value.bounds toView:host];
-            overlay.frame = CGRectInset(frame, -12.0, -8.0);
-            overlay.hidden = NO;
-        }
+        if (!objc_getAssociatedObject(value, BCNativeTextKey)) objc_setAssociatedObject(value, BCNativeTextKey, BCLabelText(value), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSString *nativeValue = objc_getAssociatedObject(value, BCNativeTextKey);
+        BCAttachTapOverlay(title, value);
         if (BCShowCycle()) {
             NSString *key = i == 0 ? @"screenOnSeconds" : @"screenOffSeconds";
             NSTimeInterval seconds = BCNumber(key);
@@ -330,7 +335,7 @@ static void BCRefreshBatteryPage(UIView *root) {
             else if (!BCFlag(@"hasStarted")) value.text = @"待100%充满";
             else value.text = @"待拔线开始";
         } else {
-            value.text = objc_getAssociatedObject(value, BCNativeTextKey) ?: @"—";
+            value.text = nativeValue ?: @"—";
         }
     }
 }
@@ -342,6 +347,16 @@ static void BCRefreshBatteryPage(UIView *root) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         BCRefreshBatteryPage(self.view);
     });
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{ BCRefreshBatteryPage(self.view); });
+}
+%end
+%hook UITableView
+- (void)layoutSubviews {
+    %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{ BCScanVisibleWindows(); });
 }
 %end
 %end
