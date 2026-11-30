@@ -63,30 +63,35 @@ static NSString *const PGFluidShaderSource =
     "    float2 d = abs(p - float2(w * 0.5f, trackY)) - (halfSize - radius);\n"
     "    float sd = length(max(d, 0.0f)) + min(max(d.x, d.y), 0.0f) - radius;\n"
     "    float trackMask = 1.0f - smoothstep(-0.6f, 0.6f, sd);\n"
-    "    float n1 = pgFbm(float2(p.x * 0.026f - u.time * 0.85f, (p.y - trackY) * 0.55f + u.time * 0.18f));\n"
-    "    float n2 = pgFbm(float2(p.x * 0.062f - u.time * 1.65f, (p.y - trackY) * 1.05f - u.time * 0.30f));\n"
-    "    float flow = clamp(n1 * 0.62f + n2 * 0.55f, 0.0f, 1.0f);\n"
-    "    float band = pow(0.5f + 0.5f * sin(p.x * 0.05f - u.time * 3.6f + flow * 6.0f), 3.0f);\n"
+    "    // 两层低频噪声做平流：速度慢、方向一致，看起来像液体在慢慢涌，\n"
+    "    // 之前的高频 + 大速度会让填充区闪烁、碎裂，不像流体。\n"
+    "    float n1 = pgFbm(float2(p.x * 0.020f - u.time * 0.34f, (p.y - trackY) * 0.42f + u.time * 0.07f));\n"
+    "    float n2 = pgFbm(float2(p.x * 0.048f - u.time * 0.62f, (p.y - trackY) * 0.85f - u.time * 0.13f));\n"
+    "    float flow = smoothstep(0.16f, 0.92f, n1 * 0.66f + n2 * 0.46f);\n"
+    "    // 柔和的流动高光：慢速正弦 × 平滑窗口，不再用 pow(...,3) 那种硬带状。\n"
+    "    float band = 0.5f + 0.5f * sin(p.x * 0.030f - u.time * 1.55f + flow * 4.2f);\n"
+    "    band = smoothstep(0.34f, 1.0f, band);\n"
     "    float3 deep = u.deepColor.rgb;\n"
     "    float3 aqua = u.aquaColor.rgb;\n"
     "    float3 white = float3(1.0f);\n"
-    "    float3 fill = mix(deep, aqua, smoothstep(0.10f, 0.78f, flow));\n"
-    "    fill = mix(fill, white, smoothstep(0.82f, 1.0f, flow * 0.72f + band * 0.30f) * 0.42f);\n"
+    "    float3 fill = mix(deep, aqua, flow);\n"
+    "    fill = mix(fill, white, band * 0.20f);\n"
     "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
-    "    float edge = progress * w + (flow - 0.5f) * 3.0f;\n"
-    "    float fillMask = (1.0f - smoothstep(edge - 1.0f, edge + 1.0f, p.x)) * step(0.0005f, progress);\n"
-    "    float3 color = float3(0.92f) * 0.22f;\n"
-    "    float alpha = 0.22f * trackMask;\n"
+    "    float edge = progress * w + (flow - 0.5f) * 1.8f;\n"
+    "    float fillMask = (1.0f - smoothstep(edge - 1.6f, edge + 1.6f, p.x)) * step(0.0005f, progress);\n"
+    "    float3 color = float3(0.92f) * 0.20f;\n"
+    "    float alpha = 0.20f * trackMask;\n"
     "    float fa = fillMask * trackMask;\n"
     "    color = mix(color, fill, fa);\n"
     "    alpha = mix(alpha, 1.0f, fa);\n"
-    "    color += white * band * fa * 0.40f;\n"
-    "    float knobR = min(h * 0.42f, trackH * 2.2f);\n"
+    "    color += white * band * fa * 0.16f;\n"
+    "    // 把手：半透明玻璃圆点（不遮住底下的流体），边缘柔和过渡。\n"
+    "    float knobR = min(h * 0.40f, trackH * 1.95f);\n"
     "    float2 knobP = float2(clamp(progress * w, knobR, max(knobR, w - knobR)), trackY);\n"
     "    float knobD = length(p - knobP) - knobR;\n"
-    "    float knob = (1.0f - smoothstep(-0.7f, 0.7f, knobD)) * step(0.0005f, progress);\n"
-    "    color = mix(color, white, knob);\n"
-    "    alpha = mix(alpha, 1.0f, knob);\n"
+    "    float knob = (1.0f - smoothstep(-1.7f, 1.5f, knobD)) * step(0.0005f, progress);\n"
+    "    color = mix(color, white, knob * 0.66f);\n"
+    "    alpha = mix(alpha, 0.58f, knob);\n"
     "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
     "    return float4(clamp(color, 0.0f, 1.0f) * alpha, alpha);\n"
     "}\n";
@@ -340,9 +345,9 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _sparkLayer.mask = _sparkMask;
     [_trackContainer addSublayer:_sparkLayer];
 
-    // 把手：纯白实心圆点，不带任何外发光/投影（用户要求去掉流体周围的虚影）。
+    // 把手：半透明白色圆点（能透出底下的流体），不带任何外发光/投影。
     _thumbLayer = [CALayer layer];
-    _thumbLayer.backgroundColor = UIColor.whiteColor.CGColor;
+    _thumbLayer.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.62].CGColor;
     _thumbLayer.shadowOpacity = 0.0;
     [self.layer addSublayer:_thumbLayer];
 

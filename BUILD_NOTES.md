@@ -323,3 +323,10 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **修复「点击切换按钮后整页空白」**：根因是 `pgReloadSpecifiers` 调了 `-reloadSpecifiers`，它会清空/重建 specifier 数组，而我们的数组是 `viewDidLoad` 里显式从 Root.plist 加载的，清掉之后不会再加载 → 表格变空。现在改成只调 `[table reloadData]` 重绘（数组完全不动），`reloadSpecifiers` 仅在 table 还没建立时兜底。「恢复默认设置」也改走同一路径。
 - **砍掉「卡片位置」切换**：按钮没用还容易让卡片跑偏。`Root.plist` 里对应项、控制器里的 `toggleEdgeSnap` / `edgeSnapButtonTitle` 全部删除；`Tweak.xm` 三处布局分支（面板、浮层、旋转）里的 `edgeSnap` 判断一并移除，卡片**始终水平居中**。
 - **设置页滑块标签重新实现**：不再按 cell 类名（`PSSliderCell`）判断——不同系统上实际类名/层级不同，之前整个跳过。现在直接遍历 `contentView` 找 `UISlider`，命中即自绘左侧名称标签并把滑块右移；specifier 取不到时再用 `specifierAtIndexPath:` 兜底。
+
+## 1.1-97（2026-11-30）
+- **设置页滑块文字与轨道重合**：根因是 `PSSliderCell` 的 `UISlider` 藏在内部容器里，之前只在 `contentView` 的第一层找，拿到 nil → 自绘的左侧标签没有把滑块推开，正压在轨道上。现在递归查找 UISlider，并改成**两行式**：名称固定在左上角（13pt Semibold），滑块与右侧数值用 `transform` 整体下移 —— transform 不会被系统的 `layoutSubviews` 还原，位置稳定；每个滑块行高 64（Root.plist `height`）。
+- **点击切换后文字不变**：Root.plist 里按钮写的是 `action` 字符串，`buttonAction` 可能为空 → 标题刷新循环直接 `continue`。现在两条路都取（buttonAction / action 字符串）；`viewDidLoad` 里还会把 `action` 补写成 selector（点了没反应的情况一起修）；`reloadData` 后再把可见 cell 的文字直接压一遍。
+- **媒体卡状态行上移、专辑放大**：状态行 y 8→5（媒体卡与控制卡同步），状态行到封面的间距 7→4，封面 42→56pt（受剩余高度约束）；展开态封面 60→72pt。
+- **进度条流体更自然**：噪声频率与速度整体降下来（0.026/0.85 → 0.020/0.34），两层噪声用 smoothstep 平滑混合，去掉 `pow(...,3)` 的硬带状高光，进度边缘过渡 1pt→1.6pt；把手改成**半透明玻璃圆点**（alpha 0.58，边缘柔和），CA 回退版同步改成 62% 白色。
+- **改名 + 图标**：`Name` / 设置页标题 / 分组标题统一为「Ntonia-游戏便捷信息卡片」；`icon:` 换成本仓库 `icon/NtoniaGameCard.png`（蓝青玻璃卡片：状态行四图标 + 圆形专辑 + 流体进度条，一眼是"游戏内信息卡"）。

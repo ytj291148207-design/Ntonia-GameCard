@@ -815,7 +815,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (self.cardMode == PGCardModeControls) {
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
-        CGFloat statusY = 8.0 * scale;
+        CGFloat statusY = 5.0 * scale;
         CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
@@ -864,7 +864,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (self.compactMode) {
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
-        CGFloat statusY = 8.0 * scale;
+        // 状态行整体上移（8 → 5），给下面的专辑封面让出高度。
+        CGFloat statusY = 5.0 * scale;
         CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
@@ -887,8 +888,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.lyricsLabel.hidden = YES;
 
         // Row two: centered album artwork and track/artist information.
-        CGFloat albumY = statusY + statusH + 7.0 * scale;
-        CGFloat art = MIN(42.0 * scale, height - albumY - 12.0 * scale);
+        CGFloat albumY = statusY + statusH + 4.0 * scale;
+        // 专辑封面放大：上限 42 → 56，实际取"剩余高度"与上限中较小者，卡片矮时自动收。
+        CGFloat art = MAX(0.0, MIN(56.0 * scale, height - albumY - 8.0 * scale));
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
         CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
         CGFloat albumGroupW = art + 10.0 * scale + albumTextW;
@@ -1024,7 +1026,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat mediaTop = top + statusHeight + 5.0 * scale;
     CGFloat mediaBottom = self.isExpanded ? CGRectGetMinY(self.previousButton.frame) - 4.0 * scale : height - 8.0 * scale;
     CGFloat mediaHeight = MAX(0.0, mediaBottom - mediaTop);
-    CGFloat artSize = MIN(60.0 * scale, MAX(36.0 * scale, mediaHeight - 2.0 * scale));
+    CGFloat artSize = MIN(72.0 * scale, MAX(36.0 * scale, mediaHeight - 2.0 * scale));
     CGFloat artY = mediaTop + MAX(0.0, (mediaHeight - artSize) / 2.0);
     self.artworkView.frame = CGRectMake(pad, artY, artSize, artSize);
     self.artworkView.layer.cornerRadius = artSize * 0.5;

@@ -134,7 +134,23 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
     PGAppendSettingsLog([NSString stringWithFormat:@"viewDidLoad：specifier 数量 %lu",
                          (unsigned long)loaded.count]);
+    [self pgWireButtonActions];
     [self pgRefreshDynamicTitles];
+}
+
+/// 兜底：Root.plist 里按钮只写了 `action` 字符串，部分系统的 Preferences 不会把它
+/// 转成 buttonAction（点了没反应／标题不变）。这里逐个补上 selector。
+- (void)pgWireButtonActions {
+    NSArray *all = [super specifiers];
+    if (all.count == 0) all = [self specifiers];
+    for (PSSpecifier *specifier in all) {
+        if (![specifier isKindOfClass:PSSpecifier.class]) continue;
+        if (specifier.buttonAction) continue;
+        id raw = [specifier propertyForKey:@"action"];
+        if (![raw isKindOfClass:NSString.class] || ![raw length]) continue;
+        SEL selector = NSSelectorFromString(raw);
+        if (selector && [self respondsToSelector:selector]) specifier.buttonAction = selector;
+    }
 }
 
 /// 刷新会随状态变化的按钮标题（圆角模式 / 质感 / 位置 / 颜色）。
@@ -144,9 +160,18 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (all.count == 0) all = [self specifiers];
     for (PSSpecifier *specifier in all) {
         if (![specifier isKindOfClass:PSSpecifier.class]) continue;
+        // Root.plist 里写的是 action 字符串，Preferences 加载后 buttonAction 不一定被填上，
+        // 所以两条路都取（之前只读 buttonAction → nil → 点了切换标题却不变）。
+        NSString *name = nil;
         SEL action = specifier.buttonAction;
-        if (!action) continue;
-        NSString *name = NSStringFromSelector(action);
+        if (action) name = NSStringFromSelector(action);
+        if (!name.length) {
+            id raw = [specifier propertyForKey:@"action"];
+            if ([raw isKindOfClass:NSString.class]) name = raw;
+            else if ([raw isKindOfClass:NSValue.class]) name = NSStringFromSelector([raw pointerValue]);
+        }
+        if (!name.length) continue;
+        (void)action;
         NSString *title = nil;
         if ([name isEqualToString:@"cycleCornerStyle"]) title = [self cornerStyleButtonTitle];
         else if ([name isEqualToString:@"chooseBackgroundColor"]) title = [self backgroundButtonTitle];
@@ -164,10 +189,24 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 只用 reloadData 重绘：-reloadSpecifiers 会重建/清空 specifier 数组，
     // 而我们的数组是 viewDidLoad 里显式加载的，清掉之后不会再加载 → 整页空白。
     UITableView *table = self.table ?: self.tableView;
-    if (table) {
-        [table reloadData];
-    } else {
+    if (!table) {
         [self reloadSpecifiers];
+        return;
+    }
+    [table reloadData];
+    // reloadData 之后再把可见的按钮 cell 文字直接压一遍：
+    // 部分系统上 PSButtonCell 是复用的缓存 cell，刷新时不会重新读 specifier.name。
+    for (UITableViewCell *cell in table.visibleCells) {
+        if (![cell isKindOfClass:PSTableCell.class]) continue;
+        PSSpecifier *specifier = ((PSTableCell *)cell).specifier;
+        NSString *name = specifier.name;
+        if (!name.length) continue;
+        if (cell.textLabel) cell.textLabel.text = name;
+        UILabel *titleLabel = nil;
+        if ([cell isKindOfClass:PSTableCell.class]) {
+            @try { titleLabel = ((PSTableCell *)cell).titleLabel; } @catch (__unused NSException *exception) { titleLabel = nil; }
+        }
+        if (titleLabel) titleLabel.text = name;
     }
 }
 
@@ -175,7 +214,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
     NSMutableArray *items = [NSMutableArray array];
 
-    PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏卡片"];
+    PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏便捷信息卡片"];
     [main setProperty:@"下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度/音量）之间切换。"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
@@ -208,7 +247,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"Ntonia-游戏卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
+    [footer setProperty:@"Ntonia-游戏便捷信息卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
     [items addObject:footer];
     _pgCachedSpecifiers = items;
     return _pgCachedSpecifiers;
@@ -292,14 +331,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
     if (![cellSpecifier isKindOfClass:PSSpecifier.class]) return;
 
-    // 滑块：直接找 UISlider，不依赖 cell 类名 —— 不同系统上 PSSliderCell 的
-    // 实际类名和视图层级都不一样，按类名判断会整个跳过。
-    UISlider *slider = nil;
-    for (UIView *subview in cell.contentView.subviews) {
-        if ([subview isKindOfClass:UISlider.class]) { slider = (UISlider *)subview; break; }
-    }
-    if (slider) {
-        [self pgDecorateSliderCell:cell specifier:cellSpecifier slider:slider];
+    // 滑块：递归找 UISlider，不依赖 cell 类名 —— 不同系统上 PSSliderCell 的
+    // 实际类名和视图层级都不一样，之前只看一层 subview，找到的是 nil，
+    // 于是自绘的名称标签就正好压在轨道上（用户看到的重合）。
+    if ([self pgFindSliderInView:cell.contentView]) {
+        [self pgDecorateSliderCell:cell specifier:cellSpecifier];
         return;
     }
 
@@ -317,10 +353,23 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
 }
 
-/// 给系统 PSSliderCell 在**左侧**补上名称。
-/// PSSliderCell 在部分系统上只画滑块、不渲染 label，用户分不清哪条对应哪一项，
-/// 所以这里自绘一个左侧标签并把滑块整体右移，位置不依赖系统内部布局。
-- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier slider:(UISlider *)slider {
+/// 在视图树里递归找 UISlider（PSSliderCell 内部层级各系统都不一样）。
+- (UISlider *)pgFindSliderInView:(UIView *)view {
+    if (!view) return nil;
+    for (UIView *subview in view.subviews) {
+        if ([subview isKindOfClass:UISlider.class]) return (UISlider *)subview;
+        UISlider *found = [self pgFindSliderInView:subview];
+        if (found) return found;
+    }
+    return nil;
+}
+
+/// 给幻灯片行改成两行式：**名称在上、滑块在下**。
+/// 之前把名称塞在轨道左侧、再硬改 slider.frame，系统下一次 layoutSubviews 就把
+/// frame 还原，文字正好压在轨道上当"重影"。改成上下两行后横竖都不冲突：
+/// 名称固定在左上角，滑块（以及右侧数值）用 transform 整体下移 —— transform 不会
+/// 被系统的 layoutSubviews 覆盖，所以位置稳定。
+- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier {
     NSString *title = specifier.name;
     if (!title.length) return;
 
@@ -345,29 +394,29 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         [cell.contentView addSubview:nameLabel];
     }
     nameLabel.text = title;
-    [nameLabel sizeToFit];
+    nameLabel.hidden = NO;
+    [cell.contentView bringSubviewToFront:nameLabel];
 
-    // 布局两遍：系统可能在自己的 layoutSubviews 里重置滑块 frame，
-    // 下一次 runloop 再压一次，保证左侧标签有位置。
     __weak UITableViewCell *weakCell = cell;
-    __weak UISlider *weakSlider = slider;
     void (^layout)(void) = ^{
         UITableViewCell *strongCell = weakCell;
-        UISlider *strongSlider = weakSlider;
         UILabel *label = [strongCell.contentView viewWithTag:0x9E71];
         if (!strongCell || !label) return;
-        CGRect bounds = strongCell.contentView.bounds;
-        CGFloat rowHeight = MAX(44.0, CGRectGetHeight(bounds));
-        CGFloat labelWidth = MIN(92.0, MAX(56.0, label.bounds.size.width + 2.0));
-        label.frame = CGRectMake(16.0, floor((rowHeight - 17.0) * 0.5), labelWidth, 17.0);
-        if (!strongSlider) return;
-        CGFloat left = CGRectGetMaxX(label.frame) + 10.0;
-        CGRect frame = strongSlider.frame;
-        if (CGRectGetMinX(frame) < left - 0.5) {
-            frame.origin.x = left;
-            // 右侧留 44pt 给系统画的数值，避免和数值标签叠在一起。
-            frame.size.width = MAX(80.0, CGRectGetWidth(bounds) - left - 44.0);
-            strongSlider.frame = frame;
+        CGFloat rowHeight = CGRectGetHeight(strongCell.contentView.bounds);
+        if (rowHeight < 20.0) rowHeight = CGRectGetHeight(strongCell.bounds);
+        if (rowHeight < 20.0) rowHeight = 64.0;
+
+        label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        CGFloat labelHeight = 18.0;
+        label.frame = CGRectMake(16.0, 9.0, MAX(40.0, CGRectGetWidth(strongCell.contentView.bounds) - 32.0), labelHeight);
+
+        // 两行布局：内容整体下移，让滑块落在名称下方的剩余空间里居中。
+        CGFloat labelBottom = 9.0 + labelHeight;
+        CGFloat sliderCenter = labelBottom + MAX(16.0, (rowHeight - labelBottom) * 0.5);
+        CGFloat dy = MAX(0.0, MIN(rowHeight - 20.0, sliderCenter - rowHeight * 0.5));
+        for (UIView *subview in strongCell.contentView.subviews) {
+            if (subview.tag == 0x9E71) continue;
+            subview.transform = CGAffineTransformMakeTranslation(0.0, dy);
         }
     };
     layout();

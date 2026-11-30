@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
 	<key>title</key>
-	<string>Ntonia-游戏卡片</string>
+	<string>Ntonia-游戏便捷信息卡片</string>
 	<key>items</key>
 	<array>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>Ntonia-游戏卡片</string>
+			<string>Ntonia-游戏便捷信息卡片</string>
 			<key>footerText</key>
 			<string>下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度 / 音量）之间切换，双指长按在卡片下方弹出快速调节面板。</string>
 		</dict>
@@ -52,6 +52,8 @@
 			<real>900</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -74,6 +76,8 @@
 			<real>2.0</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -103,6 +107,8 @@
 			<real>50</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -125,6 +131,8 @@
 			<real>1.0</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -154,6 +162,8 @@
 			<real>1.0</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -176,6 +186,8 @@
 			<real>1.0</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -198,6 +210,8 @@
 			<real>160</real>
 			<key>showValue</key>
 			<true/>
+			<key>height</key>
+			<integer>64</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -270,7 +284,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Ntonia-游戏卡片 · 顶部单卡播放器</string>
+			<string>Ntonia-游戏便捷信息卡片 · 顶部单卡播放器</string>
 		</dict>
 	</array>
 </dict>
