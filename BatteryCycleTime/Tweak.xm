@@ -260,6 +260,9 @@ static void BCRefreshBatteryPage(UIView *root) {
         id item = titles[i];
         if (item == [NSNull null]) continue;
         UILabel *title = item;
+        if (!objc_getAssociatedObject(title, BCNativeTitleKey)) objc_setAssociatedObject(title, BCNativeTitleKey, title.text ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSString *baseTitle = objc_getAssociatedObject(title, BCNativeTitleKey) ?: title.text ?: @"";
+        title.text = BCShowCycle() ? [baseTitle stringByAppendingString:@"（上次充电）"] : baseTitle;
         UILabel *value = BCNearestValue(title, labels);
         if (!value) continue;
         if (!objc_getAssociatedObject(value, BCNativeTextKey)) objc_setAssociatedObject(value, BCNativeTextKey, value.text ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
