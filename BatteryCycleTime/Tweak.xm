@@ -266,7 +266,6 @@ static void BCScanVisibleWindows(void) {
             }
         }
     }
-    if (!key) key = UIApplication.sharedApplication.keyWindow;
     if (key.rootViewController) BCRefreshBatteryPage(key.rootViewController.view);
 }
 static void BCRefreshBatteryPage(UIView *root) {
