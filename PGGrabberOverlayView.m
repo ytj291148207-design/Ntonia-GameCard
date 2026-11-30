@@ -1418,29 +1418,37 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGQuickPanel *panel = self.quickPanel;
     UIView *host = panel.superview;
     if (!panel || !host) return;
-    if (CGRectGetWidth(host.bounds) < 2.0 || CGRectGetHeight(host.bounds) < 2.0) return;
 
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    // 卡片在宿主坐标里的视觉矩形（考虑了卡片自身的旋转）。
-    CGRect cardRect = [host convertRect:self.bounds fromView:self];
-    if (CGRectGetWidth(cardRect) < 2.0 || CGRectGetHeight(cardRect) < 2.0) return;
+    CGSize cardSize = self.bounds.size;
+    if (cardSize.width < 2.0 || cardSize.height < 2.0) return;
 
     CGFloat hostW = CGRectGetWidth(host.bounds);
-    CGFloat hostH = CGRectGetHeight(host.bounds);
-    CGFloat sideGap = 8.0;
-    CGFloat width = MIN(500.0, MAX(240.0, hostW - sideGap * 2.0));
+    CGFloat width = MIN(500.0, MAX(240.0, hostW - 16.0));
     CGFloat height = [panel preferredHeightForWidth:width];
 
-    CGFloat x = floor(CGRectGetMidX(cardRect) - width * 0.5);
-    x = MAX(sideGap, MIN(x, hostW - width - sideGap));
-    CGFloat top = CGRectGetMaxY(cardRect) + 8.0;
-    // 下方空间不够时先压缩高度（面板内部可滚动），再退化成贴底，
-    // 保证面板整块留在屏幕里、且尽量不和卡片重叠。
-    CGFloat available = hostH - sideGap - top;
-    if (height > available && available > 0.0) height = MAX(60.0, available);
-    if (top + height > hostH - sideGap) top = MAX(sideGap, hostH - sideGap - height);
-    panel.transform = CGAffineTransformIdentity;
-    panel.frame = CGRectMake(x, top, width, height);
+    // 垂直方向按"卡片自己的坐标"算：卡片内容是正的，所以卡片本地 +y 就是
+    // 玩家看到的下方。面板套用和卡片完全相同的 transform，方向必然一致
+    // （横屏时卡片带 90° 旋转，面板不跟着转就会变成竖排躺倒）。
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGFloat visualHeight = MIN(screen.width, screen.height);
+    CGFloat maxHeight = MAX(90.0, visualHeight - cardSize.height - 16.0);
+    height = MIN(height, maxHeight);
+
+    CGFloat gap = 8.0;
+    CGPoint center = [host convertPoint:CGPointMake(CGRectGetMidX(self.bounds),
+                                                    CGRectGetMaxY(self.bounds) + gap + height * 0.5)
+                               fromView:self];
+    // 宿主没有被旋转时（横屏 window 本身就是横的），还能再做一次边界收敛。
+    if (CGAffineTransformIsIdentity(host.transform) && CGAffineTransformIsIdentity(self.transform)) {
+        CGFloat hostH = CGRectGetHeight(host.bounds);
+        if (CGRectGetHeight(host.bounds) > 2.0 && center.y + height * 0.5 > hostH - 8.0) {
+            center.y = MAX(8.0 + height * 0.5, hostH - 8.0 - height * 0.5);
+        }
+    }
+    panel.transform = self.transform;
+    panel.bounds = CGRectMake(0.0, 0.0, width, height);
+    panel.center = center;
     panel.layer.cornerRadius = 14.0 * scale;
     [panel setNeedsLayout];
 }

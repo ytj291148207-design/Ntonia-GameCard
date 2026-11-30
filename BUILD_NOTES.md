@@ -300,5 +300,5 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 
 ## 1.1-92（2026-11-30）
 - **修复设置页空白**（1.1-91 去掉 ivar 访问后的副作用）：重写 `specifiers` getter 时父类内部走的是 ivar，不经过 getter，所以列表被当成空的。现在三路兜底：① 重写 `loadSpecifiersFromPlistName:target:`（标准扩展点）；② 重写 `specifiers` getter 并通过 `[super setSpecifiers:]` 回写父类缓存（不碰 ivar 符号）；③ `viewDidLoad` 里若仍为空则 `setSpecifiers:` + `reloadSpecifiers`。并把 specifier 数量写进 `/var/mobile/Media/PerfectGrabber-settings.log`，万一还空白可据此定位。
-- **修复快速调节面板方向错乱**（横屏时滑块竖排、整块跑到卡片右边、文字竖写）：面板现在挂到"没有 transform 的那一层"宿主上，位置用卡片在宿主坐标里的包围盒计算（自动兼容卡片 90° 旋转），面板固定 **500pt 宽**、与卡片同一条中轴线、紧贴卡片下沿；下方空间不足时先压缩高度（面板内部可滚动）再退化为贴底，保证整块留在屏幕内。
+- **修复快速调节面板方向错乱**（横屏时滑块竖排、整块跑到卡片右边、文字竖写）：根因是卡片在横屏时自己带 90° transform 来抵消窗口方向，而面板以 identity 挂上去就躺倒了。现在面板**套用与卡片完全相同的 transform**，位置按卡片的本地坐标（卡片本地 +y = 玩家看到的下方）换算到宿主坐标，固定 **500pt 宽**、与卡片同中线、紧贴卡片下沿；下方空间不足时压缩高度（面板内部可滚动）。
 - 面板出现/消失动画只做淡入淡出，不再改 transform（旧的位移动画会把旋转覆盖掉，导致面板"跳"一下再躺倒）。
