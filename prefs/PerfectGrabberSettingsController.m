@@ -70,7 +70,7 @@ static void PGHandleSettingsException(NSException *exception) {
 static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 @implementation PerfectGrabberSettingsController {
-    NSArray *_pgCachedSpecifiers;
+    NSMutableArray *_pgCachedSpecifiers;
 }
 
 + (void)load {
@@ -107,12 +107,37 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     return specifier;
 }
 
-- (NSArray *)specifiers {
-    // 不直接读写父类的 _specifiers ivar：那个 ivar 的符号名在不同系统上不一定存在，
-    // 以 -undefined dynamic_lookup 链接时会在加载 bundle 阶段绑定失败直接闪退。
+/// 标准扩展点：PSListController 首次取 specifiers 时会调用这里，并把返回值
+/// 缓存进它自己的 ivar。之前直接重写 specifiers getter 是错的——父类内部
+/// （tableView 数据源等）走的是 ivar，不经过 getter，所以列表是空的（设置页空白）。
+- (NSMutableArray *)loadSpecifiersFromPlistName:(NSString *)name target:(PSListController *)target {
+    return [self pgBuildSpecifiers];
+}
+
+- (NSMutableArray *)specifiers {
+    // 三层保障之一：直接重写 getter（历史上这条最可靠），但**通过父类的
+    // setSpecifiers: 回写**，不自己碰 _specifiers ivar 符号——那个符号在
+    // 某些系统的 Preferences 里找不到，dyld 会在加载 bundle 时直接崩。
     if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
-    NSArray *existing = [super specifiers];
-    if (existing.count) { _pgCachedSpecifiers = existing; return existing; }
+    _pgCachedSpecifiers = [self pgBuildSpecifiers];
+    @try { [super setSpecifiers:_pgCachedSpecifiers]; } @catch (__unused NSException *exception) { }
+    return _pgCachedSpecifiers;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    // 兜底：某些系统上 plist 名对不上时父类不会走上面的加载方法，这里再塞一次。
+    NSUInteger count = [self specifiers].count;
+    if (count == 0) {
+        [self setSpecifiers:[self pgBuildSpecifiers]];
+        [self reloadSpecifiers];
+        count = [self specifiers].count;
+    }
+    PGAppendSettingsLog([NSString stringWithFormat:@"viewDidLoad：specifier 数量 %lu", (unsigned long)count]);
+}
+
+- (NSMutableArray *)pgBuildSpecifiers {
+    if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
     NSMutableArray *items = [NSMutableArray array];
 
     PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏卡片"];

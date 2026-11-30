@@ -1347,7 +1347,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 
 - (void)showQuickPanel {
     if (self.quickPanelVisible) return;
-    UIView *host = self.superview;
+    UIView *host = [self pgQuickPanelAnchorHost];
     if (!host) return;
     self.quickPanelVisible = YES;
     if (!self.quickPanel) {
@@ -1362,11 +1362,10 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     self.quickPanel.layer.zPosition = 20.0;
     [host addSubview:self.quickPanel];
     [self pgLayoutQuickPanel];
+    // 只做淡入：面板在横屏时可能带着旋转，位移动画会把 transform 覆盖掉。
     self.quickPanel.alpha = 0.0;
-    self.quickPanel.transform = CGAffineTransformMakeTranslation(0.0, -8.0);
     [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.quickPanel.alpha = 1.0;
-        self.quickPanel.transform = CGAffineTransformIdentity;
     } completion:nil];
     // 面板打开期间禁用卡片拖拽/长按，避免调节时误把卡片拖走。
     _expandPan.enabled = NO;
@@ -1390,7 +1389,6 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGQuickPanel *panel = self.quickPanel;
     [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
         panel.alpha = 0.0;
-        panel.transform = CGAffineTransformMakeTranslation(0.0, -8.0);
     } completion:^(BOOL finished) {
         [panel removeFromSuperview];
         panel.transform = CGAffineTransformIdentity;
@@ -1402,35 +1400,46 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     [self tapHaptic];
 }
 
+/// 面板要挂到"没有旋转"的那一层：卡片在横屏时自身常常带一个 90° transform 来
+/// 抵消窗口方向，如果面板跟着挂在同一层却不带同样的旋转，视觉上就会躺倒
+/// （表现成：滑块竖排、标题竖着写、整块跑到卡片右边）。
+- (UIView *)pgQuickPanelAnchorHost {
+    UIView *rotated = nil;
+    for (UIView *view = self; view.superview; view = view.superview) {
+        if (!CGAffineTransformIsIdentity(view.transform)) rotated = view;
+    }
+    return rotated.superview ?: self.superview;
+}
+
 /// 把面板摆到卡片正下方：
-/// 宽度固定 500pt（屏幕更窄时按屏宽收），水平居中，和媒体卡片同向；
-/// 高度取紧凑需求；下方空间不够时压缩（面板内部可滚动），
-/// 始终保证面板顶边在卡片底边之下——两者不重叠。
+/// 固定 500pt 宽（屏幕更窄时按安全边距收）、水平居中于卡片，视觉方向和卡片一致；
+/// 位置用"卡片在宿主坐标系里的包围盒"来算，卡片带 90° 旋转也能算对。
 - (void)pgLayoutQuickPanel {
     PGQuickPanel *panel = self.quickPanel;
-    UIView *host = self.superview;
-    if (!panel || !host || panel.superview != host) return;
+    UIView *host = panel.superview;
+    if (!panel || !host) return;
+    if (CGRectGetWidth(host.bounds) < 2.0 || CGRectGetHeight(host.bounds) < 2.0) return;
+
+    CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
+    // 卡片在宿主坐标里的视觉矩形（考虑了卡片自身的旋转）。
+    CGRect cardRect = [host convertRect:self.bounds fromView:self];
+    if (CGRectGetWidth(cardRect) < 2.0 || CGRectGetHeight(cardRect) < 2.0) return;
+
     CGFloat hostW = CGRectGetWidth(host.bounds);
     CGFloat hostH = CGRectGetHeight(host.bounds);
-    if (hostW < 2.0 || hostH < 2.0) return;
-    CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGRect cardFrame = self.frame;
     CGFloat sideGap = 8.0;
-    // 固定 500pt，屏幕装不下时贴住安全边距。
-    CGFloat width = MIN(500.0, MAX(160.0, hostW - sideGap * 2.0));
-    // 居中：与媒体卡片同一条中轴线。
-    CGFloat x = floor((hostW - width) * 0.5);
-    CGFloat bottomInset = MAX(host.safeAreaInsets.bottom, 0.0) + 6.0;
-    CGFloat top = CGRectGetMaxY(cardFrame) + 6.0 * scale;
-    CGFloat available = hostH - bottomInset - top;
-    CGFloat desired = [panel preferredHeightForWidth:width];
-    CGFloat height = MAX(0.0, MIN(desired, available));
-    if (available < 120.0) {
-        // 卡片几乎占满屏幕（高度滑到 200%）时下方根本没位置：
-        // 退化成贴底的一条面板，保证还能调，不会整块跑到屏幕外。
-        height = MIN(desired, 160.0 * scale);
-        top = MAX(0.0, hostH - bottomInset - height);
-    }
+    CGFloat width = MIN(500.0, MAX(240.0, hostW - sideGap * 2.0));
+    CGFloat height = [panel preferredHeightForWidth:width];
+
+    CGFloat x = floor(CGRectGetMidX(cardRect) - width * 0.5);
+    x = MAX(sideGap, MIN(x, hostW - width - sideGap));
+    CGFloat top = CGRectGetMaxY(cardRect) + 8.0;
+    // 下方空间不够时先压缩高度（面板内部可滚动），再退化成贴底，
+    // 保证面板整块留在屏幕里、且尽量不和卡片重叠。
+    CGFloat available = hostH - sideGap - top;
+    if (height > available && available > 0.0) height = MAX(60.0, available);
+    if (top + height > hostH - sideGap) top = MAX(sideGap, hostH - sideGap - height);
+    panel.transform = CGAffineTransformIdentity;
     panel.frame = CGRectMake(x, top, width, height);
     panel.layer.cornerRadius = 14.0 * scale;
     [panel setNeedsLayout];

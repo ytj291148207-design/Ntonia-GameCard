@@ -297,3 +297,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **修复亮度调节无效**：新增最底层的 `BKSDisplayBrightnessSet`（BackBoardServices，用 dlopen/dlsym 运行时取），并补上 `SBDisplayBrightnessController` 的多种单例名（sharedInstance / sharedBrightnessController / sharedController）与 `setBrightnessLevel:animated:`；松手后 0.12s / 0.45s 再各下发一次，抵消自动亮度把值拉回；启动时把可用链路写进日志。
 - 新增设置项「**进度条颜色**」（ProgressColor，调色板选择）：流体的 deep / aqua 双色由所选颜色派生，实时生效；选了自定义色后不再自动变色。
 - **去掉流体周围的虚影**：删掉轨道外圈 halo 与把手 glow 两段着色器发光，把手改为纯白实心圆点（CA 回退版本同步去掉 halo 层与投影）。
+
+## 1.1-92（2026-11-30）
+- **修复设置页空白**（1.1-91 去掉 ivar 访问后的副作用）：重写 `specifiers` getter 时父类内部走的是 ivar，不经过 getter，所以列表被当成空的。现在三路兜底：① 重写 `loadSpecifiersFromPlistName:target:`（标准扩展点）；② 重写 `specifiers` getter 并通过 `[super setSpecifiers:]` 回写父类缓存（不碰 ivar 符号）；③ `viewDidLoad` 里若仍为空则 `setSpecifiers:` + `reloadSpecifiers`。并把 specifier 数量写进 `/var/mobile/Media/PerfectGrabber-settings.log`，万一还空白可据此定位。
+- **修复快速调节面板方向错乱**（横屏时滑块竖排、整块跑到卡片右边、文字竖写）：面板现在挂到"没有 transform 的那一层"宿主上，位置用卡片在宿主坐标里的包围盒计算（自动兼容卡片 90° 旋转），面板固定 **500pt 宽**、与卡片同一条中轴线、紧贴卡片下沿；下方空间不足时先压缩高度（面板内部可滚动）再退化为贴底，保证整块留在屏幕内。
+- 面板出现/消失动画只做淡入淡出，不再改 transform（旧的位移动画会把旋转覆盖掉，导致面板"跳"一下再躺倒）。
