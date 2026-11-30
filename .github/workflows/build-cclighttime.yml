@@ -57,14 +57,22 @@ jobs:
           otool -D "$MODULE"
           mkdir -p dist
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.7_RootHide.deb
-          dpkg-deb -f dist/CCLightTime_0.1.7_RootHide.deb Package Version Architecture Depends
+          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.8_RootHide.deb
+          dpkg-deb -f dist/CCLightTime_0.1.8_RootHide.deb Package Version Architecture Depends
+          EXTRACT=$(mktemp -d)
+          dpkg-deb -x dist/CCLightTime_0.1.8_RootHide.deb "$EXTRACT"
+          ICON="$EXTRACT/Library/ControlCenter/Bundles/CCLightTimeModule.bundle/icon@3x.png"
+          SETTINGS_ICON="$EXTRACT/Library/ControlCenter/Bundles/CCLightTimeModule.bundle/SettingsIcon@3x.png"
+          test -s "$ICON"
+          test -s "$SETTINGS_ICON"
+          python3 -c 'import sys; from PIL import Image; im=Image.open(sys.argv[1]); assert im.size == (120, 120) and im.mode == "RGBA"' "$ICON"
+          cmp -s "$ICON" "$SETTINGS_ICON"
           lipo -info "$MODULE"
           otool -arch arm64e -l "$MODULE" | grep 'LC_DYLD_CHAINED_FIXUPS'
-          shasum -a 256 dist/CCLightTime_0.1.7_RootHide.deb
+          shasum -a 256 dist/CCLightTime_0.1.8_RootHide.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: CCLightTime-0.1.7-RootHide
-          path: CCLightTime/dist/CCLightTime_0.1.7_RootHide.deb
+          name: CCLightTime-0.1.8-RootHide
+          path: CCLightTime/dist/CCLightTime_0.1.8_RootHide.deb
           if-no-files-found: error
           retention-days: 30
