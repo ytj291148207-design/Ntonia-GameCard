@@ -3,13 +3,41 @@
 #import <ControlCenterUIKit/CCUIToggleModule.h>
 #import <ControlCenterUIKit/CCUIContentModuleContentViewController-Protocol.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <limits.h>
 #import <dlfcn.h>
+#import <sys/stat.h>
+
+// ---------------------------------------------------------------------------
+// 版本 0.1.9
+// 1. 模块图标：默认使用 Resources/icon@3x.png（120x120，半透明），并支持用户
+//    在固定路径放置同名图片替换，无需改源码。
+// 2. 单击模块 → 展开选择面板（预设档位 + 自定义秒数）；长按不再展开。
+// 3. “设置 → 控制中心”列表（CC 模块库）同样显示该图标。
+// ---------------------------------------------------------------------------
 
 static const NSInteger kNeverTimeout = INT_MAX;
 static const NSInteger kTimeouts[] = {30, 60, 120, 180, 240, 300, -1};
 static NSString * const kTimeoutLabels[] = {@"30秒", @"1分钟", @"2分钟", @"3分钟", @"4分钟", @"5分钟", @"永不"};
+static const NSUInteger kPresetCount = 7;
+
+// 图标文件名固定为 icon@3x.png，尺寸 120x120。
+static NSString * const kIconFileName = @"icon@3x.png";
+// 用户自定义图标路径（推荐）：任何越狱环境都可直接写入，升级插件也不会被覆盖。
+//   /var/mobile/Library/CCLightTime/icon@3x.png
+static NSString * const kUserIconDirectory = @"/var/mobile/Library/CCLightTime";
+// 兜底路径：直接替换已安装 bundle 内的图标。
+static NSString * const kBundleInstallPathRootless = @"/var/jb/Library/ControlCenter/Bundles/CCLightTimeModule.bundle";
+static NSString * const kBundleInstallPathRootful = @"/Library/ControlCenter/Bundles/CCLightTimeModule.bundle";
+
+static BOOL gSTLastWriteSucceeded = YES;
+static BOOL gSTIsApplying = NO;
+
+// ---------------------------------------------------------------------------
+// MARK: - 自动锁定时间（ManagedConfiguration）
+// ---------------------------------------------------------------------------
 
 static id STMCConnection(void) {
     static void *framework = NULL;
@@ -69,9 +97,6 @@ static NSInteger STCurrentTimeout(void) {
     NSInteger seconds = [value integerValue];
     return seconds >= kNeverTimeout ? -1 : seconds;
 }
-
-static BOOL gSTLastWriteSucceeded = YES;
-static BOOL gSTIsApplying = NO;
 
 static BOOL STTimeoutMatches(id value, NSInteger timeout) {
     if (!value) return NO;
@@ -157,17 +182,85 @@ static void STApplyTimeout(NSInteger timeout, void (^completion)(BOOL)) {
     ((void (*)(id, SEL, id, id, id, id))objc_msgSend)(connection, setter, value, feature, nil, finished);
 }
 
-
-static void STSelectTimeout(NSInteger timeout, void (^completion)(BOOL)) {
-    STApplyTimeout(timeout, completion);
-}
-
 static NSString *STLongLabel(NSInteger timeout) {
-    for (NSUInteger i = 0; i < 6; i++) {
-        if (kTimeouts[i] == timeout) return kTimeoutLabels[i];
-    }
-    return timeout == -1 ? @"永不" : [NSString stringWithFormat:@"%ld秒", (long)timeout];
+    if (timeout < 0) return @"永不";
+    if (timeout < 60) return [NSString stringWithFormat:@"%ld秒", (long)timeout];
+    if (timeout % 60 == 0) return [NSString stringWithFormat:@"%ld分钟", (long)(timeout / 60)];
+    return [NSString stringWithFormat:@"%ld分%ld秒", (long)(timeout / 60), (long)(timeout % 60)];
 }
+
+static BOOL STIsPresetTimeout(NSInteger timeout) {
+    for (NSUInteger i = 0; i < kPresetCount; i++) {
+        if (kTimeouts[i] == timeout) return YES;
+    }
+    return NO;
+}
+
+// ---------------------------------------------------------------------------
+// MARK: - 图标
+// ---------------------------------------------------------------------------
+
+static NSString *STBundleIconPath(NSBundle *bundle) {
+    if (!bundle) return nil;
+    NSString *path = [bundle pathForResource:@"icon@3x" ofType:@"png"];
+    if (path) return path;
+    NSString *bundlePath = bundle.bundlePath;
+    if (!bundlePath.length) return nil;
+    return [bundlePath stringByAppendingPathComponent:kIconFileName];
+}
+
+// 图标加载顺序：用户自定义 > 已安装 bundle > 源码 Resources 兜底。
+// 用户替换图标后只需 respring（或等控制中心模块刷新）即可生效，不必重装。
+static NSArray<NSString *> *STIconCandidatePaths(NSBundle *bundle) {
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    // 1. 用户自定义（推荐路径）
+    [paths addObject:[kUserIconDirectory stringByAppendingPathComponent:kIconFileName]];
+    // 2. 模块自身 bundle（rootless / roothide / rootful 下的真实路径）
+    NSString *ownPath = STBundleIconPath(bundle);
+    if (ownPath.length) {
+        [paths addObject:ownPath];
+        [paths addObject:[ownPath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Resources/icon@3x.png"]];
+    }
+    // 3. 固定安装路径（bundle 路径解析异常时兜底）
+    [paths addObject:[kBundleInstallPathRootless stringByAppendingPathComponent:kIconFileName]];
+    [paths addObject:[kBundleInstallPathRootful stringByAppendingPathComponent:kIconFileName]];
+    return paths;
+}
+
+static UIImage *gSTCachedIcon = nil;
+static NSString *gSTCachedIconKey = nil;
+
+static UIImage *STModuleIcon(NSBundle *bundle) {
+    for (NSString *path in STIconCandidatePaths(bundle)) {
+        struct stat st;
+        if (stat(path.fileSystemRepresentation, &st) != 0 || st.st_size <= 0) continue;
+        NSString *key = [NSString stringWithFormat:@"%@|%lld|%ld", path,
+                         (long long)st.st_mtimespec.tv_sec, (long)st.st_mtimespec.tv_nsec];
+        if (gSTCachedIcon && [gSTCachedIconKey isEqualToString:key]) return gSTCachedIcon;
+        UIImage *image = [UIImage imageWithContentsOfFile:path];
+        if (!image) continue;
+        // 模板渲染：保留原图 alpha（半透明质感），颜色交给控制中心着色，
+        // 保证浅色/深色背景下都清晰可见。
+        gSTCachedIcon = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        gSTCachedIconKey = key;
+        NSLog(@"[CCLightTime] icon loaded: %@ (%.0fx%.0f)", path, image.size.width, image.size.height);
+        return gSTCachedIcon;
+    }
+    return nil;
+}
+
+static UIImage *STFallbackGlyph(void) {
+    NSArray<NSString *> *names = @[@"lock.clock", @"clock.fill", @"clock", @"lock.fill"];
+    for (NSString *name in names) {
+        UIImage *image = [UIImage systemImageNamed:name];
+        if (image) return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
+    return nil;
+}
+
+// ---------------------------------------------------------------------------
+// MARK: - 私有接口
+// ---------------------------------------------------------------------------
 
 @interface CCUIContentModuleContext : NSObject
 - (void)requestExpandModule;
@@ -179,6 +272,7 @@ static NSString *STLongLabel(NSInteger timeout) {
 
 @interface CCUIToggleModule (STRefresh)
 - (void)reconfigureView;
+- (void)refreshState;
 @end
 
 @interface NSObject (STMCProfileConnectionSettings)
@@ -198,21 +292,82 @@ static NSString *STLongLabel(NSInteger timeout) {
 @interface STTimeoutModule : CCUIToggleModule
 @property (nonatomic, strong) STTimeoutPickerController *picker;
 @property (nonatomic, assign) BOOL tapRequestedExpansion;
+@property (nonatomic, assign) CFTimeInterval tapTimestamp;
 @property (nonatomic, assign) NSUInteger tapExpansionRequestID;
+@property (nonatomic, assign) BOOL presentingSheet;
 - (void)chooseTimeout:(NSInteger)timeout completion:(void (^)(BOOL success))completion;
+- (void)presentPickerAsSheetIfNeeded;
 @end
+
+// 兜底：CC 的 requestExpandModule 不可用时，用普通弹窗展示同一套面板。
+@interface STTimeoutSheetController : UIViewController
+- (instancetype)initWithPicker:(STTimeoutPickerController *)picker;
+@end
+
+static UIViewController *STTopViewController(void) {
+    UIWindow *best = nil;
+    for (UIWindow *window in [UIApplication sharedApplication].windows) {
+        if (window.isHidden || window.alpha <= 0.01) continue;
+        if (!best || window.windowLevel > best.windowLevel) best = window;
+    }
+    if (!best) best = [UIApplication sharedApplication].keyWindow;
+    UIViewController *controller = best.rootViewController;
+    while (controller.presentedViewController) controller = controller.presentedViewController;
+    return controller;
+}
+
+static void STInvokeExpand(CCUIContentModuleContext *context) {
+    SEL selector = @selector(requestExpandModule);
+    if (context && [context respondsToSelector:selector]) {
+        ((void (*)(id, SEL))objc_msgSend)(context, selector);
+    }
+}
+
+static void STDismissExpanded(CCUIContentModuleContext *context) {
+    for (NSString *name in @[@"dismissExpandedModule", @"dismissModule"]) {
+        SEL selector = NSSelectorFromString(name);
+        if (context && [context respondsToSelector:selector]) {
+            ((void (*)(id, SEL))objc_msgSend)(context, selector);
+            return;
+        }
+    }
+}
+
+static void STSafeReconfigure(CCUIToggleModule *module) {
+    SEL selector = @selector(reconfigureView);
+    if ([module respondsToSelector:selector]) ((void (*)(id, SEL))objc_msgSend)(module, selector);
+    SEL stateSelector = @selector(refreshState);
+    if ([module respondsToSelector:stateSelector]) ((void (*)(id, SEL))objc_msgSend)(module, stateSelector);
+}
+
+static void STHaptic(void) {
+    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [generator prepare];
+    [generator impactOccurred];
+}
+
+// ---------------------------------------------------------------------------
+// MARK: - 选择面板
+// ---------------------------------------------------------------------------
 
 @implementation STTimeoutPickerController {
     UILabel *_currentLabel;
     NSMutableArray<UIButton *> *_optionButtons;
+    UIButton *_customButton;
 }
 
-- (CGFloat)preferredExpandedContentHeight { return 218.0; }
+- (CGFloat)preferredExpandedContentHeight { return 292.0; }
 - (CGFloat)preferredExpandedContentWidth { return 340.0; }
 - (BOOL)providesOwnPlatter { return NO; }
-// Only a normal tap may authorize the expand transition. The system's
-// long-press path leaves this flag false, so it cannot open the picker.
-- (BOOL)shouldBeginTransitionToExpandedContentModule { return self.module.tapRequestedExpansion; }
+
+// 只有“单击”路径会置位 tapRequestedExpansion，因此长按无法进入展开态。
+// 同时用时间窗口兜底，避免上一次点击的残留标记被长按复用。
+- (BOOL)shouldBeginTransitionToExpandedContentModule {
+    STTimeoutModule *module = self.module;
+    if (!module || !module.tapRequestedExpansion) return NO;
+    CFTimeInterval delta = CACurrentMediaTime() - module.tapTimestamp;
+    return delta >= 0 && delta < 1.2;
+}
 - (BOOL)shouldFinishTransitionToExpandedContentModule { return YES; }
 - (BOOL)canDismissPresentedContent { return YES; }
 
@@ -226,7 +381,7 @@ static NSString *STLongLabel(NSInteger timeout) {
     _optionButtons = [NSMutableArray array];
 
     UILabel *title = [UILabel new];
-    title.text = @"自动锁定cc模块";
+    title.text = @"自动锁定时间";
     title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     title.textColor = UIColor.labelColor;
 
@@ -239,9 +394,9 @@ static NSString *STLongLabel(NSInteger timeout) {
     header.spacing = 3;
 
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
-    for (NSInteger index = 0; index < 7; index++) {
+    for (NSUInteger index = 0; index < kPresetCount; index++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        button.tag = index;
+        button.tag = (NSInteger)index;
         [button setTitle:kTimeoutLabels[index] forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
         button.layer.cornerRadius = 12;
@@ -265,8 +420,17 @@ static NSString *STLongLabel(NSInteger timeout) {
         [rows addObject:rowStack];
     }
 
+    _customButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_customButton setTitle:@"自定义…" forState:UIControlStateNormal];
+    _customButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _customButton.layer.cornerRadius = 12;
+    _customButton.layer.masksToBounds = YES;
+    [_customButton addTarget:self action:@selector(customTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_customButton.heightAnchor constraintEqualToConstant:44].active = YES;
+
     NSMutableArray *parts = [NSMutableArray arrayWithObject:header];
     [parts addObjectsFromArray:rows];
+    [parts addObject:_customButton];
     UIStackView *root = [[UIStackView alloc] initWithArrangedSubviews:parts];
     root.axis = UILayoutConstraintAxisVertical;
     root.spacing = 8;
@@ -282,19 +446,68 @@ static NSString *STLongLabel(NSInteger timeout) {
 }
 
 - (void)optionTapped:(UIButton *)button {
-    if (button.tag < 0 || button.tag >= 7) return;
+    if (button.tag < 0 || button.tag >= (NSInteger)kPresetCount) return;
+    STHaptic();
+    [self applyTimeout:kTimeouts[button.tag]];
+}
+
+- (void)customTapped {
+    NSInteger current = STCurrentTimeout();
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自定义自动锁定时间"
+                                                                  message:@"输入 30–3600 秒（可在设置 → 显示与亮度里核对结果）。"
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.keyboardType = UIKeyboardTypeNumberPad;
+        textField.placeholder = @"例如 90";
+        if (current > 0) textField.text = [NSString stringWithFormat:@"%ld", (long)current];
+    }];
     __weak typeof(self) weakSelf = self;
-    [self.module chooseTimeout:kTimeouts[button.tag] completion:^(BOOL success) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        NSInteger seconds = alert.textFields.firstObject.text.integerValue;
+        if (seconds < 30 || seconds > 3600) {
+            UIAlertController *error = [UIAlertController alertControllerWithTitle:@"时间无效"
+                                                                           message:@"请输入 30 到 3600 之间的整数秒。"
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            [error addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:error animated:YES completion:nil];
+            return;
+        }
+        STHaptic();
+        [self applyTimeout:seconds];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)applyTimeout:(NSInteger)timeout {
+    __weak typeof(self) weakSelf = self;
+    [self.module chooseTimeout:timeout completion:^(BOOL success) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         [self refreshPicker];
-        if (!success) {
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置未生效"
-                message:@"系统自动锁定服务未确认此档位。请确认设备没有 MDM/屏幕使用时间限制；若仍失败，请反馈当前提示。"
-                preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:alert animated:YES completion:nil];
+        if (success) {
+            // 成功后收起面板，回到控制中心。
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return;
+                UIViewController *parent = self.parentViewController;
+                if ([parent isKindOfClass:NSClassFromString(@"STTimeoutSheetController")]) {
+                    [parent dismissViewControllerAnimated:YES completion:nil];
+                } else if (self.module.picker == self) {
+                    STDismissExpanded(self.module.contentModuleContext);
+                } else if (self.presentingViewController) {
+                    [self dismissViewControllerAnimated:YES completion:nil];
+                }
+            });
+            return;
         }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置未生效"
+            message:@"系统自动锁定服务未确认此档位。请确认设备没有 MDM/屏幕使用时间限制；若仍失败，请反馈当前提示。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
     }];
     [self refreshPicker];
 }
@@ -315,6 +528,7 @@ static NSString *STLongLabel(NSInteger timeout) {
         description = [NSString stringWithFormat:@"当前：%@", STLongLabel(current)];
     }
     _currentLabel.text = description;
+
     for (NSUInteger i = 0; i < _optionButtons.count; i++) {
         UIButton *button = _optionButtons[i];
         button.enabled = !gSTIsApplying;
@@ -323,6 +537,13 @@ static NSString *STLongLabel(NSInteger timeout) {
         [button setTitleColor:selected ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
         button.backgroundColor = fill;
     }
+
+    BOOL customSelected = (current >= 0 && !STIsPresetTimeout(current) && !gSTIsApplying);
+    [_customButton setTitle:customSelected ? [NSString stringWithFormat:@"自定义：%@", STLongLabel(current)] : @"自定义…"
+                  forState:UIControlStateNormal];
+    _customButton.backgroundColor = customSelected ? UIColor.systemBlueColor : [UIColor tertiarySystemFillColor];
+    [_customButton setTitleColor:customSelected ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
+    _customButton.enabled = !gSTIsApplying;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -330,6 +551,68 @@ static NSString *STLongLabel(NSInteger timeout) {
     [self refreshPicker];
 }
 @end
+
+// ---------------------------------------------------------------------------
+// MARK: - 兜底弹窗容器
+// ---------------------------------------------------------------------------
+
+@implementation STTimeoutSheetController {
+    STTimeoutPickerController *_picker;
+    UIVisualEffectView *_card;
+}
+
+- (instancetype)initWithPicker:(STTimeoutPickerController *)picker {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _picker = picker;
+        self.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
+
+    UIBlurEffect *effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+    _card = [[UIVisualEffectView alloc] initWithEffect:effect];
+    _card.layer.cornerRadius = 22.0;
+    _card.layer.masksToBounds = YES;
+    if (@available(iOS 13.0, *)) _card.layer.cornerCurve = kCACornerCurveContinuous;
+    _card.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_card];
+
+    [self addChildViewController:_picker];
+    [_picker.view setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [_card.contentView addSubview:_picker.view];
+    [_picker didMoveToParentViewController:self];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_card.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+        [_card.widthAnchor constraintEqualToConstant:340],
+        [_card.heightAnchor constraintEqualToConstant:[_picker preferredExpandedContentHeight]],
+        [_picker.view.leadingAnchor constraintEqualToAnchor:_card.contentView.leadingAnchor],
+        [_picker.view.trailingAnchor constraintEqualToAnchor:_card.contentView.trailingAnchor],
+        [_picker.view.topAnchor constraintEqualToAnchor:_card.contentView.topAnchor],
+        [_picker.view.bottomAnchor constraintEqualToAnchor:_card.contentView.bottomAnchor]
+    ]];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(backgroundTapped:)];
+    [self.view addGestureRecognizer:tap];
+}
+
+- (void)backgroundTapped:(UITapGestureRecognizer *)gesture {
+    CGPoint point = [gesture locationInView:self.view];
+    if (CGRectContainsPoint(_card.frame, point)) return;
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+// ---------------------------------------------------------------------------
+// MARK: - 模块
+// ---------------------------------------------------------------------------
 
 @implementation STTimeoutModule
 
@@ -345,44 +628,71 @@ static NSString *STLongLabel(NSInteger timeout) {
 
 - (void)setSelected:(BOOL)selected {
     // CCUIToggleModule routes a short tile tap through setSelected:. Keep the
-    // tile momentary (never toggle on/off) and expand the preset picker.
-    if (!selected || gSTIsApplying || self.tapRequestedExpansion) return;
-    CCUIContentModuleContext *context = self.contentModuleContext;
-    BOOL contextValid = [context isKindOfClass:NSClassFromString(@"CCUIContentModuleContext")];
-    SEL expandSelector = @selector(requestExpandModule);
-    if (!context || !contextValid || ![context respondsToSelector:expandSelector]) {
-        NSLog(@"[CCLightTime] Control Center module context/expansion API unavailable");
-        return;
-    }
+    // tile momentary (never toggle on/off) and expand the picker. Long press
+    // never reaches this method, so it cannot open the panel any more.
+    if (!selected || gSTIsApplying) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - self.tapTimestamp < 0.35) return;
+    self.tapTimestamp = now;
     self.tapRequestedExpansion = YES;
     NSUInteger requestID = ++self.tapExpansionRequestID;
+
+    CCUIContentModuleContext *context = self.contentModuleContext;
+    BOOL contextValid = [context isKindOfClass:NSClassFromString(@"CCUIContentModuleContext")];
+    if (!context || !contextValid || ![context respondsToSelector:@selector(requestExpandModule)]) {
+        NSLog(@"[CCLightTime] Control Center module context/expansion API unavailable, using sheet fallback");
+        self.tapRequestedExpansion = NO;
+        [self presentPickerAsSheetIfNeeded];
+        return;
+    }
     // Let the module view controller finish the tap event before asking CC to
     // present its expanded controller, then clear the one-shot transition gate.
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [context requestExpandModule];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        STInvokeExpand(context);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
             if (self.tapExpansionRequestID == requestID) self.tapRequestedExpansion = NO;
+            // 若展开没有真正发生（个别系统版本 context 失效），用弹窗兜底，
+            // 保证“单击一定能选时间”。
+            if (self.picker.view.window == nil) [self presentPickerAsSheetIfNeeded];
         });
     });
 }
 
-- (UIImage *)iconGlyph {
-    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
-    NSString *path = [bundle pathForResource:@"icon@3x" ofType:@"png"];
-    UIImage *icon = path ? [UIImage imageWithContentsOfFile:path] : nil;
-    if (!icon) return nil;
-    return [UIImage imageWithCGImage:icon.CGImage scale:3.0 orientation:UIImageOrientationUp];
+- (void)presentPickerAsSheetIfNeeded {
+    if (self.presentingSheet) return;
+    if (self.picker.view.window != nil) return;
+    UIViewController *top = STTopViewController();
+    if (!top || top.presentedViewController) return;
+    self.presentingSheet = YES;
+    STTimeoutSheetController *sheet = [[STTimeoutSheetController alloc] initWithPicker:self.picker];
+    __weak typeof(self) weakSelf = self;
+    [top presentViewController:sheet animated:YES completion:^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self) self.presentingSheet = NO;
+    }];
 }
 
-- (UIImage *)selectedIconGlyph { return self.iconGlyph; }
+- (UIImage *)iconGlyph {
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    UIImage *icon = STModuleIcon(bundle);
+    if (icon) return icon;
+    NSLog(@"[CCLightTime] icon@3x.png not found in bundle or user path, using SF Symbol fallback");
+    return STFallbackGlyph();
+}
+
+- (UIImage *)selectedIconGlyph { return [self iconGlyph]; }
 - (UIColor *)selectedColor { return UIColor.systemBlueColor; }
 - (NSString *)title { return @"自动锁定cc模块"; }
 
 - (void)chooseTimeout:(NSInteger)timeout completion:(void (^)(BOOL))completion {
-    STSelectTimeout(timeout, ^(BOOL success) {
-        [self refreshState];
-        [self reconfigureView];
-        [_picker refreshPicker];
+    STApplyTimeout(timeout, ^(BOOL success) {
+        STSafeReconfigure(self);
+        [self.picker refreshPicker];
         if (completion) completion(success);
     });
 }

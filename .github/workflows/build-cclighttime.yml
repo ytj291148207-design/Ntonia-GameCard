@@ -52,30 +52,39 @@ jobs:
           test -n "$ROOTLESS"
           dpkg-deb -f "$ROOTLESS" Package Version Architecture Depends
           MODULE=.theos/obj/CCLightTimeModule.bundle/CCLightTimeModule
+          test -x "$MODULE"
           lipo -info "$MODULE"
-          otool -hv "$MODULE"
+          otool -hv "$MODULE" | tee "$RUNNER_TEMP/cc-macho-header.txt"
+          grep -q 'MH_DYLIB' "$RUNNER_TEMP/cc-macho-header.txt"
           otool -D "$MODULE"
           mkdir -p dist
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.8_RootHide.deb
-          dpkg-deb -f dist/CCLightTime_0.1.8_RootHide.deb Package Version Architecture Depends
+          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.9_RootHide.deb
+          dpkg-deb -f dist/CCLightTime_0.1.9_RootHide.deb Package Version Architecture Depends
           EXTRACT=$(mktemp -d)
-          dpkg-deb -x dist/CCLightTime_0.1.8_RootHide.deb "$EXTRACT"
-          ICON="$EXTRACT/Library/ControlCenter/Bundles/CCLightTimeModule.bundle/icon@3x.png"
-          SETTINGS_ICON="$EXTRACT/Library/ControlCenter/Bundles/CCLightTimeModule.bundle/SettingsIcon@3x.png"
+          dpkg-deb -x dist/CCLightTime_0.1.9_RootHide.deb "$EXTRACT"
+          BUNDLE="$EXTRACT/Library/ControlCenter/Bundles/CCLightTimeModule.bundle"
+          test -x "$BUNDLE/CCLightTimeModule"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSPrincipalClass' "$BUNDLE/Info.plist")" = 'STTimeoutModule'
+          otool -hv "$BUNDLE/CCLightTimeModule" | grep -q 'MH_DYLIB'
+          ICON="$BUNDLE/icon@3x.png"
+          SETTINGS_ICON="$BUNDLE/SettingsIcon@2x.png"
           test -s "$ICON"
           test -s "$SETTINGS_ICON"
           sips -g pixelWidth -g pixelHeight -g hasAlpha "$ICON" | tee "$RUNNER_TEMP/cc-icon-info.txt"
           grep -q 'pixelWidth: 120' "$RUNNER_TEMP/cc-icon-info.txt"
           grep -q 'pixelHeight: 120' "$RUNNER_TEMP/cc-icon-info.txt"
           grep -q 'hasAlpha: yes' "$RUNNER_TEMP/cc-icon-info.txt"
-          cmp -s "$ICON" "$SETTINGS_ICON"
-          lipo -info "$MODULE"
-          otool -arch arm64e -l "$MODULE" | grep 'LC_DYLD_CHAINED_FIXUPS'
-          shasum -a 256 dist/CCLightTime_0.1.8_RootHide.deb
+          sips -g pixelWidth -g pixelHeight -g hasAlpha "$SETTINGS_ICON" | tee "$RUNNER_TEMP/cc-settings-icon-info.txt"
+          grep -q 'pixelWidth: 80' "$RUNNER_TEMP/cc-settings-icon-info.txt"
+          grep -q 'pixelHeight: 80' "$RUNNER_TEMP/cc-settings-icon-info.txt"
+          grep -q 'hasAlpha: yes' "$RUNNER_TEMP/cc-settings-icon-info.txt"
+          lipo -info "$BUNDLE/CCLightTimeModule"
+          otool -arch arm64e -l "$BUNDLE/CCLightTimeModule" | grep 'LC_DYLD_CHAINED_FIXUPS'
+          shasum -a 256 dist/CCLightTime_0.1.9_RootHide.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: CCLightTime-0.1.8-RootHide
-          path: CCLightTime/dist/CCLightTime_0.1.8_RootHide.deb
+          name: CCLightTime-0.1.9-RootHide
+          path: CCLightTime/dist/CCLightTime_0.1.9_RootHide.deb
           if-no-files-found: error
           retention-days: 30
