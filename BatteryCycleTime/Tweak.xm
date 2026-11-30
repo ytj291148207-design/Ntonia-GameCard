@@ -9,6 +9,7 @@
 static NSString * const BCFile = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
 static NSString * const BCBatteryChanged = @"com.netskao.batterycycletime.changed";
 static const void *BCNativeTextKey = &BCNativeTextKey;
+static const void *BCNativeTitleKey = &BCNativeTitleKey;
 static const void *BCInstalledTapKey = &BCInstalledTapKey;
 static BOOL gTrackingReady = NO;
 static NSMutableDictionary *gState;
@@ -215,6 +216,8 @@ static void BCToggleMode(void) {
     gState = BCReadState();
     gState[@"showCycle"] = @(!BCShowCycle());
     BCWriteState();
+    UIView *root = BCCurrentPageRoot();
+    if (root) BCRefreshBatteryPage(root);
 }
 @interface BCTapTarget : NSObject
 @end

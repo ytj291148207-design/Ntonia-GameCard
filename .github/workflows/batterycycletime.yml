@@ -36,7 +36,16 @@ jobs:
           mkdir -p "$HOME/theos/sdks"
           cd "$HOME/theos/sdks"
           if [ ! -d iPhoneOS16.5.sdk ]; then
-            URL="https://github.com/theos/sdks/releases/download/master/iPhoneOS16.5.sdk.tar.xz"
+            URL=""
+            for tag in master master-146e41f; do
+              C="https://github.com/theos/sdks/releases/download/$tag/iPhoneOS16.5.sdk.tar.xz"
+              if curl -fsIL --retry 2 -m 30 "$C" >/dev/null 2>&1; then URL="$C"; break; fi
+            done
+            if [ -z "$URL" ]; then
+              URL="$(curl -fsSL --retry 3 -m 60 https://api.github.com/repos/theos/sdks/releases/latest | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["browser_download_url"] for a in d.get("assets",[]) if a["name"]=="iPhoneOS16.5.sdk.tar.xz"), ""))')"
+            fi
+            if [ -z "$URL" ]; then echo 'iPhoneOS16.5.sdk.tar.xz not found in SDK releases'; exit 1; fi
+            echo "Downloading $URL"
             curl -fL --retry 3 "$URL" -o sdk.tar.xz
             tar -xf sdk.tar.xz
           fi
