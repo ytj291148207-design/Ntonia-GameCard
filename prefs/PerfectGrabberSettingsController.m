@@ -152,7 +152,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         else if ([name isEqualToString:@"chooseBackgroundColor"]) title = [self backgroundButtonTitle];
         else if ([name isEqualToString:@"chooseProgressColor"]) title = [self progressColorButtonTitle];
         else if ([name isEqualToString:@"cycleBackgroundMode"]) title = [self backgroundModeButtonTitle];
-        else if ([name isEqualToString:@"toggleEdgeSnap"]) title = [self edgeSnapButtonTitle];
         if (title.length) {
             specifier.name = title;
             [specifier setProperty:title forKey:@"label"];
@@ -162,7 +161,14 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 - (void)pgReloadSpecifiers {
     [self pgRefreshDynamicTitles];
-    [self reloadSpecifiers];
+    // 只用 reloadData 重绘：-reloadSpecifiers 会重建/清空 specifier 数组，
+    // 而我们的数组是 viewDidLoad 里显式加载的，清掉之后不会再加载 → 整页空白。
+    UITableView *table = self.table ?: self.tableView;
+    if (table) {
+        [table reloadData];
+    } else {
+        [self reloadSpecifiers];
+    }
 }
 
 - (NSMutableArray *)pgBuildSpecifiers {
@@ -197,7 +203,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
     [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
-    [items addObject:[self buttonNamed:[self edgeSnapButtonTitle] action:@selector(toggleEdgeSnap)]];
 
     [items addObject:[self boldGroupNamed:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
@@ -249,24 +254,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     return [NSString stringWithFormat:@"卡片质感 · %@（点击切换）", name];
 }
 
-/// 卡片位置：贴边（按呼出位置贴左/贴右屏幕边缘）或居中显示。
-- (NSString *)edgeSnapButtonTitle {
-    BOOL snap = [PGReadValue(@"EdgeSnapV2", @NO) boolValue];
-    return [NSString stringWithFormat:@"卡片位置 · %@（点击切换）", snap ? @"贴边显示" : @"居中显示"];
-}
-
 - (NSString *)progressColorButtonTitle {
     NSString *hex = PGReadValue(@"ProgressColor", @"#0D6BF2");
     if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0D6BF2";
     hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (hex.length == 8) hex = [hex substringFromIndex:2];
     return [NSString stringWithFormat:@"进度条颜色 · #%@（点击选择）", hex.uppercaseString];
-}
-
-- (void)toggleEdgeSnap {
-    BOOL snap = [PGReadValue(@"EdgeSnapV2", @NO) boolValue];
-    PGWriteValue(@"EdgeSnapV2", @(!snap));
-    [self pgReloadSpecifiers];
 }
 
 - (void)cycleBackgroundMode {
@@ -293,11 +286,20 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 不用 KVC 取 specifier（valueForKey: 有抛异常的可能），直接走 PSTableCell 的属性。
     PSSpecifier *cellSpecifier = nil;
     if ([cell isKindOfClass:PSTableCell.class]) cellSpecifier = ((PSTableCell *)cell).specifier;
+    if (![cellSpecifier isKindOfClass:PSSpecifier.class]) {
+        @try { cellSpecifier = [self specifierAtIndexPath:indexPath]; }
+        @catch (__unused NSException *exception) { cellSpecifier = nil; }
+    }
     if (![cellSpecifier isKindOfClass:PSSpecifier.class]) return;
 
-    // 滑块：左侧补名称（系统 PSSliderCell 在部分系统上不渲染 label）。
-    if ([cell isKindOfClass:NSClassFromString(@"PSSliderCell")]) {
-        [self pgDecorateSliderCell:cell specifier:cellSpecifier];
+    // 滑块：直接找 UISlider，不依赖 cell 类名 —— 不同系统上 PSSliderCell 的
+    // 实际类名和视图层级都不一样，按类名判断会整个跳过。
+    UISlider *slider = nil;
+    for (UIView *subview in cell.contentView.subviews) {
+        if ([subview isKindOfClass:UISlider.class]) { slider = (UISlider *)subview; break; }
+    }
+    if (slider) {
+        [self pgDecorateSliderCell:cell specifier:cellSpecifier slider:slider];
         return;
     }
 
@@ -318,7 +320,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 /// 给系统 PSSliderCell 在**左侧**补上名称。
 /// PSSliderCell 在部分系统上只画滑块、不渲染 label，用户分不清哪条对应哪一项，
 /// 所以这里自绘一个左侧标签并把滑块整体右移，位置不依赖系统内部布局。
-- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier {
+- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier slider:(UISlider *)slider {
     NSString *title = specifier.name;
     if (!title.length) return;
 
@@ -344,11 +346,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
     nameLabel.text = title;
     [nameLabel sizeToFit];
-
-    UISlider *slider = nil;
-    for (UIView *subview in cell.contentView.subviews) {
-        if ([subview isKindOfClass:UISlider.class]) { slider = (UISlider *)subview; break; }
-    }
 
     // 布局两遍：系统可能在自己的 layoutSubviews 里重置滑块 frame，
     // 下一次 runloop 再压一次，保证左侧标签有位置。
@@ -458,7 +455,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     CFPreferencesAppSynchronize((__bridge CFStringRef)PGDomain);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), PGChanged,
                                          NULL, NULL, YES);
-    [self reloadSpecifiers];
+    [self pgReloadSpecifiers];
 }
 
 - (NSString *)jailbreakRoot {

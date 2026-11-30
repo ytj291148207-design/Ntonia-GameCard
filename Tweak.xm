@@ -619,20 +619,9 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         anchor = [self.panelWindow convertPoint:panelPoint toWindow:targetWindow];
     }
     CGFloat xAnchor = (isfinite(anchor.x) && anchor.x >= 0.0) ? anchor.x : canvasWidth * 0.5;
-    // 默认水平居中；"贴边"模式（用户手动切换）才按呼出位置靠住屏幕左/右边缘。
-    BOOL snap = NO;
-    @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
-    CGFloat leftInset = MAX(4.0, canvas.safeAreaInsets.left + 4.0);
-    CGFloat rightInset = MAX(4.0, canvas.safeAreaInsets.right + 4.0);
-    BOOL anchorValid = isfinite(xAnchor) && xAnchor > 0.0;
-    CGFloat left;
-    if (snap && width < canvasWidth - 12.0) {
-        BOOL toLeft = anchorValid ? (xAnchor < canvasWidth * 0.5) : (self.anchorRatio < 0.5);
-        left = toLeft ? leftInset : (canvasWidth - width - rightInset);
-    } else {
-        // 默认居中（横竖屏一致）。
-        left = (canvasWidth - width) * 0.5;
-    }
+    // 卡片始终水平居中：贴边模式已移除（切换按钮无效且容易让卡片跑偏）。
+    (void)xAnchor;
+    CGFloat left = (canvasWidth - width) * 0.5;
     // 卡片顶边贴屏幕最上沿，只留 1pt 视觉缝隙。
     CGFloat top = 1.0;
     CGFloat h = MIN(height, MAX(1.0, canvasHeight));
@@ -694,13 +683,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         // 顶边固定贴屏幕最上沿（1pt），横竖屏一致。
         CGFloat y = 1.0;
         CGFloat cardHeight = MIN(frame.size.height, MAX(1.0, overlayHeight));
-        BOOL snap = NO;
-        @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
-        BOOL anchorValid = isfinite(anchor.x) && anchor.x > 0.0;
-        CGFloat x;
-        if (snap && width < overlayWidth - 16.0) x = (anchorValid ? (anchor.x < overlayWidth * 0.5) : (self.anchorRatio < 0.5))
-                                  ? 8.0 : (overlayWidth - width - 8.0);
-        else x = (overlayWidth - width) * 0.5;
+        (void)anchor;
+        CGFloat x = (overlayWidth - width) * 0.5;
         CGRect overlayFrame = CGRectMake(x, y, width, cardHeight);
         [self setCardFrame:overlayFrame inHost:self.overlayWindow.rootViewController.view];
         [self.card setNeedsLayout];
@@ -734,13 +718,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         // 顶边固定贴屏幕最上沿（1pt），横竖屏一致。
         CGFloat y = 1.0;
         CGFloat cardHeight = MIN(height, MAX(1.0, overlayHeight));
-        BOOL snap = NO;
-        @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
-        BOOL anchorValid = isfinite(anchor.x) && anchor.x > 0.0;
-        CGFloat x;
-        if (snap && width < overlayWidth - 16.0) x = (anchorValid ? (anchor.x < overlayWidth * 0.5) : (self.anchorRatio < 0.5))
-                                  ? 8.0 : (overlayWidth - width - 8.0);
-        else x = (overlayWidth - width) * 0.5;
+        (void)anchor;
+        CGFloat x = (overlayWidth - width) * 0.5;
         [self setCardFrame:CGRectMake(x, y, width, cardHeight) inHost:self.overlayWindow.rootViewController.view];
         [self.card setNeedsLayout];
         [self.card layoutIfNeeded];

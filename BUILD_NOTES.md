@@ -318,3 +318,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 ## 1.1-95（2026-11-30）
 - **快速调节面板改成一列**：`pgColumnCountForWidth:` 固定返回 1，7 个滑块自上而下逐行排列（标题在左、胶囊轨道在右），不再在宽屏时自动并两列。
 - **设置页每个滑块左侧加名称**：1.1-94 的日志确认 `Root.plist` 已加载 22 项、无异常，但系统 `PSSliderCell` 在这台设备上只画滑块不显示 label。现在 `willDisplayCell` 里对滑块 cell 自绘一个左侧标签（13pt Semibold，secondaryLabel 色），并把系统滑块整体右移、宽度收到数值标签之前；布局做两遍（系统 layoutSubviews 可能重置 frame），保证位置稳定。
+
+## 1.1-96（2026-11-30）
+- **修复「点击切换按钮后整页空白」**：根因是 `pgReloadSpecifiers` 调了 `-reloadSpecifiers`，它会清空/重建 specifier 数组，而我们的数组是 `viewDidLoad` 里显式从 Root.plist 加载的，清掉之后不会再加载 → 表格变空。现在改成只调 `[table reloadData]` 重绘（数组完全不动），`reloadSpecifiers` 仅在 table 还没建立时兜底。「恢复默认设置」也改走同一路径。
+- **砍掉「卡片位置」切换**：按钮没用还容易让卡片跑偏。`Root.plist` 里对应项、控制器里的 `toggleEdgeSnap` / `edgeSnapButtonTitle` 全部删除；`Tweak.xm` 三处布局分支（面板、浮层、旋转）里的 `edgeSnap` 判断一并移除，卡片**始终水平居中**。
+- **设置页滑块标签重新实现**：不再按 cell 类名（`PSSliderCell`）判断——不同系统上实际类名/层级不同，之前整个跳过。现在直接遍历 `contentView` 找 `UISlider`，命中即自绘左侧名称标签并把滑块右移；specifier 取不到时再用 `specifierAtIndexPath:` 兜底。
