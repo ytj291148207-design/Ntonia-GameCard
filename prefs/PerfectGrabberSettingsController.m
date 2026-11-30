@@ -107,36 +107,61 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     return specifier;
 }
 
-/// 标准扩展点：PSListController 首次取 specifiers 时会调用这里，并把返回值
-/// 缓存进它自己的 ivar。之前直接重写 specifiers getter 是错的——父类内部
-/// （tableView 数据源等）走的是 ivar，不经过 getter，所以列表是空的（设置页空白）。
-- (NSMutableArray *)loadSpecifiersFromPlistName:(NSString *)name target:(PSListController *)target {
-    return [self pgBuildSpecifiers];
-}
-
-- (NSMutableArray *)specifiers {
-    // 只在首次构建；这里绝不能调 [super setSpecifiers:]——父类 setter 会释放旧数组，
-    // 而 tableView 可能还持有旧 specifier，下一秒 cellForRow 就是野指针（SIGABRT）。
-    if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
-    return [self pgBuildSpecifiers];
-}
-
+/// 界面结构全部放在 bundle 里的 Root.plist（标准 Preferences 格式），
+/// 交给 PSListController 自己走原生加载路径：不重写 specifiers getter、
+/// 不碰父类 ivar、不手动 setSpecifiers —— "符号找不到 / 数组被释放 /
+/// 数据源为空"这几类导致空白的坑全部绕开。
 - (void)viewDidLoad {
     [super viewDidLoad];
-    // 统一在 viewDidLoad 里把数组交给父类（父类内部走自己的 ivar，不经过 getter，
-    // 所以必须显式 set 一次，否则列表是空的）。只做一次，不会递归。
-    NSMutableArray *items = [self pgBuildSpecifiers];
-    [self setSpecifiers:items];
-    [self reloadSpecifiers];
+    // 1) 正常情况父类 viewDidLoad 已经读完 Root.plist。
+    NSArray *loaded = [super specifiers];
+    // 2) 某些系统上父类不会自动加载：这里显式走一次原生加载（仍然读 Root.plist，
+    //    specifier 的 target / action / get / set 全部由 Preferences 自己配好）。
+    if (loaded.count == 0) {
+        NSMutableArray *fromPlist = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        if (fromPlist.count) {
+            [self setSpecifiers:fromPlist];
+            loaded = fromPlist;
+            PGAppendSettingsLog(@"viewDidLoad 内显式加载 Root.plist 成功");
+        }
+    }
+    // 3) 最后兜底：连 plist 都读不到时用代码构建，保证不是空白页。
+    if (loaded.count == 0) {
+        NSMutableArray *items = [self pgBuildSpecifiers];
+        [self setSpecifiers:items];
+        loaded = items;
+        PGAppendSettingsLog(@"Root.plist 不可用，改用代码构建");
+    }
     PGAppendSettingsLog([NSString stringWithFormat:@"viewDidLoad：specifier 数量 %lu",
-                         (unsigned long)items.count]);
+                         (unsigned long)loaded.count]);
+    [self pgRefreshDynamicTitles];
+}
+
+/// 刷新会随状态变化的按钮标题（圆角模式 / 质感 / 位置 / 颜色）。
+/// 只改已有 specifier 的 label，不重建数组，避免 table 拿到野 specifier。
+- (void)pgRefreshDynamicTitles {
+    NSArray *all = [super specifiers];
+    if (all.count == 0) all = [self specifiers];
+    for (PSSpecifier *specifier in all) {
+        if (![specifier isKindOfClass:PSSpecifier.class]) continue;
+        SEL action = specifier.buttonAction;
+        if (!action) continue;
+        NSString *name = NSStringFromSelector(action);
+        NSString *title = nil;
+        if ([name isEqualToString:@"cycleCornerStyle"]) title = [self cornerStyleButtonTitle];
+        else if ([name isEqualToString:@"chooseBackgroundColor"]) title = [self backgroundButtonTitle];
+        else if ([name isEqualToString:@"chooseProgressColor"]) title = [self progressColorButtonTitle];
+        else if ([name isEqualToString:@"cycleBackgroundMode"]) title = [self backgroundModeButtonTitle];
+        else if ([name isEqualToString:@"toggleEdgeSnap"]) title = [self edgeSnapButtonTitle];
+        if (title.length) {
+            specifier.name = title;
+            [specifier setProperty:title forKey:@"label"];
+        }
+    }
 }
 
 - (void)pgReloadSpecifiers {
-    // 先建好新数组再一次性换掉，避免 table 在"旧数组已释放、新数组未挂上"的空档里取 cell。
-    _pgCachedSpecifiers = nil;
-    NSMutableArray *items = [self pgBuildSpecifiers];
-    [self setSpecifiers:items];
+    [self pgRefreshDynamicTitles];
     [self reloadSpecifiers];
 }
 
@@ -271,7 +296,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (![cellSpecifier isKindOfClass:PSSpecifier.class]) return;
 
     // group 标题（粗大版）：把 cell 里的 UILabel 全部放大加粗，兼容 PSTableCell 的各种实现。
-    if (objc_getAssociatedObject(cellSpecifier, PGGroupBoldKey) != nil) {
+    if ([cell isKindOfClass:NSClassFromString(@"PSGroupCell")]) {
         UIFont *headerFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
         if (cell.textLabel) cell.textLabel.font = headerFont;
         NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];

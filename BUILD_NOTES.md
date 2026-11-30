@@ -308,3 +308,9 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - specifier 数组不再在 `specifiers` getter 里调 `[super setSpecifiers:]`（父类 setter 会释放旧数组，tableView 还持有旧 cell 的 specifier → 野指针），改成 `viewDidLoad` 里一次性交给父类；刷新统一走 `pgReloadSpecifiers`（先建好新数组再整体替换）。
 - **快速调节面板滑块拉不动**：① `UIScrollView` 设 `delaysContentTouches=NO`、`canCancelContentTouches=NO`，不再抢滑块的触摸；② PGSliderBar 新增紧凑模式，面板里隐藏 ± 按钮，轨道宽度从约 32pt 放宽到约 130pt；③ 行内标题宽度 56 → 50。
 - 媒体卡片顶边 0pt → **1pt**（三个布局分支同步）。
+
+## 1.1-94（2026-11-30）
+- **修复设置页整页空白（彻底换路径）**：界面结构改由 bundle 内的 **`Root.plist`（标准 Preferences 格式）** 描述，`PSListController` 走它自己的原生加载流程 —— 不再重写 `specifiers` getter、不再手动 `setSpecifiers:`、不碰父类 ivar。1.1-91 的闪退源于 `PS*Key` 这批 `FOUNDATION_EXPORT` 外部常量在设备上绑定失败（已全部换成字面量），而 1.1-92/93 的空白是因为代码构建的数组没有进入 PSListController 内部真正用于渲染的那份数据源。plist 路径由框架自己创建 specifier，target / action / get / set / defaults 全部由框架配置，不会再出现"数组非空但表格为空"。
+- `viewDidLoad` 三级保障：① 父类已加载则直接用；② 为空则显式 `loadSpecifiersFromPlistName:@"Root" target:self`；③ 仍为空才用代码构建兜底。三级都会把数量写进 `/var/mobile/Media/PerfectGrabber-settings.log`。
+- 动态按钮标题（圆角模式 / 质感 / 位置 / 两种颜色）改为**只更新已有 specifier 的 label** 后 `reloadSpecifiers`，不再重建整个数组。
+- 设置页滑块沿用**系统 PSSliderCell**（整行宽，可直接拖动）。
