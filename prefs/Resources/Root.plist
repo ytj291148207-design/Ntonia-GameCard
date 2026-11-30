@@ -28,7 +28,6 @@
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
@@ -45,19 +44,23 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>460</real>
+			<real>460.0</real>
 			<key>min</key>
-			<real>240</real>
+			<real>240.0</real>
 			<key>max</key>
-			<real>900</real>
+			<real>900.0</real>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -69,21 +72,24 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>1.0</real>
+			<integer>100</integer>
 			<key>min</key>
-			<real>0.2</real>
+			<integer>20</integer>
 			<key>max</key>
-			<real>2.0</real>
+			<integer>200</integer>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
@@ -100,19 +106,23 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>15</real>
+			<real>15.0</real>
 			<key>min</key>
-			<real>9</real>
+			<real>9.0</real>
 			<key>max</key>
-			<real>50</real>
+			<real>50.0</real>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -124,21 +134,24 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>0.6</real>
+			<integer>60</integer>
 			<key>min</key>
-			<real>0.0</real>
+			<integer>0</integer>
 			<key>max</key>
-			<real>1.0</real>
+			<integer>100</integer>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
@@ -155,19 +168,23 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>0.32</real>
+			<integer>32</integer>
 			<key>min</key>
-			<real>0.05</real>
+			<integer>5</integer>
 			<key>max</key>
-			<real>1.0</real>
+			<integer>100</integer>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -179,19 +196,23 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>0.82</real>
+			<integer>82</integer>
 			<key>min</key>
-			<real>0.0</real>
+			<integer>0</integer>
 			<key>max</key>
-			<real>1.0</real>
+			<integer>100</integer>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -203,21 +224,24 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>34</real>
+			<real>34.0</real>
 			<key>min</key>
-			<real>0</real>
+			<real>0.0</real>
 			<key>max</key>
-			<real>160</real>
+			<real>160.0</real>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>76</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
@@ -256,7 +280,6 @@
 			<key>action</key>
 			<string>cycleBackgroundMode</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
@@ -279,7 +302,6 @@
 			<key>action</key>
 			<string>onRespring</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>

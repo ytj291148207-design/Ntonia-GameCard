@@ -8,6 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, assign) double minimumValue;
 @property (nonatomic, assign) double maximumValue;
+/// 拖动时吸附到固定步进；百分比使用 0.01，其它数值使用 1.0。
+@property (nonatomic, assign) double stepInterval;
 @property (nonatomic, assign) double value;
 /// YES 用百分比显示，NO 用 pt 显示。
 @property (nonatomic, assign) BOOL showsPercent;

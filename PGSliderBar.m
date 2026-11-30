@@ -2,6 +2,14 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
+static BOOL PGSliderVibrationEnabled(void) {
+    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("VibrationFeedback"),
+                                                        CFSTR("com.netskao.perfectgrabber"));
+    BOOL enabled = value ? [(__bridge id)value boolValue] : YES;
+    if (value) CFRelease(value);
+    return enabled;
+}
+
 static const CGFloat PGSliderTrackHeight = 4.0;
 static const CGFloat PGSliderThumbDiameter = 24.0;
 
@@ -48,6 +56,8 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 @property (nonatomic, strong) UILabel *valueLabel;
 @property (nonatomic, strong) UISelectionFeedbackGenerator *haptics;
 @property (nonatomic, assign) BOOL didBuild;
+@property (nonatomic, assign) BOOL hapticsEnabled;
+@property (nonatomic, assign) NSInteger lastStepIndex;
 @end
 
 @implementation PGSliderBar
@@ -57,6 +67,8 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     if (self) {
         _minimumValue = 0.0;
         _maximumValue = 1.0;
+        _stepInterval = 1.0;
+        _hapticsEnabled = PGSliderVibrationEnabled();
         _contentScale = 1.0;
         self.backgroundColor = UIColor.clearColor;
         self.userInteractionEnabled = YES;
@@ -163,18 +175,44 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 
 - (void)setMinimumValue:(double)minimumValue {
     _minimumValue = minimumValue;
-    self.slider.minimumValue = (float)minimumValue;
+    if (_maximumValue < minimumValue) _maximumValue = minimumValue;
+    if (self.showsPercent) self.stepInterval = (_maximumValue <= 2.0) ? 0.01 : 1.0;
+    self.slider.maximumValue = (float)_maximumValue;
+    self.slider.minimumValue = (float)_minimumValue;
     [self setValue:(double)self.slider.value];
 }
 
 - (void)setMaximumValue:(double)maximumValue {
     _maximumValue = maximumValue;
-    self.slider.maximumValue = (float)maximumValue;
+    if (_minimumValue > maximumValue) _minimumValue = maximumValue;
+    if (self.showsPercent) self.stepInterval = (_maximumValue <= 2.0) ? 0.01 : 1.0;
+    self.slider.minimumValue = (float)_minimumValue;
+    self.slider.maximumValue = (float)_maximumValue;
     [self setValue:(double)self.slider.value];
+}
+
+- (void)setStepInterval:(double)stepInterval {
+    _stepInterval = isfinite(stepInterval) && stepInterval > 0.0 ? stepInterval : 1.0;
+    [self setValue:(double)self.slider.value];
+}
+
+- (NSInteger)stepIndexForValue:(double)value {
+    if (self.stepInterval <= 0.0) return 0;
+    return (NSInteger)llround((value - self.minimumValue) / self.stepInterval);
+}
+
+- (double)quantizedValue:(double)value {
+    double upper = MAX(self.minimumValue, self.maximumValue);
+    double clamped = MIN(upper, MAX(self.minimumValue, isfinite(value) ? value : self.minimumValue));
+    if (self.stepInterval > 0.0) {
+        clamped = self.minimumValue + (double)[self stepIndexForValue:clamped] * self.stepInterval;
+    }
+    return MIN(upper, MAX(self.minimumValue, clamped));
 }
 
 - (void)setShowsPercent:(BOOL)showsPercent {
     _showsPercent = showsPercent;
+    self.stepInterval = (showsPercent && self.maximumValue <= 1.0) ? 0.01 : 1.0;
     [self updateValueText];
 }
 
@@ -183,15 +221,19 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 - (void)setValue:(double)value { [self setValue:value animated:NO]; }
 
 - (void)setValue:(double)value animated:(BOOL)animated {
-    double upper = MAX(self.minimumValue, self.maximumValue);
-    double clamped = MIN(upper, MAX(self.minimumValue, isfinite(value) ? value : self.minimumValue));
-    [self.slider setValue:(float)clamped animated:animated];
+    double quantized = [self quantizedValue:value];
+    [self.slider setValue:(float)quantized animated:animated];
+    self.lastStepIndex = [self stepIndexForValue:quantized];
     [self updateValueText];
 }
 
 - (NSString *)valueText {
     double value = [self value];
-    if (self.showsPercent) return [NSString stringWithFormat:@"%.0f%%", value * 100.0];
+    if (self.showsPercent) {
+        // 比例型快速调节控件范围为 0–1，设置页整数百分比范围则为 0–100。
+        double percent = self.maximumValue > 2.0 ? value : value * 100.0;
+        return [NSString stringWithFormat:@"%.0f%%", percent];
+    }
     return [NSString stringWithFormat:@"%.0f", value];
 }
 
@@ -202,7 +244,9 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 #pragma mark - Actions
 
 - (void)sliderTouchDown:(UISlider *)slider {
-    [self.haptics prepare];
+    self.hapticsEnabled = PGSliderVibrationEnabled();
+    self.lastStepIndex = [self stepIndexForValue:slider.value];
+    if (self.hapticsEnabled) [self.haptics prepare];
     if (self.onEditingChanged) self.onEditingChanged(YES);
 }
 
@@ -211,17 +255,28 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 }
 
 - (void)sliderChanged:(UISlider *)slider {
+    double value = [self quantizedValue:slider.value];
+    [slider setValue:(float)value animated:NO];
+    NSInteger step = [self stepIndexForValue:value];
+    if (self.hapticsEnabled && step != self.lastStepIndex) {
+        [self.haptics selectionChanged];
+        [self.haptics prepare];
+    }
+    self.lastStepIndex = step;
     [self updateValueText];
-    if (self.onValueChanged) self.onValueChanged((double)slider.value);
+    if (self.onValueChanged) self.onValueChanged(value);
 }
 
-/// 点一次 ± 走全量程的 1/20，按住不放不做连发（避免误触把值拉飞）。
-- (void)stepBy:(double)delta {
-    double span = MAX(0.0, self.maximumValue - self.minimumValue);
-    if (span <= 0.0) return;
-    [self setValue:[self value] + delta * span / 20.0];
-    [self.haptics selectionChanged];
-    [self.haptics prepare];
+/// 每次按 ± 只走一个整数（百分比类按 1%），避免小数步进。
+- (void)stepBy:(double)direction {
+    double step = self.stepInterval > 0.0 ? self.stepInterval : 1.0;
+    double current = [self quantizedValue:self.value];
+    [self setValue:current + (direction < 0.0 ? -step : step)];
+    self.hapticsEnabled = PGSliderVibrationEnabled();
+    if (self.hapticsEnabled) {
+        [self.haptics selectionChanged];
+        [self.haptics prepare];
+    }
     if (self.onValueChanged) self.onValueChanged([self value]);
 }
 

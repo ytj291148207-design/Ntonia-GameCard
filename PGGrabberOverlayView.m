@@ -616,7 +616,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
     BOOL compact = self.compactMode;
     CGFloat statusH = [self statusRowHeightForCompact:compact scale:scale];
-    CGFloat baseline = (compact ? 94.0 : 112.0) * scale;
+    CGFloat baseline = (compact ? 106.0 : 112.0) * scale;
     // 大字号时状态行变高，卡片最小高度同步长高，避免内容被裁切。
     // 高度滑块下限已放到 20%，这里只保留"状态行不被裁切"的绝对底线。
     return MAX(44.0 * scale, baseline * vertical + MAX(0.0, statusH - (compact ? 22.0 : 27.0) * scale));
@@ -815,7 +815,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (self.cardMode == PGCardModeControls) {
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
-        CGFloat statusY = 5.0 * scale;
+        CGFloat statusY = 3.0 * scale;
         CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
@@ -865,7 +865,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
         // 状态行整体上移（8 → 5），给下面的专辑封面让出高度。
-        CGFloat statusY = 5.0 * scale;
+        CGFloat statusY = 3.0 * scale;
         CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
@@ -889,8 +889,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
         // Row two: centered album artwork and track/artist information.
         CGFloat albumY = statusY + statusH + 4.0 * scale;
-        // 专辑封面放大：上限 42 → 56，实际取"剩余高度"与上限中较小者，卡片矮时自动收。
-        CGFloat art = MAX(0.0, MIN(56.0 * scale, height - albumY - 8.0 * scale));
+        // 放大专辑封面；卡片较矮时随可用空间收缩。
+        CGFloat art = MAX(0.0, MIN(64.0 * scale, height - albumY - 8.0 * scale));
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
         CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
         CGFloat albumGroupW = art + 10.0 * scale + albumTextW;
@@ -1276,32 +1276,32 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     if (nowPlaying.duration <= 0.0) { self.isSeeking = NO; return; }
     self.isSeeking = YES;
-    // 把 0–1 切成固定 30 格：每跨一格给一次 selection 触感，就是"一格格"的手感。
-    self.seekDetentCount = 30;
-    self.lastHapticStep = (NSInteger)floor(value * (CGFloat)self.seekDetentCount + 0.5);
-    self.displayedSeekElapsed = value * nowPlaying.duration;
-    [self.seekHaptics prepare];
+    // 拖动以整秒为触觉刻度；进度条本身仍连续绘制，松手时落到最近整秒。
+    self.seekDetentCount = MAX(1, (NSInteger)ceil(nowPlaying.duration));
+    self.lastHapticStep = (NSInteger)llround(value * nowPlaying.duration);
+    self.displayedSeekElapsed = MIN(nowPlaying.duration, (double)self.lastHapticStep);
+    if (self.vibrationFeedbackEnabled) [self.seekHaptics prepare];
 }
 
 - (void)progressChangedToValue:(float)value {
     double duration = PGNowPlaying.sharedInstance.duration;
     if (!self.isSeeking || duration <= 0.0) return;
-    NSInteger detents = MAX(1, self.seekDetentCount);
-    NSInteger step = (NSInteger)floor(value * (CGFloat)detents + 0.5);
+    NSInteger step = (NSInteger)llround(value * duration);
     if (self.vibrationFeedbackEnabled && step != self.lastHapticStep) {
         // 拖动过程中就逐格触发，不等松手。
         [self.seekHaptics selectionChanged];
         [self.seekHaptics prepare];
     }
     self.lastHapticStep = step;
-    self.displayedSeekElapsed = value * duration;
+    self.displayedSeekElapsed = MIN(duration, (double)step);
     self.elapsedLabel.text = [self formattedTime:self.displayedSeekElapsed];
 }
 
 - (void)progressEndedAtValue:(float)value {
     double duration = PGNowPlaying.sharedInstance.duration;
     if (self.isSeeking && duration > 0.0) {
-        self.displayedSeekElapsed = value * duration;
+        self.displayedSeekElapsed = MIN(duration, MAX(0.0, round(value * duration)));
+        [self.progressSlider setProgress:(float)(self.displayedSeekElapsed / duration) animated:NO];
         [PGNowPlaying.sharedInstance seekToElapsedTime:self.displayedSeekElapsed];
     }
     self.isSeeking = NO;

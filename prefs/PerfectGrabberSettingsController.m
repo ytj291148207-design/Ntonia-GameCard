@@ -11,10 +11,34 @@ extern char **environ;
 
 static NSString *const PGDomain = @"com.netskao.perfectgrabber";
 static CFStringRef const PGChanged = CFSTR("com.netskao.perfectgrabber.settingschanged");
+static BOOL PGSliderUsesPercentUnits(NSString *key) {
+    return [@[@"CardHeightScale", @"FontWeight", @"CardOpacity", @"CardBlur"] containsObject:key];
+}
+static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
+static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
+static const void *PGSliderHapticsKey = &PGSliderHapticsKey;
+static const void *PGSliderGeneratorKey = &PGSliderGeneratorKey;
+static const void *PGSliderConfiguredKey = &PGSliderConfiguredKey;
 static id PGReadValue(NSString *key, id fallback) {
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)PGDomain);
     return CFBridgingRelease(value) ?: fallback;
+}
+
+static id PGSliderReadValue(NSString *key, id fallback) {
+    id value = PGReadValue(key, nil);
+    if (!value) return fallback;
+    if (PGSliderUsesPercentUnits(key) && [value respondsToSelector:@selector(doubleValue)]) {
+        return @([value doubleValue] * 100.0);
+    }
+    return value;
+}
+
+static id PGSliderStoredValue(NSString *key, id value) {
+    if (PGSliderUsesPercentUnits(key) && [value respondsToSelector:@selector(doubleValue)]) {
+        return @([value doubleValue] / 100.0);
+    }
+    return value;
 }
 static void PGPostChanged(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), PGChanged,
@@ -42,6 +66,11 @@ static void PGWriteValue(NSString *key, id value) {
 
 @interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate>
 @property (nonatomic, copy) NSString *activeColorKey;
+- (UISlider *)pgFindSliderInView:(UIView *)view;
+- (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier;
+- (void)pgSliderTouchDown:(UISlider *)slider;
+- (void)pgSliderChanged:(UISlider *)slider;
+- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier;
 @end
 
 /// 设置页崩溃自诊断：把异常原因写到 /var/mobile/Media，装不上/闪退时可以直接发日志定位。
@@ -222,11 +251,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
-        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.2, @"max":@2.0},
+        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@100.0, @"min":@20.0, @"max":@200.0},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@50.0},
-        @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
-        @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
-        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0},
+        @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@60.0, @"min":@0.0, @"max":@100.0},
+        @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@32.0, @"min":@5.0, @"max":@100.0},
+        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@82.0, @"min":@0.0, @"max":@100.0},
         @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@160.0}
     ];
     for (NSDictionary *option in sliderOptions) {
@@ -310,11 +339,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
-    return PGReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]);
+    return PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]);
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    PGWriteValue([specifier propertyForKey:PGPSKeyNameKey], value);
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    PGWriteValue(key, PGSliderStoredValue(key, value));
 }
 
 - (BOOL)vibrationEnabled {
@@ -334,7 +364,9 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 滑块：递归找 UISlider，不依赖 cell 类名 —— 不同系统上 PSSliderCell 的
     // 实际类名和视图层级都不一样，之前只看一层 subview，找到的是 nil，
     // 于是自绘的名称标签就正好压在轨道上（用户看到的重合）。
-    if ([self pgFindSliderInView:cell.contentView]) {
+    UISlider *slider = [self pgFindSliderInView:cell.contentView];
+    if (slider) {
+        [self pgConfigureSlider:slider specifier:cellSpecifier];
         [self pgDecorateSliderCell:cell specifier:cellSpecifier];
         return;
     }
@@ -362,6 +394,58 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         if (found) return found;
     }
     return nil;
+}
+
+- (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier {
+    objc_setAssociatedObject(slider, PGSliderSpecifierKey, specifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    double minimum = [[specifier propertyForKey:PGPSControlMinimumKey] doubleValue];
+    double maximum = [[specifier propertyForKey:PGPSControlMaximumKey] doubleValue];
+    if (maximum <= minimum) { minimum = 0.0; maximum = 1.0; }
+    if (slider.minimumValue != (float)minimum || slider.maximumValue != (float)maximum) {
+        slider.maximumValue = (float)maximum;
+        slider.minimumValue = (float)minimum;
+    }
+    double current = [PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]) doubleValue];
+    current = MIN(maximum, MAX(minimum, isfinite(current) ? current : minimum));
+    [slider setValue:(float)current animated:NO];
+    if (![objc_getAssociatedObject(slider, PGSliderConfiguredKey) boolValue]) {
+        [slider addTarget:self action:@selector(pgSliderTouchDown:) forControlEvents:UIControlEventTouchDown];
+        [slider addTarget:self action:@selector(pgSliderChanged:) forControlEvents:UIControlEventValueChanged];
+        objc_setAssociatedObject(slider, PGSliderConfiguredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+- (void)pgSliderTouchDown:(UISlider *)slider {
+    NSInteger index = (NSInteger)lround((slider.value - slider.minimumValue));
+    objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL enabled = [self vibrationEnabled];
+    objc_setAssociatedObject(slider, PGSliderHapticsKey, @(enabled), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (enabled) {
+        UISelectionFeedbackGenerator *generator = [UISelectionFeedbackGenerator new];
+        [generator prepare];
+        objc_setAssociatedObject(slider, PGSliderGeneratorKey, generator, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+- (void)pgSliderChanged:(UISlider *)slider {
+    PSSpecifier *specifier = objc_getAssociatedObject(slider, PGSliderSpecifierKey);
+    if (!specifier) return;
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    double value = slider.minimumValue + round((slider.value - slider.minimumValue));
+    value = MIN(slider.maximumValue, MAX(slider.minimumValue, value));
+    [slider setValue:(float)value animated:NO];
+    double stored = PGSliderUsesPercentUnits(key) ? value / 100.0 : value;
+    PGWriteValue(key, @(stored));
+
+    NSInteger index = (NSInteger)lround(value - slider.minimumValue);
+    NSInteger previous = [objc_getAssociatedObject(slider, PGSliderLastStepKey) integerValue];
+    if ([objc_getAssociatedObject(slider, PGSliderHapticsKey) boolValue] && index != previous) {
+        UISelectionFeedbackGenerator *generator = objc_getAssociatedObject(slider, PGSliderGeneratorKey);
+        [generator selectionChanged];
+        [generator prepare];
+    }
+    objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 /// 给幻灯片行改成两行式：**名称在上、滑块在下**。
@@ -404,15 +488,16 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         if (!strongCell || !label) return;
         CGFloat rowHeight = CGRectGetHeight(strongCell.contentView.bounds);
         if (rowHeight < 20.0) rowHeight = CGRectGetHeight(strongCell.bounds);
-        if (rowHeight < 20.0) rowHeight = 64.0;
+        if (rowHeight < 20.0) rowHeight = 76.0;
 
         label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        CGFloat labelTop = 7.0;
         CGFloat labelHeight = 18.0;
-        label.frame = CGRectMake(16.0, 9.0, MAX(40.0, CGRectGetWidth(strongCell.contentView.bounds) - 32.0), labelHeight);
+        label.frame = CGRectMake(16.0, labelTop, MAX(40.0, CGRectGetWidth(strongCell.contentView.bounds) - 32.0), labelHeight);
 
-        // 两行布局：内容整体下移，让滑块落在名称下方的剩余空间里居中。
-        CGFloat labelBottom = 9.0 + labelHeight;
-        CGFloat sliderCenter = labelBottom + MAX(16.0, (rowHeight - labelBottom) * 0.5);
+        // 名称独立占上行，系统 UISlider 容器整体下移到下一行，留出明确的垂直间隔。
+        CGFloat labelBottom = labelTop + labelHeight;
+        CGFloat sliderCenter = labelBottom + MAX(20.0, (rowHeight - labelBottom) * 0.5);
         CGFloat dy = MAX(0.0, MIN(rowHeight - 20.0, sliderCenter - rowHeight * 0.5));
         for (UIView *subview in strongCell.contentView.subviews) {
             if (subview.tag == 0x9E71) continue;

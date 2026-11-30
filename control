@@ -1,10 +1,10 @@
 Package: com.netskao.perfectgrabber
 Name: Ntonia-游戏便捷信息卡片
-Version: 1.1-97
+Version: 1.1-98
 Architecture: iphoneos-arm64
 Description: 游戏中无需拉下通知中心即可查看时间-电量-电池温度-CPU使用率，播放歌曲可切歌与调节进度；长按卡片切换亮度/音量控制卡，上滑回收
 Maintainer: Huayuarc
 Author: NetSkao
 Section: Tweaks
-icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-PreferenceLoader/main/icon/NtoniaGameCard.png
+icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-PreferenceLoader/ntonia-1.1-98-slider-fix/icon/NtoniaGameCard.png
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
