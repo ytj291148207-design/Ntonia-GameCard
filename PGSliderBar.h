@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// YES 深色卡片内使用（半透明白底板 + 白字），NO 用于设置页浅色列表。
 @property (nonatomic, assign) BOOL darkStyle;
 @property (nonatomic, assign) CGFloat contentScale;
+/// YES 为紧凑版：隐藏左右 ± 按钮，把整行宽度让给轨道（快速调节面板用，
+/// 那里一行只有 200pt 出头，按钮会把可拖动区域挤到几乎没有）。
+@property (nonatomic, assign) BOOL compact;
 
 @property (nonatomic, copy, nullable) void (^onValueChanged)(double value);
 @property (nonatomic, copy, nullable) void (^onEditingChanged)(BOOL editing);

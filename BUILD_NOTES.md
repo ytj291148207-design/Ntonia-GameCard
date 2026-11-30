@@ -302,3 +302,9 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **修复设置页空白**（1.1-91 去掉 ivar 访问后的副作用）：重写 `specifiers` getter 时父类内部走的是 ivar，不经过 getter，所以列表被当成空的。现在三路兜底：① 重写 `loadSpecifiersFromPlistName:target:`（标准扩展点）；② 重写 `specifiers` getter 并通过 `[super setSpecifiers:]` 回写父类缓存（不碰 ivar 符号）；③ `viewDidLoad` 里若仍为空则 `setSpecifiers:` + `reloadSpecifiers`。并把 specifier 数量写进 `/var/mobile/Media/PerfectGrabber-settings.log`，万一还空白可据此定位。
 - **修复快速调节面板方向错乱**（横屏时滑块竖排、整块跑到卡片右边、文字竖写）：根因是卡片在横屏时自己带 90° transform 来抵消窗口方向，而面板以 identity 挂上去就躺倒了。现在面板**套用与卡片完全相同的 transform**，位置按卡片的本地坐标（卡片本地 +y = 玩家看到的下方）换算到宿主坐标，固定 **500pt 宽**、与卡片同中线、紧贴卡片下沿；下方空间不足时压缩高度（面板内部可滚动）。
 - 面板出现/消失动画只做淡入淡出，不再改 transform（旧的位移动画会把旋转覆盖掉，导致面板"跳"一下再躺倒）。
+
+## 1.1-93（2026-11-30）
+- **修复设置页闪退（SIGABRT @ -[PSListController tableView:cellForRowAtIndexPath:]）**：根因是"specifier 的 cell 类型是 PSSliderCell、cellClass 却指向自定义的 PGSliderCell"，PSListController 会向这个混合体发送滑块相关消息，PGSliderCell 没实现 → unrecognized selector → 转发崩溃。设置页滑块改回**系统原生 PSSliderCell**（不再设 cellClass / 高度），只保留 group 标题的加粗放大。
+- specifier 数组不再在 `specifiers` getter 里调 `[super setSpecifiers:]`（父类 setter 会释放旧数组，tableView 还持有旧 cell 的 specifier → 野指针），改成 `viewDidLoad` 里一次性交给父类；刷新统一走 `pgReloadSpecifiers`（先建好新数组再整体替换）。
+- **快速调节面板滑块拉不动**：① `UIScrollView` 设 `delaysContentTouches=NO`、`canCancelContentTouches=NO`，不再抢滑块的触摸；② PGSliderBar 新增紧凑模式，面板里隐藏 ± 按钮，轨道宽度从约 32pt 放宽到约 130pt；③ 行内标题宽度 56 → 50。
+- 媒体卡片顶边 0pt → **1pt**（三个布局分支同步）。

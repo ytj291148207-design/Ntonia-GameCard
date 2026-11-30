@@ -98,6 +98,10 @@ static void PGQuickWrite(NSString *key, double value) {
     _scrollView.showsVerticalScrollIndicator = YES;
     _scrollView.alwaysBounceVertical = YES;
     _scrollView.backgroundColor = UIColor.clearColor;
+    // 关键：不要让滚动视图抢滑块的触摸（默认 delaysContentTouches 会让滑块
+    // 拖不动，canCancelContentTouches 会在拖动中把触摸取消掉）。
+    _scrollView.delaysContentTouches = NO;
+    _scrollView.canCancelContentTouches = NO;
     [self addSubview:_scrollView];
 
     _contentScale = 1.0;
@@ -133,6 +137,7 @@ static void PGQuickWrite(NSString *key, double value) {
 
         row.bar = [PGSliderBar new];
         row.bar.darkStyle = YES;
+        row.bar.compact = YES;
         row.bar.showsPercent = row.percent;
         row.bar.minimumValue = row.minimum;
         row.bar.maximumValue = row.maximum;
@@ -217,7 +222,7 @@ static void PGQuickWrite(NSString *key, double value) {
     NSUInteger perColumn = (NSUInteger)ceil((double)self.rows.count / (double)columns);
     CGFloat columnGap = 8.0 * scale;
     CGFloat rowWidth = MAX(0.0, (width - pad * 2.0 - columnGap * (CGFloat)(columns - 1)) / (CGFloat)columns);
-    CGFloat titleWidth = MIN(56.0 * scale, MAX(38.0 * scale, rowWidth * 0.26));
+    CGFloat titleWidth = MIN(50.0 * scale, MAX(34.0 * scale, rowWidth * 0.24));
     CGFloat barGap = 6.0 * scale;
     CGFloat rowH = [self pgRowHeight];
     CGFloat gap = [self pgRowGap];

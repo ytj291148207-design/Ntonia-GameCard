@@ -115,25 +115,29 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (NSMutableArray *)specifiers {
-    // 三层保障之一：直接重写 getter（历史上这条最可靠），但**通过父类的
-    // setSpecifiers: 回写**，不自己碰 _specifiers ivar 符号——那个符号在
-    // 某些系统的 Preferences 里找不到，dyld 会在加载 bundle 时直接崩。
+    // 只在首次构建；这里绝不能调 [super setSpecifiers:]——父类 setter 会释放旧数组，
+    // 而 tableView 可能还持有旧 specifier，下一秒 cellForRow 就是野指针（SIGABRT）。
     if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
-    _pgCachedSpecifiers = [self pgBuildSpecifiers];
-    @try { [super setSpecifiers:_pgCachedSpecifiers]; } @catch (__unused NSException *exception) { }
-    return _pgCachedSpecifiers;
+    return [self pgBuildSpecifiers];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    // 兜底：某些系统上 plist 名对不上时父类不会走上面的加载方法，这里再塞一次。
-    NSUInteger count = [self specifiers].count;
-    if (count == 0) {
-        [self setSpecifiers:[self pgBuildSpecifiers]];
-        [self reloadSpecifiers];
-        count = [self specifiers].count;
-    }
-    PGAppendSettingsLog([NSString stringWithFormat:@"viewDidLoad：specifier 数量 %lu", (unsigned long)count]);
+    // 统一在 viewDidLoad 里把数组交给父类（父类内部走自己的 ivar，不经过 getter，
+    // 所以必须显式 set 一次，否则列表是空的）。只做一次，不会递归。
+    NSMutableArray *items = [self pgBuildSpecifiers];
+    [self setSpecifiers:items];
+    [self reloadSpecifiers];
+    PGAppendSettingsLog([NSString stringWithFormat:@"viewDidLoad：specifier 数量 %lu",
+                         (unsigned long)items.count]);
+}
+
+- (void)pgReloadSpecifiers {
+    // 先建好新数组再一次性换掉，避免 table 在"旧数组已释放、新数组未挂上"的空档里取 cell。
+    _pgCachedSpecifiers = nil;
+    NSMutableArray *items = [self pgBuildSpecifiers];
+    [self setSpecifiers:items];
+    [self reloadSpecifiers];
 }
 
 - (NSMutableArray *)pgBuildSpecifiers {
@@ -182,13 +186,14 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 - (PSSpecifier *)sliderSpecifierWithTitle:(NSString *)title key:(NSString *)key
                                  default:(id)value min:(id)minimum max:(id)maximum {
-    // 标题只放在 group header 上，cell 内只画胶囊滑块（和卡片里的快速调节面板同一套外观）。
+    // 用系统原生 PSSliderCell：自定义 cellClass 在部分系统上会走到
+    // "cellClass 是自定义类、cellType 却是 PSSliderCell" 的混合路径，
+    // PSListController 会向 cell 发它没实现的滑块方法 → unrecognized selector 闪退。
+    // 设置页这里只求稳定，胶囊外观放在卡片里的快速调节面板。
     (void)title;
     PSSpecifier *slider = [self preferenceNamed:@"" key:key defaultValue:value cell:PSSliderCell];
     [slider setProperty:minimum forKey:PGPSControlMinimumKey];
     [slider setProperty:maximum forKey:PGPSControlMaximumKey];
-    [slider setProperty:@"PGSliderCell" forKey:PGPSCellClassKey];
-    [slider setProperty:@66 forKey:PGPSTableCellHeightKey];
     return slider;
 }
 
@@ -209,9 +214,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)cycleCornerStyle {
     NSInteger style = [PGReadValue(@"CornerStyle", @0) integerValue];
     PGWriteValue(@"CornerStyle", @(style == 1 ? 0 : 1));
-    _pgCachedSpecifiers = nil;
-    [self setSpecifiers:nil];
-    [self reloadSpecifiers];
+    [self pgReloadSpecifiers];
 }
 
 /// 卡片质感：0 = 默认，1 = 毛玻璃，2 = 高斯模糊。
@@ -238,18 +241,14 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)toggleEdgeSnap {
     BOOL snap = [PGReadValue(@"EdgeSnapV2", @NO) boolValue];
     PGWriteValue(@"EdgeSnapV2", @(!snap));
-    _pgCachedSpecifiers = nil;
-    [self setSpecifiers:nil];
-    [self reloadSpecifiers];
+    [self pgReloadSpecifiers];
 }
 
 - (void)cycleBackgroundMode {
     NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
     NSInteger next = (mode + 1) % 3;
     PGWriteValue(@"BackgroundMode", @(next));
-    _pgCachedSpecifiers = nil;
-    [self setSpecifiers:nil];
-    [self reloadSpecifiers];
+    [self pgReloadSpecifiers];
 }
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
@@ -351,9 +350,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
     [self storeSelectedColor:viewController.selectedColor];
     self.activeColorKey = nil;
-    _pgCachedSpecifiers = nil;
-    [self setSpecifiers:nil];
-    [self reloadSpecifiers];
+    [self pgReloadSpecifiers];
 }
 
 - (void)onResetSettings {

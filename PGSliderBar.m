@@ -154,6 +154,13 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     [self applyStyle];
 }
 
+- (void)setCompact:(BOOL)compact {
+    _compact = compact;
+    self.minusButton.hidden = compact;
+    self.plusButton.hidden = compact;
+    [self setNeedsLayout];
+}
+
 - (void)setMinimumValue:(double)minimumValue {
     _minimumValue = minimumValue;
     self.slider.minimumValue = (float)minimumValue;
@@ -238,18 +245,28 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     self.capsuleView.frame = self.bounds;
     self.capsuleView.layer.cornerRadius = height * 0.5;
 
-    CGFloat valueWidth = 46.0 * scale;
-    CGFloat sidePad = 6.0 * scale;
+    CGFloat valueWidth = (self.compact ? 40.0 : 46.0) * scale;
+    CGFloat sidePad = (self.compact ? 5.0 : 6.0) * scale;
     CGFloat buttonWidth = 24.0 * scale;
     CGFloat itemGap = 2.0 * scale;
-    CGFloat sliderX = sidePad + buttonWidth + itemGap;
-    CGFloat sliderRight = width - sidePad - valueWidth - buttonWidth - itemGap;
-    CGFloat sliderWidth = MAX(24.0, sliderRight - sliderX);
 
-    CGFloat buttonY = (height - buttonWidth) * 0.5;
-    self.minusButton.frame = CGRectMake(sidePad, buttonY, buttonWidth, buttonWidth);
+    CGFloat sliderX;
+    CGFloat sliderWidth;
+    if (self.compact) {
+        // 紧凑版：没有 ± 按钮，轨道从左边距一直铺到数值前面。
+        sliderX = sidePad;
+        sliderWidth = MAX(24.0, width - sidePad * 2.0 - valueWidth - 4.0 * scale);
+        self.minusButton.frame = CGRectZero;
+        self.plusButton.frame = CGRectZero;
+    } else {
+        sliderX = sidePad + buttonWidth + itemGap;
+        CGFloat sliderRight = width - sidePad - valueWidth - buttonWidth - itemGap;
+        sliderWidth = MAX(24.0, sliderRight - sliderX);
+        CGFloat buttonY = (height - buttonWidth) * 0.5;
+        self.minusButton.frame = CGRectMake(sidePad, buttonY, buttonWidth, buttonWidth);
+        self.plusButton.frame = CGRectMake(sliderX + sliderWidth + itemGap, buttonY, buttonWidth, buttonWidth);
+    }
     self.slider.frame = CGRectMake(sliderX, 0.0, sliderWidth, height);
-    self.plusButton.frame = CGRectMake(sliderX + sliderWidth + itemGap, buttonY, buttonWidth, buttonWidth);
     self.valueLabel.frame = CGRectMake(width - sidePad - valueWidth, 0.0, valueWidth, height);
 }
 

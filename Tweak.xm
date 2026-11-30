@@ -386,8 +386,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         // manually guessed rotation; this preserves the correct anchor and axes.
         CGFloat cardWidth = MIN(frame.size.width, screen.width - 24.0);
         CGFloat cardHeight = MIN(frame.size.height, screen.height - 24.0);
-        // 顶边贴屏幕最上沿（0pt）：不再按刘海安全区往下推。
-        CGFloat top = 0.0;
+        // 顶边贴屏幕最上沿，只留 1pt 视觉缝隙。
+        CGFloat top = 1.0;
         CGPoint screenCenter = CGPointMake(screen.width * 0.5, top + cardHeight * 0.5);
         CGPoint screenX = CGPointMake(screenCenter.x + 1.0, screenCenter.y);
         id screenSpace = UIScreen.mainScreen.coordinateSpace;
@@ -633,8 +633,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         // 默认居中（横竖屏一致）。
         left = (canvasWidth - width) * 0.5;
     }
-    // 卡片顶边贴屏幕最上沿：不留状态栏 / 灵动岛空位（0pt）。
-    CGFloat top = 0.0;
+    // 卡片顶边贴屏幕最上沿，只留 1pt 视觉缝隙。
+    CGFloat top = 1.0;
     CGFloat h = MIN(height, MAX(1.0, canvasHeight));
     (void)landscape;
     return CGRectMake(left, top, width, h);
@@ -691,8 +691,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         CGFloat width = MIN(frame.size.width, widthLimit);
         CGFloat safeTop = self.overlayWindow.safeAreaInsets.top;
         (void)safeTop;
-        // 顶边固定贴屏幕最上沿（0pt），横竖屏一致。
-        CGFloat y = 0.0;
+        // 顶边固定贴屏幕最上沿（1pt），横竖屏一致。
+        CGFloat y = 1.0;
         CGFloat cardHeight = MIN(frame.size.height, MAX(1.0, overlayHeight));
         BOOL snap = NO;
         @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
@@ -731,8 +731,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
         CGFloat landscapeWidth = UIScreen.mainScreen.coordinateSpace.bounds.size.width;
         CGFloat widthLimit = landscape ? MAX(1.0, landscapeWidth - 24.0) : MAX(1.0, overlayWidth - 16.0);
         CGFloat width = MIN(frame.size.width, widthLimit);
-        // 顶边固定贴屏幕最上沿（0pt），横竖屏一致。
-        CGFloat y = 0.0;
+        // 顶边固定贴屏幕最上沿（1pt），横竖屏一致。
+        CGFloat y = 1.0;
         CGFloat cardHeight = MIN(height, MAX(1.0, overlayHeight));
         BOOL snap = NO;
         @try { snap = PerfectGrabberPreferences.sharedPreferences.edgeSnap; } @catch (__unused NSException *exception) { snap = NO; }
