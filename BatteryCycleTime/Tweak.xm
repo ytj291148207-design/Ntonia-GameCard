@@ -10,7 +10,9 @@ static NSString * const BCFile = @"/var/mobile/Library/Preferences/com.netskao.b
 static NSString * const BCBatteryChanged = @"com.netskao.batterycycletime.changed";
 static const void *BCNativeTextKey = &BCNativeTextKey;
 static const void *BCNativeTitleKey = &BCNativeTitleKey;
-static const void *BCInstalledTapKey = &BCInstalledTapKey;
+static const void *BCTapOverlayKey = &BCTapOverlayKey;
+static NSTimeInterval gLastPageScan = 0;
+static dispatch_source_t gPageScanTimer;
 static BOOL gTrackingReady = NO;
 static NSMutableDictionary *gState;
 static BOOL gScreenOn = NO;
@@ -19,6 +21,7 @@ static BOOL gSawFull = NO;
 static dispatch_source_t gBatteryTimer;
 static NSHashTable<UIView *> *gPageRootTable;
 static void BCRefreshBatteryPage(UIView *root);
+static void BCScanVisibleWindows(void);
 static UIView *BCCurrentPageRoot(void) { return gPageRootTable.allObjects.firstObject; }
 static void BCRememberPageRoot(UIView *root) {
     if (!gPageRootTable) gPageRootTable = [NSHashTable weakObjectsHashTable];
@@ -180,11 +183,11 @@ static NSString *BCNormalize(NSString *text) {
 }
 static BOOL BCIsOnTitle(NSString *text) {
     NSString *s = BCNormalize(text).lowercaseString;
-    return [s containsString:@"屏幕打开"] || [s containsString:@"屏幕开启"] || [s containsString:@"screenon"] || [s containsString:@"screenon"];
+    return [s containsString:@"屏幕打开"] || [s containsString:@"屏幕开启"] || [s containsString:@"screenon"] || [s containsString:@"screen on"];
 }
 static BOOL BCIsOffTitle(NSString *text) {
     NSString *s = BCNormalize(text).lowercaseString;
-    return [s containsString:@"屏幕关闭"] || [s containsString:@"screenoff"] || [s containsString:@"screenoff"];
+    return [s containsString:@"屏幕关闭"] || [s containsString:@"screenoff"] || [s containsString:@"screen off"];
 }
 static BOOL BCIsDuration(NSString *text) {
     NSString *s = BCNormalize(text);
@@ -202,6 +205,11 @@ static NSString *BCFormatDuration(NSTimeInterval seconds) {
     if (hours > 0) return [NSString stringWithFormat:@"%ld小时%ld分钟", (long)hours, (long)minutes];
     return [NSString stringWithFormat:@"%ld分钟", (long)minutes];
 }
+static NSString *BCLabelText(UILabel *label) {
+    if (![label isKindOfClass:[UILabel class]]) return @"";
+    if (label.text.length) return label.text;
+    return label.attributedText.string ?: @"";
+}
 static NSArray<UILabel *> *BCCollectLabels(UIView *view) {
     NSMutableArray *result = [NSMutableArray array];
     if ([view isKindOfClass:[UILabel class]]) [result addObject:(UILabel *)view];
@@ -218,9 +226,12 @@ static void BCToggleMode(void) {
     if (root) BCRefreshBatteryPage(root);
 }
 @interface BCTapTarget : NSObject
+- (void)tapped:(UITapGestureRecognizer *)recognizer;
+- (void)buttonTapped:(UIButton *)button;
 @end
 @implementation BCTapTarget
 - (void)tapped:(UITapGestureRecognizer *)recognizer { if (recognizer.state == UIGestureRecognizerStateRecognized) BCToggleMode(); }
+- (void)buttonTapped:(UIButton *)button { BCToggleMode(); }
 @end
 static BCTapTarget *gTapTarget;
 static UILabel *BCNearestValue(UILabel *title, NSArray<UILabel *> *labels) {
@@ -239,40 +250,73 @@ static UILabel *BCNearestValue(UILabel *title, NSArray<UILabel *> *labels) {
     }
     return best;
 }
+static void BCScanVisibleWindows(void) {
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if (now - gLastPageScan < 0.8) return;
+    gLastPageScan = now;
+    UIWindow *key = nil;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                if (!window.hidden && window.alpha > 0.01 && window.rootViewController && (!key || window.isKeyWindow)) {
+                    key = window;
+                    if (window.isKeyWindow) break;
+                }
+            }
+        }
+    }
+    if (!key) key = UIApplication.sharedApplication.keyWindow;
+    if (key.rootViewController) BCRefreshBatteryPage(key.rootViewController.view);
+}
 static void BCRefreshBatteryPage(UIView *root) {
     if (!root || !root.window) return;
     BCRememberPageRoot(root);
     NSArray<UILabel *> *labels = BCCollectLabels(root);
-    BOOL hasBatteryTitle = NO;
-    for (UILabel *label in labels) {
-        NSString *t = BCNormalize(label.text).lowercaseString;
-        if ([t containsString:@"电池电量"] || [t containsString:@"battery level"] || [t containsString:@"battery usage"]) { hasBatteryTitle = YES; break; }
-    }
-    if (!hasBatteryTitle) return;
     if (!gState) gState = BCReadState();
     UILabel *onTitle = nil, *offTitle = nil;
     for (UILabel *label in labels) {
-        if (BCIsOnTitle(label.text)) onTitle = label;
-        if (BCIsOffTitle(label.text)) offTitle = label;
+        NSString *text = BCLabelText(label);
+        if (BCIsOnTitle(text)) onTitle = label;
+        if (BCIsOffTitle(text)) offTitle = label;
     }
+    // The row labels themselves are the most reliable page marker. Some iOS
+    // builds do not expose the chart caption as a UILabel at all.
+    if (!onTitle || !offTitle) return;
     NSArray<UILabel *> *titles = @[onTitle ?: (id)[NSNull null], offTitle ?: (id)[NSNull null]];
     for (NSUInteger i = 0; i < 2; i++) {
         id item = titles[i];
         if (item == [NSNull null]) continue;
         UILabel *title = item;
-        if (!objc_getAssociatedObject(title, BCNativeTitleKey)) objc_setAssociatedObject(title, BCNativeTitleKey, title.text ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        NSString *baseTitle = objc_getAssociatedObject(title, BCNativeTitleKey) ?: title.text ?: @"";
-        title.text = BCShowCycle() ? [baseTitle stringByAppendingString:@"（上次充电）"] : baseTitle;
+        NSString *visibleTitle = BCLabelText(title);
+        NSString *baseTitle = objc_getAssociatedObject(title, BCNativeTitleKey);
+        if (!baseTitle) {
+            baseTitle = visibleTitle;
+            NSRange marker = [baseTitle rangeOfString:@"（本轮）"];
+            if (marker.location == NSNotFound) marker = [baseTitle rangeOfString:@"（上次充电）"];
+            if (marker.location != NSNotFound) baseTitle = [baseTitle substringToIndex:marker.location];
+            objc_setAssociatedObject(title, BCNativeTitleKey, baseTitle, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        NSString *wantedTitle = BCShowCycle() ? [baseTitle stringByAppendingString:@"（上次充电）"] : [baseTitle stringByAppendingString:@"（系统统计）"];
+        if (![visibleTitle isEqualToString:wantedTitle]) title.text = wantedTitle;
         UILabel *value = BCNearestValue(title, labels);
         if (!value) continue;
         if (!objc_getAssociatedObject(value, BCNativeTextKey)) objc_setAssociatedObject(value, BCNativeTextKey, value.text ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!objc_getAssociatedObject(value, BCInstalledTapKey)) {
-            value.userInteractionEnabled = YES;
-            gTapTarget = gTapTarget ?: [BCTapTarget new];
-            UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:gTapTarget action:@selector(tapped:)];
-            tap.cancelsTouchesInView = NO;
-            [value addGestureRecognizer:tap];
-            objc_setAssociatedObject(value, BCInstalledTapKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        gTapTarget = gTapTarget ?: [BCTapTarget new];
+        UIView *host = value.superview;
+        if (host && !objc_getAssociatedObject(value, BCTapOverlayKey)) {
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            button.backgroundColor = UIColor.clearColor;
+            button.accessibilityLabel = @"切换上次充电后亮屏统计";
+            [button addTarget:gTapTarget action:@selector(buttonTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [host addSubview:button];
+            objc_setAssociatedObject(value, BCTapOverlayKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        UIButton *overlay = objc_getAssociatedObject(value, BCTapOverlayKey);
+        if (overlay && overlay.superview == host) {
+            CGRect frame = [value convertRect:value.bounds toView:host];
+            overlay.frame = CGRectInset(frame, -12.0, -8.0);
+            overlay.hidden = NO;
         }
         if (BCShowCycle()) {
             NSString *key = i == 0 ? @"screenOnSeconds" : @"screenOffSeconds";
@@ -312,6 +356,12 @@ static void BCRefreshBatteryPage(UIView *root) {
             gState = BCReadState();
             %init(BatteryCycleTimeUI);
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, BCStateChanged, (__bridge CFStringRef)BCBatteryChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gPageScanTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+                dispatch_source_set_timer(gPageScanTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 3);
+                dispatch_source_set_event_handler(gPageScanTimer, ^{ BCScanVisibleWindows(); });
+                dispatch_resume(gPageScanTimer);
+            });
         }
     }
 }
