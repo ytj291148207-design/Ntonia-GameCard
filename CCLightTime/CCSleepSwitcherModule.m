@@ -11,11 +11,10 @@
 #import <sys/stat.h>
 
 // ---------------------------------------------------------------------------
-// 版本 0.1.9
-// 1. 模块图标：默认使用 Resources/icon@3x.png（120x120，半透明），并支持用户
-//    在固定路径放置同名图片替换，无需改源码。
-// 2. 单击模块 → 展开选择面板（预设档位 + 自定义秒数）；长按不再展开。
-// 3. “设置 → 控制中心”列表（CC 模块库）同样显示该图标。
+// 版本 0.1.10
+// 1. 磁贴及“设置 → 控制中心”列表共用新上传的透明钟表加锁图。
+// 2. 单击 tile 请求原生 Control Center 展开；长按不触发展开。
+// 3. 选择器使用双列大卡片布局；不再呈现模态弹窗兜底。
 // ---------------------------------------------------------------------------
 
 static const NSInteger kNeverTimeout = INT_MAX;
@@ -209,19 +208,17 @@ static NSString *STBundleIconPath(NSBundle *bundle) {
     return [bundlePath stringByAppendingPathComponent:kIconFileName];
 }
 
-// 图标加载顺序：用户自定义 > 已安装 bundle > 源码 Resources 兜底。
-// 用户替换图标后只需 respring（或等控制中心模块刷新）即可生效，不必重装。
+// 图标加载顺序：bundle 内默认图 > 用户自定义 > 固定路径兜底。
+// bundle 优先保证升级后使用随包更新的新图标，防止旧自定义图覆盖本次提交。
 static NSArray<NSString *> *STIconCandidatePaths(NSBundle *bundle) {
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
-    // 1. 用户自定义（推荐路径）
-    [paths addObject:[kUserIconDirectory stringByAppendingPathComponent:kIconFileName]];
-    // 2. 模块自身 bundle（rootless / roothide / rootful 下的真实路径）
     NSString *ownPath = STBundleIconPath(bundle);
     if (ownPath.length) {
         [paths addObject:ownPath];
         [paths addObject:[ownPath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Resources/icon@3x.png"]];
     }
-    // 3. 固定安装路径（bundle 路径解析异常时兜底）
+    [paths addObject:[kUserIconDirectory stringByAppendingPathComponent:kIconFileName]];
+
     [paths addObject:[kBundleInstallPathRootless stringByAppendingPathComponent:kIconFileName]];
     [paths addObject:[kBundleInstallPathRootful stringByAppendingPathComponent:kIconFileName]];
     return paths;
@@ -294,39 +291,8 @@ static UIImage *STFallbackGlyph(void) {
 @property (nonatomic, assign) BOOL tapRequestedExpansion;
 @property (nonatomic, assign) CFTimeInterval tapTimestamp;
 @property (nonatomic, assign) NSUInteger tapExpansionRequestID;
-@property (nonatomic, assign) BOOL presentingSheet;
 - (void)chooseTimeout:(NSInteger)timeout completion:(void (^)(BOOL success))completion;
-- (void)presentPickerAsSheetIfNeeded;
 @end
-
-// 兜底：CC 的 requestExpandModule 不可用时，用普通弹窗展示同一套面板。
-@interface STTimeoutSheetController : UIViewController
-- (instancetype)initWithPicker:(STTimeoutPickerController *)picker;
-@end
-
-static UIViewController *STTopViewController(void) {
-    UIWindow *best = nil;
-    UIWindowScene *activeScene = nil;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        UIWindowScene *candidate = (UIWindowScene *)scene;
-        if (candidate.activationState == UISceneActivationStateForegroundActive) {
-            activeScene = candidate;
-            break;
-        }
-        if (!activeScene && candidate.activationState == UISceneActivationStateForegroundInactive) {
-            activeScene = candidate;
-        }
-    }
-    for (UIWindow *window in activeScene.windows) {
-        if (window.isHidden || window.alpha <= 0.01 || window.windowLevel >= UIWindowLevelAlert) continue;
-        if (!best || window.windowLevel > best.windowLevel) best = window;
-    }
-    if (!best) return nil;
-    UIViewController *controller = best.rootViewController;
-    while (controller.presentedViewController) controller = controller.presentedViewController;
-    return controller;
-}
 
 static void STInvokeExpand(CCUIContentModuleContext *context) {
     SEL selector = @selector(requestExpandModule);
@@ -368,23 +334,27 @@ static void STHaptic(void) {
     UIButton *_customButton;
 }
 
-- (CGFloat)preferredExpandedContentHeight { return 292.0; }
-- (CGFloat)preferredExpandedContentWidth { return 340.0; }
+- (CGFloat)preferredExpandedContentHeight { return 440.0; }
+- (CGFloat)preferredExpandedContentWidth { return 360.0; }
 - (BOOL)providesOwnPlatter { return NO; }
 
 // 只有“单击”路径会置位 tapRequestedExpansion，因此长按无法进入展开态。
 // 同时用时间窗口兜底，避免上一次点击的残留标记被长按复用。
 - (BOOL)shouldBeginTransitionToExpandedContentModule {
-    STTimeoutModule *module = self.module;
-    if (!module || !module.tapRequestedExpansion) return NO;
-    CFTimeInterval delta = CACurrentMediaTime() - module.tapTimestamp;
-    return delta >= 0 && delta < 1.2;
+    // The module sets a one-shot authorization immediately before requesting
+    // native expansion. Do not reject the system transition on a fixed deadline:
+    // Control Center animation latency varies with device load and orientation.
+    return self.module.tapRequestedExpansion;
 }
 - (BOOL)shouldFinishTransitionToExpandedContentModule { return YES; }
 - (BOOL)canDismissPresentedContent { return YES; }
 
 - (void)didTransitionToExpandedContentMode:(BOOL)didTransition {
-    if (didTransition && self.module.tapRequestedExpansion) self.module.tapRequestedExpansion = NO;
+    if (didTransition) {
+        self.module.tapRequestedExpansion = NO;
+        // This is the first point at which the system Auto-Lock APIs are read.
+        [self refreshPicker];
+    }
 }
 
 - (void)viewDidLoad {
@@ -414,21 +384,21 @@ static void STHaptic(void) {
         button.layer.cornerRadius = 12;
         button.layer.masksToBounds = YES;
         [button addTarget:self action:@selector(optionTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [button.heightAnchor constraintEqualToConstant:44].active = YES;
+        [button.heightAnchor constraintEqualToConstant:52].active = YES;
         [_optionButtons addObject:button];
         [buttons addObject:button];
     }
     NSMutableArray<UIStackView *> *rows = [NSMutableArray array];
-    for (NSInteger row = 0; row < 3; row++) {
-        NSInteger start = row * 3;
-        NSInteger count = MIN(3, (NSInteger)buttons.count - start);
+    for (NSInteger row = 0; row < 4; row++) {
         NSMutableArray *rowButtons = [NSMutableArray array];
-        for (NSInteger col = 0; col < count; col++) [rowButtons addObject:buttons[start + col]];
-        while (rowButtons.count < 3) [rowButtons addObject:[UIView new]];
+        for (NSInteger col = 0; col < 2; col++) {
+            NSInteger index = row * 2 + col;
+            [rowButtons addObject:index < (NSInteger)buttons.count ? buttons[index] : (id)[UIView new]];
+        }
         UIStackView *rowStack = [[UIStackView alloc] initWithArrangedSubviews:rowButtons];
         rowStack.axis = UILayoutConstraintAxisHorizontal;
         rowStack.distribution = UIStackViewDistributionFillEqually;
-        rowStack.spacing = 8;
+        rowStack.spacing = 12;
         [rows addObject:rowStack];
     }
 
@@ -438,7 +408,7 @@ static void STHaptic(void) {
     _customButton.layer.cornerRadius = 12;
     _customButton.layer.masksToBounds = YES;
     [_customButton addTarget:self action:@selector(customTapped) forControlEvents:UIControlEventTouchUpInside];
-    [_customButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [_customButton.heightAnchor constraintEqualToConstant:52].active = YES;
 
     NSMutableArray *parts = [NSMutableArray arrayWithObject:header];
     [parts addObjectsFromArray:rows];
@@ -454,7 +424,9 @@ static void STHaptic(void) {
         [root.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:12],
         [root.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.bottomAnchor constant:-12]
     ]];
-    [self refreshPicker];
+    // Do not touch ManagedConfiguration when Control Center merely loads the
+    // compact tile; the selected timeout is read after the card becomes visible.
+    _currentLabel.text = @"展开后读取当前自动锁定时间";
 }
 
 - (void)optionTapped:(UIButton *)button {
@@ -504,10 +476,7 @@ static void STHaptic(void) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) self = weakSelf;
                 if (!self) return;
-                UIViewController *parent = self.parentViewController;
-                if ([parent isKindOfClass:NSClassFromString(@"STTimeoutSheetController")]) {
-                    [parent dismissViewControllerAnimated:YES completion:nil];
-                } else if (self.module.picker == self) {
+                if (self.module.picker == self) {
                     STDismissExpanded(self.module.contentModuleContext);
                 } else if (self.presentingViewController) {
                     [self dismissViewControllerAnimated:YES completion:nil];
@@ -560,65 +529,7 @@ static void STHaptic(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self refreshPicker];
-}
-@end
-
-// ---------------------------------------------------------------------------
-// MARK: - 兜底弹窗容器
-// ---------------------------------------------------------------------------
-
-@implementation STTimeoutSheetController {
-    STTimeoutPickerController *_picker;
-    UIVisualEffectView *_card;
-}
-
-- (instancetype)initWithPicker:(STTimeoutPickerController *)picker {
-    self = [super initWithNibName:nil bundle:nil];
-    if (self) {
-        _picker = picker;
-        self.modalPresentationStyle = UIModalPresentationOverFullScreen;
-        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-    }
-    return self;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
-
-    UIBlurEffect *effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
-    _card = [[UIVisualEffectView alloc] initWithEffect:effect];
-    _card.layer.cornerRadius = 22.0;
-    _card.layer.masksToBounds = YES;
-    if (@available(iOS 13.0, *)) _card.layer.cornerCurve = kCACornerCurveContinuous;
-    _card.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:_card];
-
-    [self addChildViewController:_picker];
-    [_picker.view setTranslatesAutoresizingMaskIntoConstraints:NO];
-    [_card.contentView addSubview:_picker.view];
-    [_picker didMoveToParentViewController:self];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [_card.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
-        [_card.widthAnchor constraintEqualToConstant:340],
-        [_card.heightAnchor constraintEqualToConstant:[_picker preferredExpandedContentHeight]],
-        [_picker.view.leadingAnchor constraintEqualToAnchor:_card.contentView.leadingAnchor],
-        [_picker.view.trailingAnchor constraintEqualToAnchor:_card.contentView.trailingAnchor],
-        [_picker.view.topAnchor constraintEqualToAnchor:_card.contentView.topAnchor],
-        [_picker.view.bottomAnchor constraintEqualToAnchor:_card.contentView.bottomAnchor]
-    ]];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(backgroundTapped:)];
-    [self.view addGestureRecognizer:tap];
-}
-
-- (void)backgroundTapped:(UITapGestureRecognizer *)gesture {
-    CGPoint point = [gesture locationInView:self.view];
-    if (CGRectContainsPoint(_card.frame, point)) return;
-    [self dismissViewControllerAnimated:YES completion:nil];
+    if (self.module.tapRequestedExpansion || self.view.window != nil) [self refreshPicker];
 }
 @end
 
@@ -639,54 +550,36 @@ static void STHaptic(void) {
 - (BOOL)isSelected { return NO; }
 
 - (void)setSelected:(BOOL)selected {
-    // CCUIToggleModule routes a short tile tap through setSelected:. Keep the
-    // tile momentary (never toggle on/off) and expand the picker. Long press
-    // never reaches this method, so it cannot open the panel any more.
-    if (!selected || gSTIsApplying) return;
+    // A short CC tile press arrives as selected=YES. Keep it momentary and let
+    // Control Center itself expand this controller; never present a lookalike
+    // modal sheet outside the native CC transition.
+    if (!selected || gSTIsApplying || self.tapRequestedExpansion) return;
     CFTimeInterval now = CACurrentMediaTime();
     if (now - self.tapTimestamp < 0.35) return;
     self.tapTimestamp = now;
-    self.tapRequestedExpansion = YES;
-    NSUInteger requestID = ++self.tapExpansionRequestID;
 
     CCUIContentModuleContext *context = self.contentModuleContext;
     BOOL contextValid = [context isKindOfClass:NSClassFromString(@"CCUIContentModuleContext")];
     if (!context || !contextValid || ![context respondsToSelector:@selector(requestExpandModule)]) {
-        NSLog(@"[CCLightTime] Control Center module context/expansion API unavailable, using sheet fallback");
-        self.tapRequestedExpansion = NO;
-        [self presentPickerAsSheetIfNeeded];
+        NSLog(@"[CCLightTime] Native Control Center expansion context is unavailable");
         return;
     }
-    // Let the module view controller finish the tap event before asking CC to
-    // present its expanded controller, then clear the one-shot transition gate.
+
+    self.tapRequestedExpansion = YES;
+    NSUInteger requestID = ++self.tapExpansionRequestID;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
+        if (!self || self.tapExpansionRequestID != requestID) return;
         STInvokeExpand(context);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            if (self.tapExpansionRequestID == requestID) self.tapRequestedExpansion = NO;
-            // 若展开没有真正发生（个别系统版本 context 失效），用弹窗兜底，
-            // 保证“单击一定能选时间”。
-            if (self.picker.view.window == nil) [self presentPickerAsSheetIfNeeded];
+            if (!self || self.tapExpansionRequestID != requestID) return;
+            BOOL attached = self.picker.view.window != nil;
+            self.tapRequestedExpansion = NO;
+            if (!attached) NSLog(@"[CCLightTime] Native Control Center expansion did not attach the picker");
         });
     });
-}
-
-- (void)presentPickerAsSheetIfNeeded {
-    if (self.presentingSheet) return;
-    if (self.picker.view.window != nil) return;
-    UIViewController *top = STTopViewController();
-    if (!top || top.presentedViewController) return;
-    self.presentingSheet = YES;
-    STTimeoutSheetController *sheet = [[STTimeoutSheetController alloc] initWithPicker:self.picker];
-    __weak typeof(self) weakSelf = self;
-    [top presentViewController:sheet animated:YES completion:^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (self) self.presentingSheet = NO;
-    }];
 }
 
 - (UIImage *)iconGlyph {

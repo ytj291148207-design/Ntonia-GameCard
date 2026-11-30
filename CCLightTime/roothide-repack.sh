@@ -12,8 +12,8 @@ fi
 bundle="$root/Library/ControlCenter/Bundles/CCLightTimeModule.bundle"
 test -x "$bundle/CCLightTimeModule"
 /usr/libexec/PlistBuddy -c 'Print :NSPrincipalClass' "$bundle/Info.plist" | grep -Fx 'STTimeoutModule'
-/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 2' "$bundle/Info.plist"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.1.9' "$bundle/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 3' "$bundle/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.1.10' "$bundle/Info.plist"
 # Single user-replaceable source asset: Resources/icon@3x.png (120x120 RGBA).
 # Theos can stage resources under the bundle root or Resources/; if not, copy
 # the tracked source file explicitly. Avoid a case-only source duplicate named
@@ -46,7 +46,7 @@ LDID="${THEOS:-$HOME/theos}/bin/ldid"
 if [ ! -x "$LDID" ]; then LDID="$(command -v ldid)"; fi
 test -n "$LDID" || { echo "ldid not found" >&2; exit 1; }
 "$LDID" -S "$bundle/CCLightTimeModule"
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.1.9+roothide.1/m' "$root/DEBIAN/control"
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.1.10+roothide.1/m' "$root/DEBIAN/control"
 mkdir -p "$(dirname "$dst")"
 dpkg-deb -Zlzma --root-owner-group -b "$root" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$root" "$dst"
 printf '%s\n' '--- Package metadata ---'

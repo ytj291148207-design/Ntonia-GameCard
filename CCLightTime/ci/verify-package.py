@@ -12,7 +12,8 @@ import zlib
 from pathlib import Path
 
 ROOT = Path("Library/ControlCenter/Bundles/CCLightTimeModule.bundle")
-VERSION = "0.1.9+roothide.1"
+VERSION = "0.1.10+roothide.1"
+ICON_SHA256 = "9944b0211f79f9f6189759a328e237c70427417223371319c299db3ff5e598e5"
 CPU_ARM64 = 0x0100000C
 MH_DYLIB = 6
 LC_CODE_SIGNATURE = 0x1D
@@ -135,7 +136,7 @@ def main(deb):
         require(stat.S_IMODE(binary.stat().st_mode) == 0o755, "module mode must be 0755")
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
         for key, value in {"CFBundleExecutable":"CCLightTimeModule", "CFBundlePackageType":"BNDL",
-                           "CFBundleShortVersionString":"0.1.9", "CFBundleVersion":"2",
+                           "CFBundleShortVersionString":"0.1.10", "CFBundleVersion":"3",
                            "NSPrincipalClass":"STTimeoutModule"}.items():
             require(info.get(key) == value, f"Info.plist {key} mismatch")
         require(set(info.get("CFBundleIconFiles", [])) >= {"Icon", "Icon@2x", "SettingsIcon@2x"},
@@ -143,6 +144,11 @@ def main(deb):
         for name, side in (("icon@3x.png",120),("Icon.png",40),("Icon@2x.png",80),
                            ("SettingsIcon.png",40),("SettingsIcon@2x.png",80)):
             check_png(bundle / name, side)
+        import hashlib
+        require(hashlib.sha256((bundle / "icon@3x.png").read_bytes()).hexdigest() == ICON_SHA256,
+                "tile icon is not the uploaded transparent clock/lock artwork")
+        require((bundle / "Icon@2x.png").read_bytes() == (bundle / "SettingsIcon@2x.png").read_bytes(),
+                "CC tile-list icon variants must match")
         check_macho(binary)
     print("RootHide DEB verified: package/version, payload, principal class, icons, signed arm64/arm64e MH_DYLIB")
 
