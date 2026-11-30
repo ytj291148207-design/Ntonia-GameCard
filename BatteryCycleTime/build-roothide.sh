@@ -39,7 +39,7 @@ if [ -n "$prefscur" ]; then install_name_tool -id "/Library/PreferenceBundles/Ba
 echo "--- linked libraries ---"
 otool -L "$bin"
 if otool -L "$bin" | grep -F '/var/jb/'; then echo 'Unrewritten /var/jb dependency'; exit 1; fi
-dpkg-deb -Zlzma --root-owner-group -b "$root" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$root" "$dst"
+dpkg-deb -Zxz --root-owner-group -b "$root" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$root" "$dst"
 echo '--- RootHide metadata ---'
 dpkg-deb -f "$dst" Package Version Architecture
 echo '--- payload ---'
