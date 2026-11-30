@@ -65,7 +65,10 @@ jobs:
           SETTINGS_ICON="$EXTRACT/Library/ControlCenter/Bundles/CCLightTimeModule.bundle/SettingsIcon@3x.png"
           test -s "$ICON"
           test -s "$SETTINGS_ICON"
-          python3 -c 'import sys; from PIL import Image; im=Image.open(sys.argv[1]); assert im.size == (120, 120) and im.mode == "RGBA"' "$ICON"
+          sips -g pixelWidth -g pixelHeight -g hasAlpha "$ICON" | tee "$RUNNER_TEMP/cc-icon-info.txt"
+          grep -q 'pixelWidth: 120' "$RUNNER_TEMP/cc-icon-info.txt"
+          grep -q 'pixelHeight: 120' "$RUNNER_TEMP/cc-icon-info.txt"
+          grep -q 'hasAlpha: yes' "$RUNNER_TEMP/cc-icon-info.txt"
           cmp -s "$ICON" "$SETTINGS_ICON"
           lipo -info "$MODULE"
           otool -arch arm64e -l "$MODULE" | grep 'LC_DYLD_CHAINED_FIXUPS'
