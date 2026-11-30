@@ -186,9 +186,10 @@ static void PGQuickWrite(NSString *key, double value) {
 - (CGFloat)pgRowGap { return 3.0 * self.contentScale; }
 - (CGFloat)pgHeaderHeight { return 17.0 * self.contentScale; }
 - (CGFloat)pgPadding { return 7.0 * self.contentScale; }
-/// 宽度够的时候并成两列，能少一半高度，面板不会太长。
+/// 固定一列：每行一个滑块，标题在左、轨道在右，从上往下依次排列。
 - (NSUInteger)pgColumnCountForWidth:(CGFloat)width {
-    return (width >= 400.0 && self.rows.count > 4) ? 2 : 1;
+    (void)width;
+    return 1;
 }
 
 - (CGFloat)preferredHeightForWidth:(CGFloat)width {

@@ -314,3 +314,7 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - `viewDidLoad` 三级保障：① 父类已加载则直接用；② 为空则显式 `loadSpecifiersFromPlistName:@"Root" target:self`；③ 仍为空才用代码构建兜底。三级都会把数量写进 `/var/mobile/Media/PerfectGrabber-settings.log`。
 - 动态按钮标题（圆角模式 / 质感 / 位置 / 两种颜色）改为**只更新已有 specifier 的 label** 后 `reloadSpecifiers`，不再重建整个数组。
 - 设置页滑块沿用**系统 PSSliderCell**（整行宽，可直接拖动）。
+
+## 1.1-95（2026-11-30）
+- **快速调节面板改成一列**：`pgColumnCountForWidth:` 固定返回 1，7 个滑块自上而下逐行排列（标题在左、胶囊轨道在右），不再在宽屏时自动并两列。
+- **设置页每个滑块左侧加名称**：1.1-94 的日志确认 `Root.plist` 已加载 22 项、无异常，但系统 `PSSliderCell` 在这台设备上只画滑块不显示 label。现在 `willDisplayCell` 里对滑块 cell 自绘一个左侧标签（13pt Semibold，secondaryLabel 色），并把系统滑块整体右移、宽度收到数值标签之前；布局做两遍（系统 layoutSubviews 可能重置 frame），保证位置稳定。

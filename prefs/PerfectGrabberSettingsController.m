@@ -295,6 +295,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if ([cell isKindOfClass:PSTableCell.class]) cellSpecifier = ((PSTableCell *)cell).specifier;
     if (![cellSpecifier isKindOfClass:PSSpecifier.class]) return;
 
+    // 滑块：左侧补名称（系统 PSSliderCell 在部分系统上不渲染 label）。
+    if ([cell isKindOfClass:NSClassFromString(@"PSSliderCell")]) {
+        [self pgDecorateSliderCell:cell specifier:cellSpecifier];
+        return;
+    }
+
     // group 标题（粗大版）：把 cell 里的 UILabel 全部放大加粗，兼容 PSTableCell 的各种实现。
     if ([cell isKindOfClass:NSClassFromString(@"PSGroupCell")]) {
         UIFont *headerFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
@@ -307,6 +313,68 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             [pending addObjectsFromArray:view.subviews];
         }
     }
+}
+
+/// 给系统 PSSliderCell 在**左侧**补上名称。
+/// PSSliderCell 在部分系统上只画滑块、不渲染 label，用户分不清哪条对应哪一项，
+/// 所以这里自绘一个左侧标签并把滑块整体右移，位置不依赖系统内部布局。
+- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier {
+    NSString *title = specifier.name;
+    if (!title.length) return;
+
+    // 系统自带的标题（如果有）隐藏掉，避免和我们自绘的重复。
+    UILabel *systemTitle = nil;
+    if ([cell isKindOfClass:PSTableCell.class]) {
+        @try { systemTitle = ((PSTableCell *)cell).titleLabel; } @catch (__unused NSException *exception) { systemTitle = nil; }
+    }
+    if (!systemTitle) systemTitle = cell.textLabel;
+    if (systemTitle) {
+        systemTitle.text = title;
+        systemTitle.hidden = YES;
+    }
+
+    UILabel *nameLabel = [cell.contentView viewWithTag:0x9E71];
+    if (!nameLabel) {
+        nameLabel = [UILabel new];
+        nameLabel.tag = 0x9E71;
+        nameLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        nameLabel.textColor = UIColor.secondaryLabelColor;
+        nameLabel.numberOfLines = 1;
+        [cell.contentView addSubview:nameLabel];
+    }
+    nameLabel.text = title;
+    [nameLabel sizeToFit];
+
+    UISlider *slider = nil;
+    for (UIView *subview in cell.contentView.subviews) {
+        if ([subview isKindOfClass:UISlider.class]) { slider = (UISlider *)subview; break; }
+    }
+
+    // 布局两遍：系统可能在自己的 layoutSubviews 里重置滑块 frame，
+    // 下一次 runloop 再压一次，保证左侧标签有位置。
+    __weak UITableViewCell *weakCell = cell;
+    __weak UISlider *weakSlider = slider;
+    void (^layout)(void) = ^{
+        UITableViewCell *strongCell = weakCell;
+        UISlider *strongSlider = weakSlider;
+        UILabel *label = [strongCell.contentView viewWithTag:0x9E71];
+        if (!strongCell || !label) return;
+        CGRect bounds = strongCell.contentView.bounds;
+        CGFloat rowHeight = MAX(44.0, CGRectGetHeight(bounds));
+        CGFloat labelWidth = MIN(92.0, MAX(56.0, label.bounds.size.width + 2.0));
+        label.frame = CGRectMake(16.0, floor((rowHeight - 17.0) * 0.5), labelWidth, 17.0);
+        if (!strongSlider) return;
+        CGFloat left = CGRectGetMaxX(label.frame) + 10.0;
+        CGRect frame = strongSlider.frame;
+        if (CGRectGetMinX(frame) < left - 0.5) {
+            frame.origin.x = left;
+            // 右侧留 44pt 给系统画的数值，避免和数值标签叠在一起。
+            frame.size.width = MAX(80.0, CGRectGetWidth(bounds) - left - 44.0);
+            strongSlider.frame = frame;
+        }
+    };
+    layout();
+    dispatch_async(dispatch_get_main_queue(), layout);
 }
 
 - (UIColor *)colorForHex:(NSString *)hex fallback:(UIColor *)fallback {
