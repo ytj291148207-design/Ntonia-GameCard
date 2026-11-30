@@ -57,8 +57,20 @@ jobs:
           make -C BatteryCycleTime package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 DEBUG=0
           mkdir -p dist/batterycycletime
           cp BatteryCycleTime/packages/*.deb dist/batterycycletime/BatteryCycleTime_rootless.deb
+          work="$(mktemp -d)"
+          dpkg-deb -R dist/batterycycletime/BatteryCycleTime_rootless.deb "$work/pkg"
+          rm -f dist/batterycycletime/BatteryCycleTime_rootless.deb
+          mkdir -p "$work/pkg/var/jb/Library/PreferenceLoader/Preferences"
+          cp BatteryCycleTime/layout/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist "$work/pkg/var/jb/Library/PreferenceLoader/Preferences/"
+          chmod 0644 "$work/pkg/var/jb/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
+          dpkg-deb -Zlzma --root-owner-group -b "$work/pkg" dist/batterycycletime/BatteryCycleTime_rootless.deb
+          rm -rf "$work"
           dpkg-deb -I dist/batterycycletime/BatteryCycleTime_rootless.deb
           dpkg-deb -c dist/batterycycletime/BatteryCycleTime_rootless.deb
+          dpkg-deb -x dist/batterycycletime/BatteryCycleTime_rootless.deb /tmp/battery-rootless
+          test -x /tmp/battery-rootless/var/jb/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings
+          test -f /tmp/battery-rootless/var/jb/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/Info.plist
+          test -f /tmp/battery-rootless/var/jb/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist
       - name: Build RootHide package
         run: |
           set -euo pipefail

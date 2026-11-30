@@ -8,4 +8,13 @@ BatteryCycleTime_FILES = Tweak.xm
 BatteryCycleTime_CFLAGS = -fobjc-arc
 BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation CydiaSubstrate
 
+BUNDLE_NAME = BatteryCycleTimeSettings
+BatteryCycleTimeSettings_FILES = SettingsController.m
+BatteryCycleTimeSettings_INSTALL_PATH = /Library/PreferenceBundles
+BatteryCycleTimeSettings_FRAMEWORKS = Foundation UIKit
+BatteryCycleTimeSettings_CFLAGS = -fobjc-arc -fno-autolink
+BatteryCycleTimeSettings_LDFLAGS = -undefined dynamic_lookup
+BatteryCycleTimeSettings_RESOURCE_DIRS = SettingsResources
+
 include $(THEOS_MAKE_PATH)/tweak.mk
+include $(THEOS_MAKE_PATH)/bundle.mk

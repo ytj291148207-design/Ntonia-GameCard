@@ -1,8 +1,8 @@
-# 电池周期亮屏统计（0.1.1 修复测试版）
+# 电池周期亮屏统计（0.2.0 设置页版）
 
-0.1.1 修复：持续扫描 Preferences 的前台窗口和电池统计行；支持富文本标题；透明点击热区覆盖“屏幕打开/关闭”标题和相邻时长数值，并显示“系统统计/上次充电”模式标记。
+0.2.0 改为通过「设置 → 电池周期统计」独立查看，不再依赖注入原生电池页的文本标签。页面用系统原生静态行显示亮屏/熄屏累计、统计状态、电源、电量和本轮起点，每 2 秒刷新。
 
-面向 iOS 16.x、Dopamine RootHide/rootless 的独立越狱插件。SpringBoard 侧以 `UIDevice` 电池状态和 `com.apple.springboard.hasBlankedScreen` / `hasUnblankedScreen` Darwin 通知累计屏幕亮/灭时长；Preferences 侧查找系统“屏幕打开/屏幕关闭”行的数值 UILabel，点击数值区域在系统 24 小时值与本插件累计值间切换。状态保存在 `/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist`。
+面向 iOS 16.x、Dopamine RootHide/rootless 的独立越狱插件。SpringBoard 侧以 `UIDevice` 电池状态和 `com.apple.springboard.hasBlankedScreen` / `hasUnblankedScreen` Darwin 通知累计屏幕亮/灭时长；Preferences 侧提供独立统计设置页，每 2 秒读取并显示已保存数据。状态保存在 `/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist`。
 
 ## 计时约定
 

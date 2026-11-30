@@ -11,8 +11,14 @@ chmod -R a+rX,u+w "$root"
 ctl="$root/DEBIAN/control"
 perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:\s*(\S+).*$/Version: $1+roothide/m' "$ctl"
 bin="$root/Library/MobileSubstrate/DynamicLibraries/BatteryCycleTime.dylib"
+prefs="$root/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings"
+plist="$root/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/Info.plist"
+pl="$root/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
 [ -f "$bin" ] || { echo "Missing tweak payload: $bin"; exit 1; }
-chmod 0755 "$bin"
+[ -f "$prefs" ] || { echo "Missing settings bundle executable: $prefs"; exit 1; }
+[ -f "$plist" ] || { echo "Missing settings bundle Info.plist: $plist"; exit 1; }
+[ -f "$pl" ] || { echo "Missing PreferenceLoader entry: $pl"; exit 1; }
+chmod 0755 "$bin" "$prefs"
 # Rewrite rootless substrate/rpath references for RootHide's .jbroot layout.
 ownid="$(otool -D "$bin" | tail -n +2 | head -n 1 || true)"
 deps="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -v -x -F "$ownid" || true)"
@@ -26,7 +32,10 @@ while IFS= read -r dep; do
 done <<< "$deps"
 cur="$(otool -D "$bin" | tail -n +2 | head -n 1 || true)"
 if [ -n "$cur" ]; then install_name_tool -id "@loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/BatteryCycleTime.dylib" "$bin"; fi
+prefscur="$(otool -D "$prefs" | tail -n +2 | head -n 1 || true)"
+if [ -n "$prefscur" ]; then install_name_tool -id "/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings" "$prefs"; fi
 "$ldid" -S "$bin"
+"$ldid" -S "$prefs"
 echo "--- linked libraries ---"
 otool -L "$bin"
 if otool -L "$bin" | grep -F '/var/jb/'; then echo 'Unrewritten /var/jb dependency'; exit 1; fi
@@ -35,3 +44,8 @@ echo '--- RootHide metadata ---'
 dpkg-deb -f "$dst" Package Version Architecture
 echo '--- payload ---'
 dpkg-deb -c "$dst"
+dpkg-deb -x "$dst" "$work/verify"
+test -x "$work/verify/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings"
+test -f "$work/verify/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/Info.plist"
+test -f "$work/verify/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
+echo 'RootHide settings bundle and PreferenceLoader entry verified'
