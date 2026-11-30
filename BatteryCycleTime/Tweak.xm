@@ -150,7 +150,10 @@ static void BCStartTracker(void) {
     // SpringBoard's blank/unblank Darwin notifications are authoritative. On
     // process restart keep the last known state; do not infer from brightness.
     gScreenOn = gState[@"lastTickScreenOn"] ? [gState[@"lastTickScreenOn"] boolValue] : YES;
-    if (BCFlag(@"active")) {
+    if (BCFlag(@"active") && gCharging) {
+        // A cable may have been connected while SpringBoard was restarting.
+        BCResetForCharge();
+    } else if (BCFlag(@"active")) {
         // Resume from persisted totals; do not count time while SpringBoard was absent.
         gState[@"lastTick"] = [NSDate date];
         gState[@"lastTickScreenOn"] = @(gScreenOn);
@@ -191,11 +194,6 @@ static BOOL BCIsDuration(NSString *text) {
     for (NSUInteger i = 0; i < s.length; i++) if ([digits characterIsMember:[s characterAtIndex:i]]) { hasDigit = YES; break; }
     if (!hasDigit) return NO;
     return [s containsString:@"小时"] || [s containsString:@"分钟"] || [s containsString:@"秒"] || [s.lowercaseString containsString:@"hour"] || [s.lowercaseString containsString:@"min"];
-}
-static void BCSetText(UILabel *label, NSString *text) {
-    if (!label || !text) return;
-    objc_setAssociatedObject(label, BCNativeTextKey, label.text ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    label.text = text;
 }
 static NSString *BCFormatDuration(NSTimeInterval seconds) {
     NSInteger total = MAX(0, (NSInteger)seconds);

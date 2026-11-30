@@ -6,6 +6,6 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = BatteryCycleTime
 BatteryCycleTime_FILES = Tweak.xm
 BatteryCycleTime_CFLAGS = -fobjc-arc
-BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation
+BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation CydiaSubstrate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
