@@ -83,7 +83,8 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cornerStyle = MAX(0, MIN(1, [[self valueForKey:@"CornerStyle" fallback:@0] integerValue]));
     self.backgroundMode = MAX(0, MIN(2, [[self valueForKey:@"BackgroundMode" fallback:@1] integerValue]));
     // 默认居中显示（不再默认贴边）；贴边由设置页的开关手动开启。
-    self.edgeSnap = [[self valueForKey:@"EdgeSnap" fallback:@NO] boolValue];
+    // 换到新键 EdgeSnapV2：老版本可能把 YES 写进了 EdgeSnap，升级后要强制从"居中"开始。
+    self.edgeSnap = [[self valueForKey:@"EdgeSnapV2" fallback:@NO] boolValue];
     self.progressColor = [PerfectGrabberPreferences colorFromHexString:
                           [self valueForKey:@"ProgressColor" fallback:@"#0D6BF2"]
                           fallback:[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0]];

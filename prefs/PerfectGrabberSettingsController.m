@@ -223,7 +223,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 /// 卡片位置：贴边（按呼出位置贴左/贴右屏幕边缘）或居中显示。
 - (NSString *)edgeSnapButtonTitle {
-    BOOL snap = [PGReadValue(@"EdgeSnap", @NO) boolValue];
+    BOOL snap = [PGReadValue(@"EdgeSnapV2", @NO) boolValue];
     return [NSString stringWithFormat:@"卡片位置 · %@（点击切换）", snap ? @"贴边显示" : @"居中显示"];
 }
 
@@ -236,8 +236,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (void)toggleEdgeSnap {
-    BOOL snap = [PGReadValue(@"EdgeSnap", @NO) boolValue];
-    PGWriteValue(@"EdgeSnap", @(!snap));
+    BOOL snap = [PGReadValue(@"EdgeSnapV2", @NO) boolValue];
+    PGWriteValue(@"EdgeSnapV2", @(!snap));
     _pgCachedSpecifiers = nil;
     [self setSpecifiers:nil];
     [self reloadSpecifiers];
@@ -361,7 +361,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                       @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
                       @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
-                      @"ProgressColor", @"CornerStyle", @"BackgroundMode", @"EdgeSnap"];
+                      @"ProgressColor", @"CornerStyle", @"BackgroundMode", @"EdgeSnap", @"EdgeSnapV2"];
     for (NSString *key in keys) {
         CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, (__bridge CFStringRef)PGDomain);
     }
