@@ -1068,6 +1068,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     } else {
         self.progressSlider.frame = CGRectZero;
         self.progressSlider.hidden = YES;
+        self.elapsedLabel.frame = CGRectZero;
+        self.durationLabel.frame = CGRectZero;
+        self.elapsedLabel.hidden = YES;
+        self.durationLabel.hidden = YES;
     }
 
     BOOL controlsVisible = self.isExpanded;

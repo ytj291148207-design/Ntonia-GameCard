@@ -289,10 +289,8 @@ static NSString *PGBundleIdentifierForPID(int pid) {
             PGNowPlaying *strongSelf = weakSelf;
             if (!strongSelf || !strongSelf.monitoring || requestSerial < strongSelf.lastAppliedPlayingSerial) return;
             strongSelf.lastAppliedPlayingSerial = requestSerial;
-            if (!strongSelf.hasManualPlaybackOverride) {
-                strongSelf.mrIsPlaying = isPlaying ? YES : NO;
-                [strongSelf recomputePlaying];
-            }
+            strongSelf.mrIsPlaying = isPlaying ? YES : NO;
+            [strongSelf recomputePlaying];
         });
     });
 }
@@ -418,7 +416,9 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         self.hasElapsedSample = YES;
 
         BOOL explicitPaused = self.hasPlaybackRate && self.lastRate <= 0.01;
-        BOOL resumeEvidence = advanced && (self.hasPlaybackRate ? self.ratePositive : YES);
+        BOOL resumeEvidence = self.hasPlaybackRate
+            ? (self.ratePositive && self.mrIsPlaying && advanced)
+            : (self.mrIsPlaying && advanced);
         if (self.hasManualPlaybackOverride) {
             if (!self.manualPlaybackOverride) {
                 // A pause command stays authoritative despite stale MR=playing samples.
