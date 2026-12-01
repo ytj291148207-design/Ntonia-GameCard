@@ -1,5 +1,6 @@
 #import "PGSliderBar.h"
 #import <QuartzCore/QuartzCore.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <math.h>
 
 static const CGFloat PGSliderTrackHeight = 4.0;
@@ -23,11 +24,39 @@ void PGSliderPrepareHaptic(void) {
     [PGSliderSharedHapticGenerator() prepare];
 }
 
+/// 滑块音效开关：每 0.5 秒回读一次偏好，设置页里刚拨的开关立刻生效，
+/// 又不会每跨一格都去碰一次 CFPreferences。
+static BOOL PGSliderSoundEnabled(void) {
+    static BOOL enabled = YES;
+    static CFTimeInterval checkedAt = 0.0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - checkedAt > 0.5) {
+        checkedAt = now;
+        CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("SliderSoundEnabled"),
+                                                           CFSTR("com.netskao.perfectgrabber"));
+        NSNumber *number = CFBridgingRelease(value);
+        enabled = number ? number.boolValue : YES;
+    }
+    return enabled;
+}
+
+/// 一声很轻的 "哒"：系统 Tock，和触觉同一拍触发。
+/// 35ms 内只响一次 —— 快速拖动时几十格连发会糊成噪音，也会拖慢主线程。
+static void PGSliderPlayTickSound(void) {
+    static CFTimeInterval lastPlayedAt = 0.0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastPlayedAt < 0.035) return;
+    lastPlayedAt = now;
+    if (!PGSliderSoundEnabled()) return;
+    AudioServicesPlaySystemSound(1104);
+}
+
 void PGSliderImpactHaptic(void) {
     if (![NSThread isMainThread]) return;
     UIImpactFeedbackGenerator *generator = PGSliderSharedHapticGenerator();
     [generator impactOccurred];
     [generator prepare];
+    PGSliderPlayTickSound();
 }
 
 /// 细轨道：4pt 高的圆头色条，横向可拉伸。

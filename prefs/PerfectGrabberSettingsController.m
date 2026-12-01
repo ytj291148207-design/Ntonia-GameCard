@@ -15,15 +15,15 @@ static CFStringRef const PGChanged = CFSTR("com.netskao.perfectgrabber.settingsc
 static BOOL PGSliderUsesPercentUnits(NSString *key) {
     return [@[@"CardHeightScale", @"FontWeight", @"CardOpacity", @"CardBlur"] containsObject:key];
 }
-static BOOL PGSliderUsesIntegerUnits(NSString *key) {
-    return [@[@"CardWidth", @"CardHeightScale", @"FontSize", @"FontWeight", @"CardOpacity", @"CardBlur", @"CardCornerRadius"] containsObject:key];
-}
 static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
 static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
 static const void *PGSliderConfiguredKey = &PGSliderConfiguredKey;
 static const void *PGSliderValueLabelKey = &PGSliderValueLabelKey;
 static const void *PGSliderCellKey = &PGSliderCellKey;
 static const void *PGSliderThemedKey = &PGSliderThemedKey;
+static const void *PGSliderStepKey = &PGSliderStepKey;
+/// PSButtonCell 右侧的当前值（圆角模式/颜色/质感），存成 specifier 属性，cell 复用时随时可取。
+static NSString *const PGButtonValueProp = @"pgDisplayValue";
 
 #pragma mark - 深色霓虹主题
 
@@ -167,6 +167,7 @@ static void PGWriteValue(NSString *key, id value) {
 - (void)pgThemeSlider:(UISlider *)slider;
 - (void)pgStyleSwitchesInView:(UIView *)view;
 - (void)pgStyleGroupCell:(UITableViewCell *)cell;
+- (void)pgDecorateButtonCell:(UITableViewCell *)cell value:(NSString *)value;
 @end
 
 /// 设置页崩溃自诊断：把异常原因写到 /var/mobile/Media，装不上/闪退时可以直接发日志定位。
@@ -308,8 +309,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (icon) {
         UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
         iconView.frame = CGRectMake(18.0, 30.0, 46.0, 46.0);
+        // 图片本身已经是"Sileo 同款"白色圆角卡片 + 内嵌图案，这里不再二次裁圆角，
+        // 否则白卡的四个角会被切掉、和 Sileo 里看到的不一样。
         iconView.layer.cornerRadius = 12.0;
-        iconView.layer.masksToBounds = YES;
+        iconView.layer.masksToBounds = NO;
+        iconView.contentMode = UIViewContentModeScaleAspectFit;
         [header addSubview:iconView];
     }
 
@@ -321,7 +325,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [header addSubview:title];
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-107 · 作者 Ntonia";
+    subtitle.text = @"版本 1.1-108 · 作者 Ntonia";
     subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     subtitle.textColor = PGNeonFaint();
     subtitle.frame = CGRectMake(76.0, 57.0, width - 94.0, 16.0);
@@ -416,14 +420,25 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         if (!name.length) continue;
         (void)action;
         NSString *title = nil;
-        if ([name isEqualToString:@"cycleCornerStyle"]) title = [self cornerStyleButtonTitle];
-        else if ([name isEqualToString:@"chooseBackgroundColor"]) title = [self backgroundButtonTitle];
-        else if ([name isEqualToString:@"chooseProgressColor"]) title = [self progressColorButtonTitle];
-        else if ([name isEqualToString:@"cycleBackgroundMode"]) title = [self backgroundModeButtonTitle];
+        NSString *value = nil;
+        if ([name isEqualToString:@"cycleCornerStyle"]) {
+            title = [self cornerStyleButtonTitle];
+            value = [self cornerStyleValueText];
+        } else if ([name isEqualToString:@"chooseBackgroundColor"]) {
+            title = [self backgroundButtonTitle];
+            value = [self backgroundValueText];
+        } else if ([name isEqualToString:@"chooseProgressColor"]) {
+            title = [self progressColorButtonTitle];
+            value = [self progressColorValueText];
+        } else if ([name isEqualToString:@"cycleBackgroundMode"]) {
+            title = [self backgroundModeButtonTitle];
+            value = [self backgroundModeValueText];
+        }
         if (title.length) {
             specifier.name = title;
             [specifier setProperty:title forKey:@"label"];
         }
+        if (value.length) [specifier setProperty:value forKey:PGButtonValueProp];
     }
 }
 
@@ -459,10 +474,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSMutableArray *items = [NSMutableArray array];
 
     PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏便捷信息卡片"];
-    [main setProperty:@"使用说明：游戏中从屏幕顶部下拉呼出卡片；轻点卡片展开播放控制，左右拖动进度条跳转；长按在媒体卡与亮度/音量控制卡之间切换；上滑或点 × 收回，回到桌面自动收起。"
+    [main setProperty:@"游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）\n1.长按进入亮度/音量调节\n2.双指长按展开滑块调节卡片\n3.上滑关闭卡片"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
+    [items addObject:[self preferenceNamed:@"滑块音效" key:@"SliderSoundEnabled" defaultValue:@YES cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
@@ -506,18 +522,29 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     return slider;
 }
 
+/// 以下四行的写法：左边只放名称，具体取值放到 cell 右侧（和滑块数值一样右对齐），
+/// 这样「圆角模式 / 卡片背景颜色 / 进度条颜色 / 卡片质感」四行的文字起点和终点都是齐的，
+/// 不会再出现「· 值（点击切换）」长短不一、中缝参差的情况。
 - (NSString *)backgroundButtonTitle {
+    return @"卡片背景颜色";
+}
+
+- (NSString *)backgroundValueText {
     NSString *hex = PGReadValue(@"CardBackgroundColor", @"#0A1420");
     if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0A1420";
     hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (hex.length == 8) hex = [hex substringFromIndex:2];   // 去掉 alpha，只显示 RRGGBB
-    return [NSString stringWithFormat:@"卡片背景颜色 · #%@（点击选择）", hex.uppercaseString];
+    return [NSString stringWithFormat:@"#%@", hex.uppercaseString];
 }
 
 /// 圆角模式：0 = 全圆角（半径取半高），1 = 小圆角。
 - (NSString *)cornerStyleButtonTitle {
+    return @"圆角模式";
+}
+
+- (NSString *)cornerStyleValueText {
     NSInteger style = [PGReadValue(@"CornerStyle", @0) integerValue];
-    return [NSString stringWithFormat:@"圆角模式 · %@（点击切换）", style == 1 ? @"小圆角" : @"全圆角"];
+    return style == 1 ? @"小圆角" : @"全圆角";
 }
 
 - (void)cycleCornerStyle {
@@ -528,17 +555,24 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 /// 卡片质感：0 = 默认，1 = 毛玻璃，2 = 高斯模糊。
 - (NSString *)backgroundModeButtonTitle {
+    return @"卡片质感";
+}
+
+- (NSString *)backgroundModeValueText {
     NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
-    NSString *name = mode == 0 ? @"默认" : (mode == 1 ? @"毛玻璃" : @"高斯模糊");
-    return [NSString stringWithFormat:@"卡片质感 · %@（点击切换）", name];
+    return mode == 0 ? @"默认" : (mode == 1 ? @"毛玻璃" : @"高斯模糊");
 }
 
 - (NSString *)progressColorButtonTitle {
+    return @"进度条颜色";
+}
+
+- (NSString *)progressColorValueText {
     NSString *hex = PGReadValue(@"ProgressColor", @"#0D6BF2");
     if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0D6BF2";
     hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (hex.length == 8) hex = [hex substringFromIndex:2];
-    return [NSString stringWithFormat:@"进度条颜色 · #%@（点击选择）", hex.uppercaseString];
+    return [NSString stringWithFormat:@"#%@", hex.uppercaseString];
 }
 
 - (void)cycleBackgroundMode {
@@ -595,6 +629,60 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [self pgStyleSwitchesInView:cell.contentView];
     if (cell.textLabel && cell.textLabel.text.length) cell.textLabel.textColor = PGNeonTitle();
     if (cell.detailTextLabel && cell.detailTextLabel.text.length) cell.detailTextLabel.textColor = PGNeonFaint();
+
+    // 四行「切换 / 选择」按钮：右侧补上与滑块数值同款的右对齐取值 + 一个 › 箭头。
+    id rawValue = [cellSpecifier propertyForKey:PGButtonValueProp];
+    if ([rawValue isKindOfClass:NSString.class] && [rawValue length]) {
+        [self pgDecorateButtonCell:cell value:(NSString *)rawValue];
+    } else {
+        // cell 复用：别的行留下的取值/箭头要收掉，否则「恢复默认设置」右边会残留文字。
+        [cell.contentView viewWithTag:0x9E73].hidden = YES;
+        [cell.contentView viewWithTag:0x9E74].hidden = YES;
+    }
+}
+
+/// 按钮行右侧的取值：右对齐、等宽数字、霓虹蓝，末尾跟一个灰色的 ›。
+/// 位置全部按 contentView 宽度算，横竖屏都贴在右边缘，四行的右端严格对齐。
+- (void)pgDecorateButtonCell:(UITableViewCell *)cell value:(NSString *)value {
+    UIView *content = cell.contentView;
+    if (!content || !value.length) return;
+    CGFloat width = CGRectGetWidth(content.bounds);
+    if (width < 80.0) return;
+    CGFloat midY = CGRectGetMidY(content.bounds);
+
+    UILabel *chevron = [content viewWithTag:0x9E74];
+    if (!chevron) {
+        chevron = [UILabel new];
+        chevron.tag = 0x9E74;
+        chevron.text = @"\u203A";   // ›
+        chevron.textAlignment = NSTextAlignmentCenter;
+        [content addSubview:chevron];
+    }
+    chevron.hidden = NO;
+    chevron.font = [UIFont systemFontOfSize:19.0 weight:UIFontWeightSemibold];
+    chevron.textColor = PGNeonFaint();
+    chevron.frame = CGRectMake(width - 22.0, midY - 10.0, 12.0, 20.0);
+    [content bringSubviewToFront:chevron];
+
+    UILabel *valueLabel = [content viewWithTag:0x9E73];
+    if (!valueLabel) {
+        valueLabel = [UILabel new];
+        valueLabel.tag = 0x9E73;
+        valueLabel.numberOfLines = 1;
+        valueLabel.textAlignment = NSTextAlignmentRight;
+        valueLabel.adjustsFontSizeToFitWidth = YES;
+        valueLabel.minimumScaleFactor = 0.8;
+        [content addSubview:valueLabel];
+    }
+    valueLabel.hidden = NO;
+    valueLabel.text = value;
+    valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    valueLabel.textColor = PGNeonAccent();
+    CGSize fit = [valueLabel sizeThatFits:CGSizeMake(width * 0.62, 20.0)];
+    CGFloat valueWidth = MIN(width * 0.55, MAX(40.0, ceil(fit.width) + 2.0));
+    valueLabel.frame = CGRectMake(CGRectGetMinX(chevron.frame) - 6.0 - valueWidth,
+                                  midY - 9.0, valueWidth, 18.0);
+    [content bringSubviewToFront:valueLabel];
 }
 
 - (void)pgStyleGroupCell:(UITableViewCell *)cell {
@@ -693,6 +781,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier {
     objc_setAssociatedObject(slider, PGSliderSpecifierKey, specifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    objc_setAssociatedObject(slider, PGSliderStepKey, @(PGSliderSnapStep(key)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    slider.continuous = YES;
     double minimum = [[specifier propertyForKey:PGPSControlMinimumKey] doubleValue];
     double maximum = [[specifier propertyForKey:PGPSControlMaximumKey] doubleValue];
     if (maximum <= minimum) { minimum = 0.0; maximum = 1.0; }
@@ -701,8 +791,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         slider.minimumValue = (float)minimum;
     }
     double value = [PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]) doubleValue];
-    value = MIN(maximum, MAX(minimum, isfinite(value) ? value : minimum));
-    if (PGSliderUsesIntegerUnits(key)) value = round(value);
+    value = PGSliderSnappedValue(slider, value);
     [slider setValue:(float)value animated:NO];
     [self pgUpdateSliderValueLabel:slider];
     if (![objc_getAssociatedObject(slider, PGSliderConfiguredKey) boolValue]) {
@@ -712,12 +801,33 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
 }
 
-/// 触觉刻度：不管滑块是 20~100 还是 13~26，都按"整条行程 100 格"分。
-/// 卡片里的滑块就是 100 格，这样两边的震动密度、节奏完全一致。
+/// 每一格对应的数值增量：拖动时吸附到这些刻度，跨一格震一下 + 一声轻响。
+/// 取值按各自的量程来定，保证"全条拖完"是 40~100 格，不会密到震成一片、也不会稀到没手感。
+static double PGSliderSnapStep(NSString *key) {
+    if ([key isEqualToString:@"CardWidth"]) return 10.0;          // 240–900 → 66 格
+    if ([key isEqualToString:@"CardHeightScale"]) return 1.0;     // 20–100  → 80 格
+    if ([key isEqualToString:@"FontSize"]) return 1.0;            // 9–50    → 41 格
+    if ([key isEqualToString:@"FontWeight"]) return 1.0;          // 0–100   → 100 格
+    if ([key isEqualToString:@"CardOpacity"]) return 1.0;         // 5–100   → 95 格
+    if ([key isEqualToString:@"CardBlur"]) return 1.0;            // 0–100   → 100 格
+    if ([key isEqualToString:@"CardCornerRadius"]) return 2.0;    // 0–160   → 80 格
+    return 1.0;
+}
+
 static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
-    double span = (double)slider.maximumValue - (double)slider.minimumValue;
-    if (!isfinite(span) || span <= 0.0001) return 0;
-    return (NSInteger)llround(((value - (double)slider.minimumValue) / span) * 100.0);
+    double step = [objc_getAssociatedObject(slider, PGSliderStepKey) doubleValue];
+    if (step <= 0.0001) return 0;
+    return (NSInteger)llround(((double)value - (double)slider.minimumValue) / step);
+}
+
+static double PGSliderSnappedValue(UISlider *slider, double value) {
+    double step = [objc_getAssociatedObject(slider, PGSliderStepKey) doubleValue];
+    double lower = (double)slider.minimumValue;
+    double upper = (double)slider.maximumValue;
+    if (upper < lower) { double swap = lower; lower = upper; upper = swap; }
+    if (!isfinite(value)) value = lower;
+    if (step > 0.0001) value = lower + round((value - lower) / step) * step;
+    return MIN(upper, MAX(lower, value));
 }
 
 - (void)pgSliderTouchDown:(UISlider *)slider {
@@ -731,8 +841,8 @@ static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
     PSSpecifier *specifier = objc_getAssociatedObject(slider, PGSliderSpecifierKey);
     if (!specifier) return;
     NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
-    double value = PGSliderUsesIntegerUnits(key) ? round(slider.value) : slider.value;
-    value = MIN(slider.maximumValue, MAX(slider.minimumValue, value));
+    // 吸附到整格：手指停在哪一格，滑块就稳稳停在哪一格，震感/声音才对得上"一格一格"。
+    double value = PGSliderSnappedValue(slider, slider.value);
     [slider setValue:(float)value animated:NO];
     double stored = PGSliderUsesPercentUnits(key) ? value / 100.0 : value;
     PGWriteValue(key, @(stored));
@@ -908,7 +1018,7 @@ static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
 }
 
 - (void)onResetSettings {
-    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback",
+    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"SliderSoundEnabled",
                       @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
                       @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
