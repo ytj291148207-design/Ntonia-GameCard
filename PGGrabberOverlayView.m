@@ -1040,8 +1040,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat buttonSize = 52.0 * scale;
         CGFloat gap = 34.0 * scale;
         CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
-        // 底部同样留 14pt（进度条自带辉光，贴边会被圆角裁掉一圈）。
-        CGFloat controlsY = MAX(0.0, height - (buttonSize + 6.0 + 22.0 + 14.0) * scale);
+        // 底部同样留 18pt（进度条自带辉光，贴边会被圆角裁掉一圈；
+        // 之前 14pt 时时间文字底边擦着胶囊弧线，横屏大卡上看着像被切掉半截）。
+        CGFloat controlsY = MAX(0.0, height - (buttonSize + 6.0 + 22.0 + 18.0) * scale);
         CGFloat startX = MAX(pad, (width - controlsWidth) / 2.0);
         self.previousButton.frame = CGRectMake(startX, controlsY, buttonSize, buttonSize);
         self.playPauseButton.frame = CGRectMake(startX + buttonSize + gap, controlsY, buttonSize, buttonSize);
