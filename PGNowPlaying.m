@@ -453,8 +453,13 @@ static const double PGClockJump = 2.0;
         double predicted = self.clockBase + MAX(0.0, now - self.clockStamp) * self.clockRate;
         double diff = sampleElapsed - predicted;
         BOOL guarded = self.seekGuardStamp > 0.0 && (now - self.seekGuardStamp) < PGSeekGuard;
+        // 刚按下暂停：宽限期内的采样都是"还没停住"的旧进度，不能让时钟继续往前，
+        // 否则点完暂停还会自己多走一两秒。
+        BOOL pauseLocked = commanded && !self.commandPlaying;
 
-        if (guarded) {
+        if (pauseLocked) {
+            self.rewindCandidate = 0.0;
+        } else if (guarded) {
             // 拖完进度条，MediaRemote 要过一会儿才报新位置。追上了就解除保护。
             if (fabs(sampleElapsed - self.seekTarget) <= 1.2) {
                 self.seekGuardStamp = 0.0;
