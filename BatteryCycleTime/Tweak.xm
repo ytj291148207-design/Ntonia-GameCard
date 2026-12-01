@@ -283,8 +283,6 @@ static NSString *BCDisplayNameOfBundleID(NSString *bid) {
 
 static NSInteger BCBatteryPercent(void);
 static BOOL BCIsCharging(UIDeviceBatteryState state);
-// BatteryPower.m 里的 IOKit 读取，提前声明，供 BCStartCycle 快照起点剩余容量。
-extern "C" double BCCurrentCapacityMilliampHours(void);
 
 // 把「上次结算点 -> now」这段时间记到当前屏幕状态对应的桶里。
 // 屏幕状态未知（gScreenOn < 0）时不记账，只推进结算点。
@@ -312,8 +310,6 @@ static void BCStartCycle(NSDate *now) {
     gState[@"screenOffSeconds"] = @0;
     gState[@"cycleMah"] = @0;
     gState[@"cycleStartPercent"] = @(BCBatteryPercent());
-    gState[@"cycleStartMah"] = @(BCCurrentCapacityMilliampHours());
-    gState[@"lastRemainingMah"] = @(-1);
     for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appSeen", @"appCPU",
                             @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames"]) {
         [gState removeObjectForKey:key];
@@ -398,22 +394,6 @@ static NSInteger BCBatteryPercent(void) {
 }
 static BOOL BCIsCharging(UIDeviceBatteryState state) {
     return state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull;
-}
-
-// 电源信息：瞬时电流（mA，放电为负）与电池满充容量（mAh）。取不到返回 -1。
-// 具体读取放在 BatteryPower.m，避免 IOKit 头在 ObjC++ 里的模块检查问题。
-extern "C" {
-double BCCurrentMilliamps(void);
-double BCCapacityMilliampHours(void);
-double BCCurrentCapacityMilliampHours(void);
-}
-
-static NSDictionary *BCPowerSourceInfo(void) {
-    double current = BCCurrentMilliamps();
-    double capacity = BCCapacityMilliampHours();
-    double remaining = BCCurrentCapacityMilliampHours();
-    if (current < 0 && capacity < 100 && remaining < 0) return nil;
-    return @{@"current": @(current), @"capacity": @(capacity), @"remaining": @(remaining)};
 }
 
 #pragma mark - 进程 CPU 时间
@@ -580,40 +560,10 @@ static void BCSample(void) {
     // 3) 剩余屏幕时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
-    // 4) 本轮放电量（mAh）。
-    //    主口径：AppleSmartBattery 的剩余容量（AppleRawCurrentCapacity）差值，稳定可靠；
-    //    剩余容量读不到时退回瞬时电流积分（放电时 Current 为负值）。
-    NSDictionary *ps = BCPowerSourceInfo();
-    if (ps) {
-        double capacity = [ps[@"capacity"] doubleValue];
-        if (capacity > 100) gState[@"batteryCapacityMah"] = @(capacity);
-        double remaining = [ps[@"remaining"] doubleValue];
-        double current = [ps[@"current"] doubleValue];
-        if (BCFlag(@"active") && !charging) {
-            if (remaining >= 0) {
-                double startMah = BCNumber(@"cycleStartMah");
-                if (startMah < 0) {
-                    // 起点快照缺失（例如首次采样没读到），就地补一个
-                    gState[@"cycleStartMah"] = @(remaining);
-                } else {
-                    double used = startMah - remaining;
-                    if (used >= 0) {
-                        gState[@"cycleMah"] = @(MAX(BCNumber(@"cycleMah"), used));
-                        gDirty = YES;
-                    }
-                }
-                gState[@"lastRemainingMah"] = @(remaining);
-            } else if (current < -1 && gLastSampleDate) {
-                NSTimeInterval dt = [now timeIntervalSinceDate:gLastSampleDate];
-                if (dt > 0 && dt < 60) {
-                    gState[@"cycleMah"] = @(BCNumber(@"cycleMah") + fabs(current) * dt / 3600.0);
-                    gDirty = YES;
-                }
-            }
-        } else if (remaining >= 0) {
-            gState[@"lastRemainingMah"] = @(remaining);
-        }
-    }
+    // 4) 本轮放电量不在 SpringBoard 侧读 IOKit —— 在 SpringBoard 里读 AppleSmartBattery
+    //    会干扰系统电源管理、部分机型直接崩 SpringBoard（安全模式）。
+    //    mAh 改由设置页进程读取 IOKit，并用「电量百分比差 × 容量」计算，
+    //    设置页崩了最多白屏，不会连累 SpringBoard。这里只记录百分比供其换算。
     gLastSampleDate = now;
 
     // 5) 应用运行时长：与屏幕状态无关，独立累计

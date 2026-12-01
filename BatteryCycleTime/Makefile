@@ -4,14 +4,14 @@ THEOS_PACKAGE_SCHEME ?= rootless
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = BatteryCycleTime
-BatteryCycleTime_FILES = Tweak.xm BatteryPower.m
+BatteryCycleTime_FILES = Tweak.xm
 BatteryCycleTime_CFLAGS = -fobjc-arc
-BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation IOKit CydiaSubstrate
+BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation CydiaSubstrate
 
 BUNDLE_NAME = BatteryCycleTimeSettings
 BatteryCycleTimeSettings_FILES = SettingsController.m
 BatteryCycleTimeSettings_INSTALL_PATH = /Library/PreferenceBundles
-BatteryCycleTimeSettings_FRAMEWORKS = Foundation UIKit
+BatteryCycleTimeSettings_FRAMEWORKS = Foundation UIKit IOKit
 BatteryCycleTimeSettings_LIBRARIES = sqlite3
 BatteryCycleTimeSettings_CFLAGS = -fobjc-arc -fno-autolink
 BatteryCycleTimeSettings_LDFLAGS = -undefined dynamic_lookup
