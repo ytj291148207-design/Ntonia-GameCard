@@ -643,7 +643,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         // Reserve enough space for the status row, album row, controls, and the
         // separate progress/time footer even when the height slider is minimized.
         CGFloat compactStatus = [self statusRowHeightForCompact:YES scale:scale];
-        CGFloat minimumPlayerHeight = (compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale;
+        CGFloat minimumPlayerHeight = (3.0 + compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale;
         CGFloat maximum = 700.0 * scale + delta * 2.0;
         CGFloat landscapeFloor = MAX(160.0, minimumPlayerHeight);
         if (landscape) return MIN(maximum, MAX(landscapeFloor, 198.0 * vertical * scale + delta * 2.0));
@@ -651,7 +651,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         return MIN(maximum, MAX(landscapeFloor, controlContentHeight));
     }
     CGFloat nonCompactStatus = [self statusRowHeightForCompact:NO scale:scale];
-    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 4.0 + 52.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale;
+    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 5.0 + 52.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale;
     CGFloat requestedHeight = (112.0 + 64.0 * self.cardHeightScale) * scale + delta;
     return MAX(nonCompactMinimum, requestedHeight);
 }
@@ -1017,8 +1017,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
     if (self.isExpanded) {
         CGFloat buttonSize = 52.0 * scale;
-        CGFloat buttonGap = 34.0 * scale;
-        CGFloat controlsWidth = buttonSize * 3.0 + buttonGap * 2.0;
+        CGFloat gap = 34.0 * scale;
+        CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
         CGFloat controlsY = MAX(0.0, height - (buttonSize + 5.0 + 15.0 + 13.0 + 8.0) * scale);
         CGFloat startX = MAX(pad, (width - controlsWidth) / 2.0);
         self.previousButton.frame = CGRectMake(startX, controlsY, buttonSize, buttonSize);
@@ -1053,9 +1053,6 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.lyricsLabel.frame = CGRectMake(textX, textY + titleHeight + artistHeight, textWidth, lyricsHeight);
     if (self.isExpanded) {
         // Place the seek rail below, never across, the transport button row.
-        CGFloat buttonSize = 52.0 * scale;
-        CGFloat gap = 34.0 * scale;
-        CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
         CGFloat controlsY = CGRectGetMaxY(self.previousButton.frame);
         CGFloat sliderY = controlsY + 5.0 * scale;
         CGFloat sliderInset = PGFrameInset(sliderY, sliderY + 15.0 * scale, height, radius);
