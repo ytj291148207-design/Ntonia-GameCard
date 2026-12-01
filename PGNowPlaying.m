@@ -625,11 +625,18 @@ static const double PGClockJump = 2.0;
         return;
     }
 
+    // 时间戳补偿也要讲证据：字典里的 PlaybackRate 可能是上一状态留下的 1.0，
+    // 真暂停时按它外推会把秒数一路推过头。只有"MR 说在播"或"进度确实在动"
+    // 才认为这段时间是有效的播放时间。
+    BOOL sampleMoving = self.hasSample && (reportedElapsed - self.lastReportedElapsed) > 0.12;
     double sampleElapsed = reportedElapsed;
     if (infoAge > 0.0) {
         double extrapolationRate = 0.0;
-        if (hasRate) extrapolationRate = mrRate;
-        else if (self.mrIsPlaying) extrapolationRate = 1.0;
+        if (self.mrIsPlaying) {
+            extrapolationRate = hasRate ? MIN(mrRate, 1.5) : 1.0;
+        } else if (hasRate && mrRate > 0.01 && sampleMoving) {
+            extrapolationRate = MIN(mrRate, 1.5);
+        }
         sampleElapsed += infoAge * extrapolationRate;
     }
     if (incomingDuration > 0.0) sampleElapsed = MIN(sampleElapsed, incomingDuration);
