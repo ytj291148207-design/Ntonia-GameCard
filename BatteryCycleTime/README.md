@@ -70,7 +70,8 @@
 
 - 应用列表取消 6 条上限，本轮用过的应用全部列出；
 - 前台识别新增 `SpringBoard._accessibilityFrontMostApplication`、`SBApplication.process.isFrontmost` 两条路径，并保留应用切换通知兜底；
-- 即使一个应用都没识别出来，也会显示「其他进程」，避免整组空白看不出问题。
+- 即使一个应用都没识别出来，也会显示「其他进程」，避免整组空白看不出问题；
+- 适用于 iOS 15 / 16，前台应用识别按 SpringBoard 私有接口 → 运行列表 → 工作区 → 通知 逐级回退。
 
 ## 0.3.0 更新
 
