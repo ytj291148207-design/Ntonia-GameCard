@@ -338,3 +338,5 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **播放进度条加粗 + 流光改色**：轨道从 1.2pt 加粗到 5–6pt（Metal 与 CA 回退版同步）；已播放段整段使用设置里的进度条颜色（深→亮同色相渐变 + 流动噪声 + 双速光带），不再向灰色轨道/橙色尾巴衰减；GPU 着色器真正读取 deepColor/aquaColor，修复「设置项进度条颜色无效」。
 - **卡片高度上限 100%**：设置页与快速面板的「卡片高度」滑杆上限 200% → 100%，各处内部钳制同步改为 0.20–1.00。
 - **插件介绍改为使用说明**：`control` 的 Description 与设置页分组 footer 都换成完整使用说明（呼出/展开/跳转/长按切换/快速调节/自定义）。
+
+<!-- build retry 1.1-100 -->
