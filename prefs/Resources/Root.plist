@@ -12,7 +12,10 @@
 			<key>label</key>
 			<string>Ntonia-游戏便捷信息卡片</string>
 			<key>footerText</key>
-			<string>游戏中下拉呼出；展开播放，长按切换控制；回桌面自动收起。</string>
+			<string>游戏界面下拉通知栏感受震动呼出卡片
+1.上滑回收卡片
+2.长按切换卡片调节亮度/音量
+3.双指长按呼出滑块调节</string>
 			<key>height</key>
 			<integer>16</integer>
 		</dict>

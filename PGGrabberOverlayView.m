@@ -176,6 +176,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) NSDate *pendingPlaybackDeadline;
 @property (nonatomic, strong) PGGlowProgressView *progressSlider;
 @property (nonatomic, assign) BOOL isSeeking;
+/// 最近一次拖动/点按进度条的时刻。手势被系统抢走时 touchesEnded 可能不来，
+/// isSeeking 卡在 YES 会让进度条和秒数永久冻住 —— 用它做超时自愈。
+@property (nonatomic, assign) NSTimeInterval seekTouchStamp;
 @property (nonatomic, assign) double displayedSeekElapsed;
 @property (nonatomic, assign) NSInteger lastHapticStep;
 @property (nonatomic, assign) NSInteger seekDetentCount;
@@ -373,6 +376,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _progressSlider.onSeekBegan = ^(float value) { [weakSliderSelf progressBeganAtValue:value]; };
     _progressSlider.onSeekChanged = ^(float value) { [weakSliderSelf progressChangedToValue:value]; };
     _progressSlider.onSeekEnded = ^(float value) { [weakSliderSelf progressEndedAtValue:value]; };
+    _progressSlider.onSeekCancelled = ^{ [weakSliderSelf progressCancelled]; };
     [self addSubview:_progressSlider];
 
     _elapsedLabel = [self newLabelWithWeight:UIFontWeightRegular alignment:NSTextAlignmentLeft];
@@ -1231,6 +1235,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 }
 
 - (void)updateContents {
+    if (self.isSeeking && CACurrentMediaTime() - self.seekTouchStamp > 4.0) self.isSeeking = NO;
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = NSLocale.currentLocale;
@@ -1307,6 +1312,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     if (nowPlaying.duration <= 0.0) { self.isSeeking = NO; return; }
     self.isSeeking = YES;
+    self.seekTouchStamp = CACurrentMediaTime();
     // 拖动以整秒为触觉刻度；进度条本身仍连续绘制，松手时落到最近整秒。
     self.seekDetentCount = MAX(1, (NSInteger)ceil(nowPlaying.duration));
     self.lastHapticStep = (NSInteger)llround(value * nowPlaying.duration);
@@ -1324,8 +1330,20 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
         [self.seekHaptics prepare];
     }
     self.lastHapticStep = step;
+    self.seekTouchStamp = CACurrentMediaTime();
     self.displayedSeekElapsed = MIN(duration, (double)step);
     self.elapsedLabel.text = [self formattedTime:self.displayedSeekElapsed];
+}
+
+- (void)progressCancelled {
+    // 触摸被系统/父视图取消：不是用户确认的跳转，恢复原进度即可。
+    self.isSeeking = NO;
+    PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
+    if (nowPlaying.duration > 0.0) {
+        double elapsed = MIN(nowPlaying.duration, MAX(0.0, nowPlaying.elapsed));
+        [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
+        self.elapsedLabel.text = [self formattedTime:elapsed];
+    }
 }
 
 - (void)progressEndedAtValue:(float)value {
@@ -1744,14 +1762,20 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 #pragma mark - Monitoring
 
 - (void)refreshProgressOnly {
-    if (!self.isExpanded || self.isSeeking) return;
+    // 手势被系统抢走时 touchesEnded/touchesCancelled 可能都不来，isSeeking 会卡住，
+    // 之后进度条和秒数就再也不会刷新 —— 4 秒没有任何拖动事件就当拖动结束。
+    if (self.isSeeking && CACurrentMediaTime() - self.seekTouchStamp > 4.0) self.isSeeking = NO;
+    if (self.isSeeking || self.progressSlider.hidden) return;
+
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
-    if (nowPlaying.duration <= 0.0) return;
     // 秒数完全由 PGNowPlaying 的时钟给出（单调钟 + 倍速），这里只负责画。
-    double elapsed = MIN(nowPlaying.duration, MAX(0.0, nowPlaying.elapsed));
-    [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
+    double elapsed = MAX(0.0, nowPlaying.elapsed);
+    if (nowPlaying.duration > 0.0) elapsed = MIN(nowPlaying.duration, elapsed);
     NSString *elapsedText = [self formattedTime:elapsed];
     if (![self.elapsedLabel.text isEqualToString:elapsedText]) self.elapsedLabel.text = elapsedText;
+
+    if (nowPlaying.duration <= 0.0) return;
+    [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
     NSString *durationText = [self formattedTime:nowPlaying.duration];
     if (![self.durationLabel.text isEqualToString:durationText]) self.durationLabel.text = durationText;
 }

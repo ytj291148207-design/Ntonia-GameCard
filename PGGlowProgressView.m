@@ -620,7 +620,9 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_tracking) return;
     _tracking = NO;
-    if (self.onSeekEnded) self.onSeekEnded(self.progress);
+    // 取消不是"用户拖到位了"：不要据此跳转，只把 UI 恢复回去。
+    if (self.onSeekCancelled) self.onSeekCancelled();
+    else if (self.onSeekEnded) self.onSeekEnded(self.progress);
 }
 
 @end

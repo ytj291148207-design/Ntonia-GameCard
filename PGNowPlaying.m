@@ -148,6 +148,8 @@ static const double PGClockJump = 2.0;
 @property (nonatomic, assign) double rewindCandidate;
 
 @property (nonatomic, copy) NSString *elapsedTrackKey;
+/// 上一次采样用的推送时间戳，用来判断这份字典是不是"新推的"。
+@property (nonatomic, strong) NSDate *lastInfoTimestamp;
 @property (nonatomic, assign) BOOL mrIsPlaying;
 @property (nonatomic, assign) BOOL hasPlaybackRate;
 @property (nonatomic, assign) double lastRate;
@@ -331,6 +333,16 @@ static const double PGClockJump = 2.0;
 }
 
 - (void)handlePollTimer {
+    // 每 5 秒一行状态，方便下次直接看出读秒卡在哪一步（正常播放时位置应稳步增长）。
+    static NSUInteger tick = 0;
+    tick += 1;
+    if (tick % 5 == 0) {
+        PGDebugLog(@"读秒诊断: 位置%.2f/%.0f 速率%.2f 时钟%d 在播%d 原始%.2f 距上次采样%.1fs 推送=%@",
+                   self.elapsed, self.duration, self.clockRate, self.clockValid,
+                   self.isPlaying, self.lastReportedElapsed,
+                   self.hasSample ? CACurrentMediaTime() - self.lastSampleStamp : -1.0,
+                   self.lastInfoTimestamp ? @"有" : @"无");
+    }
     [self refresh];
 }
 
@@ -420,6 +432,8 @@ static const double PGClockJump = 2.0;
                    rate:(double)mrRate
                hasRate:(BOOL)hasRate
              mrPlaying:(BOOL)mrPlaying
+             freshPush:(BOOL)freshPush
+           hasPushTime:(BOOL)hasPushTime
                  atNow:(NSTimeInterval)now {
     BOOL hadSample = self.hasSample;
     NSTimeInterval gap = hadSample ? (now - self.lastSampleStamp) : 0.0;
@@ -453,9 +467,13 @@ static const double PGClockJump = 2.0;
         double predicted = self.clockBase + MAX(0.0, now - self.clockStamp) * self.clockRate;
         double diff = sampleElapsed - predicted;
         BOOL guarded = self.seekGuardStamp > 0.0 && (now - self.seekGuardStamp) < PGSeekGuard;
-        // 刚按下暂停：宽限期内的采样都是"还没停住"的旧进度，不能让时钟继续往前，
-        // 否则点完暂停还会自己多走一两秒。
+        // 刚按下暂停：宽限期内的采样都是"还没停住"的旧进度，不能让时钟继续往前。
         BOOL pauseLocked = commanded && !self.commandPlaying;
+        // 只有"确实收到了 App 的新推送"才允许大幅跳转。否则同一份旧字典被反复读取，
+        // 会让秒数定期超前再倒回 —— 那些 App 播放中根本不刷新 Timestamp。
+        BOOL trustJumps = !hasPushTime || freshPush;
+        // 已经播到尾部又回到开头：循环/重播，直接认。
+        BOOL naturalRestart = self.duration > 0.0 && predicted >= self.duration - 0.75 && sampleElapsed <= 1.5;
 
         if (pauseLocked) {
             self.rewindCandidate = 0.0;
@@ -466,24 +484,29 @@ static const double PGClockJump = 2.0;
                 self.clockBase = sampleElapsed;
                 self.clockStamp = now;
             }
-        } else if (fabs(diff) > PGClockJump) {
-            // 跳转 / 换歌 / 隔了很久才采到样：直接重锚。
+        } else if (naturalRestart) {
             self.clockBase = sampleElapsed;
             self.clockStamp = now;
             self.rewindCandidate = 0.0;
-            [self pgLogTimeline:@"重锚(大跳)" from:predicted to:sampleElapsed];
+            [self pgLogTimeline:@"重锚(重播)" from:predicted to:sampleElapsed];
+        } else if (diff > PGClockJump) {
+            if (trustJumps) {
+                self.clockBase = sampleElapsed;
+                self.clockStamp = now;
+                self.rewindCandidate = 0.0;
+                [self pgLogTimeline:@"重锚(向前跳转)" from:predicted to:sampleElapsed];
+            }
         } else if (diff > 0.02) {
             // 采样比本地钟快：向前对齐。时间只会往前走，不会看到秒数倒退。
             self.clockBase = sampleElapsed;
             self.clockStamp = now;
         } else if (diff < -PGClockTolerance) {
-            // 采样明显往回退：可能是旧回调，也可能是外部拖回去了。
-            // 连续两次落在同一位置才认，否则就是过期样本，丢掉。
-            if (fabs(sampleElapsed - self.rewindCandidate) < 0.40) {
+            // 采样往回退：必须"有新推送 + 连续两次落在同一位置"才认，否则一定是旧样本。
+            if (trustJumps && fabs(sampleElapsed - self.rewindCandidate) < 0.40) {
                 self.clockBase = sampleElapsed;
                 self.clockStamp = now;
                 self.rewindCandidate = 0.0;
-                [self pgLogTimeline:@"重锚(回退确认)" from:predicted to:sampleElapsed];
+                [self pgLogTimeline:@"重锚(确认回退)" from:predicted to:sampleElapsed];
             } else {
                 self.rewindCandidate = sampleElapsed;
                 if (rewoundSample) self.elapsedAdvancing = NO;
@@ -608,11 +631,19 @@ static const double PGClockJump = 2.0;
     // MediaRemote 的 ElapsedTime 是"App 推送那一刻"的值，Timestamp 就是那一刻的 NSDate。
     // 直接拿它当"现在"会让秒数永远落后推送间隔；补上这段年龄才是真正准确的读秒。
     NSTimeInterval infoAge = 0.0;
+    BOOL hasPushTime = NO;
+    BOOL freshPush = NO;
     id timestampObject = dictionary[@"kMRMediaRemoteNowPlayingInfoTimestamp"];
     if ([timestampObject isKindOfClass:NSDate.class]) {
+        hasPushTime = YES;
         infoAge = [NSDate.date timeIntervalSinceDate:timestampObject];
         if (!isfinite(infoAge) || infoAge < 0.0) infoAge = 0.0;
-        if (infoAge > 8.0) infoAge = 0.0;   // 太久的戳不可信，交给本地钟
+        // 夹住上限而不是清零：清零会让秒数在越过阈值时突然倒退一大截。
+        if (infoAge > 4.0) infoAge = 4.0;
+        NSDate *previous = self.lastInfoTimestamp;
+        // 同一份推送被轮询反复读到，elapsed 不会变，不能被当成"跳转"。
+        freshPush = (previous == nil) || fabs([timestampObject timeIntervalSinceDate:previous]) > 0.02;
+        if (freshPush) self.lastInfoTimestamp = timestampObject;
     } else if (!self.loggedMissingTimestamp && hasElapsed) {
         self.loggedMissingTimestamp = YES;
         PGDebugLog(@"读秒: 字典里没有 Timestamp，按采样时刻起算");
@@ -652,6 +683,8 @@ static const double PGClockJump = 2.0;
                      rate:mrRate
                  hasRate:hasRate
                mrPlaying:self.mrIsPlaying
+               freshPush:freshPush
+             hasPushTime:hasPushTime
                    atNow:CACurrentMediaTime()];
 
     // 进度条要用的封面。不进签名（否则每秒都在回调），面板自己按拍读。
