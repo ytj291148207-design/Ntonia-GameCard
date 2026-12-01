@@ -11,11 +11,13 @@
 #import <dlfcn.h>
 
 // ---------------------------------------------------------------------------
-// 版本 0.1.12
-// 1. CC 模块 glyph 与 SettingsIcon 换成细线时钟加锁的图标，@1x/@2x/@3x 全尺寸重绘。
-// 2. 模块 glyph 改为方形画布，并加一层柔和阴影，浅色卡片上不再与背景同色。
-// 3. 展开面板重新配色：未选中档位有实体底色与描边，文字改用高对比标签色，
-//    应用中的禁用态也不再灰到看不见；"当前：x" 副标题提高对比度。
+// 版本 0.1.19
+// 1. 修复：只写 ManagedConfiguration 的 maxInactivity 时，SpringBoard 的
+//    "变暗计时器"（screen dim timer）不会跟着新时长重建。表现是自动锁定前
+//    屏幕变暗后，触摸只重置了锁定计时、背光却回不到原亮度。现在写入成功后
+//    主动让 SpringBoard 重建 idle timer，面板收起时再补一次。
+// 2. 版本 0.1.12 起：细线时钟加锁图标、方形 glyph 加柔和阴影、展开面板
+//    实体底色与描边、高对比文字。
 // ---------------------------------------------------------------------------
 
 
@@ -271,6 +273,50 @@ static void STHaptic(void) {
 }
 
 // ---------------------------------------------------------------------------
+// MARK: - SpringBoard idle timer 刷新
+// ManagedConfiguration 的 maxInactivity 只负责"多久算不活跃"，SpringBoard
+// 内部还有一套变暗计时器（约在锁定前 10 秒把背光压低）。系统设置界面改完
+// 自动锁定会让 SpringBoard 整套重建，而第三方只写 MC 时对话框那套 timer
+// 可能还挂在旧时长上：变暗先触发，触摸虽然重置了锁定计时，背光却没恢复。
+// 写入成功后调一次这里的刷新，让 dim 与 lock 重新对齐。
+// ---------------------------------------------------------------------------
+
+static BOOL STCallIdleTimerReset(id coordinator) {
+    // 只调用无参版本，避免方法签名不匹配时把指针当对象传进去。
+    NSArray<NSString *> *names = @[@"resetIdleTimer", @"_resetIdleTimer"];
+    BOOL called = NO;
+    for (NSString *name in names) {
+        SEL selector = NSSelectorFromString(name);
+        if (![coordinator respondsToSelector:selector]) continue;
+        ((void (*)(id, SEL))objc_msgSend)(coordinator, selector);
+        NSLog(@"[CCLightTime] idle timer rebuilt via SBIdleTimerGlobalCoordinator -%@", name);
+        called = YES;
+    }
+    return called;
+}
+
+static void STRefreshSpringBoardIdleTimer(void) {
+    BOOL rebuilt = NO;
+    Class coordinatorClass = objc_getClass("SBIdleTimerGlobalCoordinator");
+    if (coordinatorClass && [coordinatorClass respondsToSelector:@selector(sharedInstance)]) {
+        id coordinator = ((id (*)(id, SEL))objc_msgSend)(coordinatorClass, @selector(sharedInstance));
+        if (coordinator) rebuilt = STCallIdleTimerReset(coordinator);
+    }
+    // 兜底：翻转 SpringBoard 自身 UIApplication 的 idleTimerDisabled。
+    // 布尔值变化会强制 idle timer 聚合器重新评估，从而按新的 auto-lock 重排。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIApplication *application = UIApplication.sharedApplication;
+        if (!application) return;
+        BOOL previous = application.idleTimerDisabled;
+        application.idleTimerDisabled = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            application.idleTimerDisabled = previous;
+        });
+    });
+    NSLog(@"[CCLightTime] idle timer refresh issued (coordinator=%@)", rebuilt ? @"yes" : @"fallback");
+}
+
+// ---------------------------------------------------------------------------
 // MARK: - 面板配色
 // Control Center 的卡片是一层半透明模糊，systemFill 系列在上面几乎与背景同色。
 // 这里显式给出带明暗两种取值的实色，保证未选中档位也有可见的底色与描边。
@@ -350,6 +396,13 @@ static UIColor *STSecondaryText(void) {
     self.expanded = didTransition;
     self.module.tapRequestedExpansion = didTransition;
     NSLog(@"[CCLightTime] ControlCenter didTransition=%d", didTransition);
+    if (!didTransition) {
+        // 控制中心收起时，SpringBoard 才释放它自己的 idle timer 断言。
+        // 这里补一次重建，避免变暗计时器停在新时长之外。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            STRefreshSpringBoardIdleTimer();
+        });
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -665,6 +718,7 @@ static UIColor *STSecondaryText(void) {
 
 - (void)chooseTimeout:(NSInteger)timeout completion:(void (^)(BOOL))completion {
     STApplyTimeout(timeout, ^(BOOL success) {
+        if (success) STRefreshSpringBoardIdleTimer();
         [self.contentViewController refreshPicker];
         if (completion) completion(success);
     });
