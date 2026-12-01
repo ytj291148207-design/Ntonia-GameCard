@@ -446,3 +446,4 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **横屏普通卡同步 18pt 留白**：普通（非紧凑）卡的展开进度条底部留白也由 14 → 18pt，与紧凑卡一致，避免横屏大卡上时间文字贴底。
 
 <!-- retrigger 1.1-113 build (runner 排队被取消) -->
+<!-- retrigger 1.1-113 build #2 (runner 被取消) -->
