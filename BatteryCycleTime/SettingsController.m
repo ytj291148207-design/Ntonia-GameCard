@@ -25,11 +25,12 @@ static NSDictionary *BCReadState(void) {
     NSMutableArray *items = [NSMutableArray array];
     [items addObject:[PSSpecifier groupSpecifierWithName:@"上次充电后的屏幕时间"]];
     NSMutableArray *rows = [NSMutableArray array];
-    NSArray *keys = @[@"screenOnSeconds", @"screenOffSeconds", @"active", @"screenState",
+    NSArray *keys = @[@"screenOnSeconds", @"screenOffSeconds", @"totalSeconds", @"active", @"screenState",
                       @"lastCharging", @"cycleStart", @"cycleEnd"];
     NSDictionary *names = @{
         @"screenOnSeconds": @"屏幕亮屏",
         @"screenOffSeconds": @"屏幕熄屏",
+        @"totalSeconds": @"本轮合计",
         @"active": @"统计状态",
         @"screenState": @"采样状态",
         @"lastCharging": @"电源状态",
@@ -50,7 +51,7 @@ static NSDictionary *BCReadState(void) {
     }
     self.statRows = rows;
     PSSpecifier *help = [PSSpecifier groupSpecifierWithName:@"统计规则"];
-    [help setProperty:@"0.2.1 起每 5 秒实测一次屏幕亮/灭状态（背光控制器 → displayStatus → 锁屏状态），不再只依赖熄屏/亮屏通知。首次安装需观察到充满至 100% 后拔线才开始统计；统计期间接入充电器会结束本轮并保留数值，下一次拔线重新开始。" forKey:@"footerText"];
+    [help setProperty:@"0.2.1 起每 5 秒实测一次屏幕亮/灭状态（背光控制器 → displayStatus → 锁屏状态），不再只依赖熄屏/亮屏通知；本页按 1 秒刷新，并按最近一次采样向前外推，所以秒数会连续跳动。首次安装需观察到充满至 100% 后拔线才开始统计；统计期间接入充电器会结束本轮并保留数值，下一次拔线重新开始。" forKey:@"footerText"];
     [items addObject:help];
     _specifiers = [items copy];
     return _specifiers;
@@ -63,19 +64,22 @@ static NSDictionary *BCReadState(void) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self.refreshTimer invalidate];
-    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:2 target:self selector:@selector(refreshValues) userInfo:nil repeats:YES];
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(refreshValues) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.refreshTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     [self.refreshTimer invalidate];
     self.refreshTimer = nil;
 }
+// 统一显示成 时:分:秒，并在括号里给出总秒数，方便直接读数
 - (NSString *)duration:(double)value {
     NSInteger seconds = MAX(0, (NSInteger)value);
-    NSInteger hours = seconds / 3600, minutes = (seconds % 3600) / 60;
-    if (hours) return [NSString stringWithFormat:@"%ld 小时 %ld 分钟", (long)hours, (long)minutes];
-    if (minutes) return [NSString stringWithFormat:@"%ld 分钟", (long)minutes];
-    return [NSString stringWithFormat:@"%ld 秒", (long)seconds];
+    NSInteger hours = seconds / 3600;
+    NSInteger minutes = (seconds % 3600) / 60;
+    NSInteger secs = seconds % 60;
+    return [NSString stringWithFormat:@"%ld:%02ld:%02ld（%ld 秒）",
+            (long)hours, (long)minutes, (long)secs, (long)seconds];
 }
 - (NSString *)stringForDate:(NSDate *)date {
     if (![date isKindOfClass:NSDate.class]) return @"尚无记录";
@@ -100,7 +104,10 @@ static NSDictionary *BCReadState(void) {
 
     if (active && live && lastTick) {
         double delta = MAX(0, [NSDate.date timeIntervalSinceDate:lastTick]);
-        if ([d[@"lastTickScreenOn"] boolValue]) on += delta; else off += delta;
+        // 采样点是 5 秒一次，外推窗口只补最近这一小段，超过 6 秒说明心跳异常，不再外推
+        if (delta < 6.0) {
+            if ([d[@"lastTickScreenOn"] boolValue]) on += delta; else off += delta;
+        }
     }
 
     NSString *status;
@@ -124,6 +131,7 @@ static NSDictionary *BCReadState(void) {
     NSDictionary *values = @{
         @"screenOnSeconds": [NSString stringWithFormat:@"屏幕亮屏：%@", [self duration:on]],
         @"screenOffSeconds": [NSString stringWithFormat:@"屏幕熄屏：%@", [self duration:off]],
+        @"totalSeconds": [NSString stringWithFormat:@"本轮合计：%@", [self duration:on + off]],
         @"active": [NSString stringWithFormat:@"统计状态：%@", status],
         @"screenState": [NSString stringWithFormat:@"采样状态：%@", screen],
         @"lastCharging": [NSString stringWithFormat:@"电源状态：%@（%@）", charging ? @"充电中" : @"未充电", level],

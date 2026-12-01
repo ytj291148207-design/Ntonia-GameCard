@@ -1,41 +1,91 @@
-# 电池周期亮屏统计（0.2.1 修复计时版）
+# 电池周期亮屏统计（0.2.2）
 
-面向 iOS 15+、Dopamine RootHide/rootless 的独立越狱插件。SpringBoard 侧负责采样，Preferences 侧提供独立统计页（每 2 秒刷新）。
+> 拔掉充电器之后，手机到底亮屏了多久、熄屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
-## 0.2.1 修复了什么
+面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
-0.2.0 的两个症状（亮屏恒为 0、熄屏时长等于「拔线到现在」）是同一个根因：
+![icon](icon/icon-512.png)
 
-- 屏幕亮/灭状态**只有** `com.apple.springboard.hasBlankedScreen` / `hasUnblankedScreen` 两个 Darwin 通知这一个来源；
-- 启动时用持久化的 `lastTickScreenOn` 兜底，一旦写进去是 `NO` 就再也回不来；
-- 记账按 `gScreenOn` 分桶，状态恒为「灭」→ 全部时间进熄屏桶，亮屏恒为 0，熄屏数值恰好等于 cycleStart 至今。
+## 图标含义
 
-0.2.1 的处理：
+- **左半橙黄 + 太阳**：屏幕亮着的时间
+- **右半深蓝 + 月牙**：屏幕熄灭的时间
+- **外圈白色圆弧 + 端点圆点**：一圈代表「本轮周期」，端点就是此刻
 
-1. **状态改为实测**：每次采样依次尝试 `SBBacklightController.screenIsOn` → `SBBacklightController.backlightLevel` → `com.apple.iokit.hid.displayStatus` 通知状态 → `SBLockScreenManager.isLocked`，任一路径可用即可判定。
-2. **5 秒周期校正**：不再依赖「事件必须到达」，即使通知全部丢失，误差上限也只是采样间隔。
-3. **事件只做触发**：`hasBlankedScreen` / `hasUnblankedScreen` 与 displayStatus 变更都只用来「立刻采样一次」，判定仍以探测结果为准，不会再被错误事件带偏。
-4. **启动不再继承旧标志**：`BCStartTracker` 用实测值初始化屏幕状态。
-5. **状态未知时不记账**：避免把无法判断的时间默认算成熄屏。
-6. **状态文件迁移**到 `/var/mobile/Library/Preferences/BatteryCycleTime/state.plist`，避开 cfprefsd 对 Preferences 根目录的管理；读取时自动回退旧路径，升级不丢数据。
-7. **插电不再清零**：本轮结束但保留数值（`cycleEnd` 可见），下一次拔线才重置并开始新一轮。
-8. **空档保护**：进程重启造成的缺位超过 10 分钟不再补记，单次补记上限 1 小时。
-9. 设置页新增「采样状态」与「本轮结束」两行，插件若停止上报会明确提示，不再无声外推。
+一眼能看出这是「记录亮屏 / 熄屏时长的计时器」，不会和省电、电池健康类插件混淆。
+
+## 它统计什么
+
+| 指标 | 含义 |
+|---|---|
+| 屏幕亮屏 | 上次拔线后，屏幕实际点亮的总时长 |
+| 屏幕熄屏 | 上次拔线后，屏幕实际熄灭的总时长（含锁屏待机） |
+| 本轮合计 | 亮屏 + 熄屏，理论上等于拔线至今的总时长 |
+| 采样状态 | 当前判定屏幕亮灭所走的探测路径，用于排障 |
+| 统计状态 | 正在统计 / 本轮已结束 / 等待充满后拔线 |
+
+格式统一为 `时:分:秒（总秒数）`，例如 `4:12:37（15157 秒）`，需要精确读数时直接看括号里的秒数。
+
+## 实时刷新是怎么做到的
+
+插件本身每 5 秒实测一次屏幕状态并落盘，避免每秒写文件带来的无谓 IO。设置页打开后：
+
+1. 每秒读取一次状态文件；
+2. 用「最近一次采样时间」到「现在」的时间差做**短窗外推**（最多补 6 秒）；
+3. 外推方向由最近一次采样的亮/灭状态决定。
+
+因此秒数始终连续变化，误差不超过一个采样周期。如果 SpringBoard 停止上报超过 120 秒，页面会停止外推并提示「数据已停滞」，不会凭空累加。
+
+## 屏幕状态怎么判定
+
+不 hook 任何私有方法，只用 `respondsToSelector` 探测，按可靠度依次尝试：
+
+1. `SBBacklightController.screenIsOn`
+2. `SBBacklightController.backlightLevel`
+3. `com.apple.iokit.hid.displayStatus` 通知状态
+4. `SBLockScreenManager.isLocked`（降级方案）
+
+`hasBlankedScreen` / `hasUnblankedScreen` 与 displayStatus 变更只作为「立刻采样一次」的触发器，判定永远以探测值为准。三路都拿不到时标记为 unknown，**不记账**，避免把时间倒进错误的桶。
 
 ## 计时约定
 
 - 首次安装需观察到充满至 100% 后拔线才开始统计；安装前的历史无法还原。
-- 统计期间接入充电器会结束本轮（数值保留），下一次拔线开始新一轮，不要求再次充满。
-- 熄屏时长按实际屏幕熄灭时间累计，与是否锁屏、是否在后台播放音乐无关。
+- 统计期间接入充电器会结束本轮（数值保留，`本轮结束` 可见），下一次拔线开始新一轮，不要求再次充满。
+- 熄屏时长按屏幕实际熄灭时间累计，与是否锁屏、是否后台播放音乐无关。
+- 进程缺位空档超过 10 分钟不补记，单次补记上限 1 小时。
+
+## 安装
+
+| 包 | 适用 |
+|---|---|
+| `BatteryCycleTime_0.2.2_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
+| `BatteryCycleTime_0.2.2_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
+
+装完 Respring，进「设置 → 电池周期统计」。两个包均为 `arm64 + arm64e` 通用二进制。
+
+## 0.2.2 更新
+
+- 设置页改为 **1 秒刷新**，时长显示到秒（`时:分:秒（总秒数）`），并新增「本轮合计」一行；
+- 计时器加入 `NSRunLoopCommonModes`，滑动列表时秒数不再停跳；
+- 新增插件图标：设置入口显示 29pt 图标，包管理器通过 `Icon` 字段读取 512px 版本；
+- 外推窗口收紧到 6 秒，心跳异常时不再补数。
+
+## 0.2.1 修复（历史）
+
+0.2.0 的两个症状（亮屏恒为 0、熄屏时长等于「拔线到现在」）来自同一个根因：屏幕状态只有 Darwin 通知这一个来源，且启动时继承持久化的 `lastTickScreenOn`，一旦写成 `NO` 就再也回不来，所有时间都进了熄屏桶。
+
+0.2.1 起改为多源实测 + 5 秒周期校正 + 启动用实测值初始化 + 未知状态不记账 + 状态文件迁移到 `Preferences/BatteryCycleTime/state.plist`（自动回退旧路径）。
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
 | `Tweak.xm` | SpringBoard 侧采样与累计 |
-| `SettingsController.m` | 设置页控制器 |
+| `SettingsController.m` | 设置页控制器（秒级刷新与外推） |
 | `BatteryCycleTime.plist` | 注入过滤（仅 SpringBoard） |
-| `layout/Library/PreferenceLoader/Preferences/` | 设置入口 |
+| `SettingsResources/` | 设置包资源与多尺寸图标 |
+| `icon/` | 512 / 1024 图标，供包管理器与仓库使用 |
+| `layout/Library/PreferenceLoader/Preferences/` | 设置入口（含 `icon` 键） |
 | `build-roothide.sh` | Rootless DEB → RootHide DEB 转换 |
 
 ## 构建
@@ -43,14 +93,13 @@
 ```bash
 export THEOS=~/theos
 make package THEOS_PACKAGE_SCHEME=rootless
-./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.1+roothide.deb
+./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2+roothide.deb
 ```
+
+GitHub Actions 会在 `battery-cycle-time` 分支收到 `BatteryCycleTime/**` 变更时自动构建两个包。
 
 ## 排查
 
-装好后打开「设置 → 电池周期统计」，看「采样状态」一行：
-
-- 显示「屏幕亮着/熄灭（来源 backlight）」：走 SpringBoard 背光控制器，最准。
-- 来源 `displayStatus`：走 IOKit 显示状态，同样可靠。
-- 来源 `lockstate`：仅锁屏管理器可用，锁屏亮屏会被算作熄屏，属于降级方案。
-- 来源 `unknown`：三条路径都没拿到，此时不会累计任何时间；可 `log stream --predicate 'process == "SpringBoard"'` 观察。
+- **亮屏一直是 0**：看「采样状态」那行。`来源 backlight` / `displayStatus` 正常；`lockstate` 属降级，锁屏亮屏会被算成熄屏；`unknown` 表示三路都没拿到，此时不会累计任何时间。
+- **数字不跳**：确认「统计状态」为「正在统计」，且页面停留时未被系统挂起；滑动时秒数应继续跳动（已加入 common modes）。
+- **数据对不上**：核对接入充电器的时间点，插电会结束本轮。
