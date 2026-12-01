@@ -1044,7 +1044,13 @@ static double PGSliderSnappedValue(UISlider *slider, double value) {
             track.slider = numericSlider;
             CGRect box = [numericSlider convertRect:numericSlider.bounds toView:strongCell.contentView];
             if (CGRectGetWidth(box) > 8.0) {
-                if (track.superview != strongCell.contentView) {
+                // 必须待在滑块容器下面一层：在上面会盖住把手。
+                NSArray *siblings = strongCell.contentView.subviews;
+                NSUInteger trackIndex = [siblings indexOfObject:track];
+                NSUInteger containerIndex = [siblings indexOfObject:sliderContainer];
+                BOOL wrongOrder = (track.superview != strongCell.contentView) ||
+                                  (trackIndex != NSNotFound && containerIndex != NSNotFound && trackIndex > containerIndex);
+                if (wrongOrder) {
                     [strongCell.contentView insertSubview:track belowSubview:sliderContainer];
                 }
                 track.frame = CGRectMake(CGRectGetMinX(box), CGRectGetMidY(box) - 16.0,
