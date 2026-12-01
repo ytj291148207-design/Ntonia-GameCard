@@ -30,6 +30,7 @@ static BOOL gReady = NO;
 static NSMutableDictionary *gState = nil;
 static int gScreenOn = -1;                 // 1 亮屏 / 0 熄屏 / -1 未知
 static NSString *gLastApp = nil;           // 上一次结算时最前台的应用 bundle id
+static NSString *gFrontProbe = @"none";    // 前台应用是通过哪条路探测到的（排障用）
 static NSString *gScreenSource = @"none";
 static BOOL gCharging = NO;
 static BOOL gSawFull = NO;
@@ -122,8 +123,21 @@ static NSString *BCBundleIDOf(id app) {
     return nil;
 }
 
-// 前台应用：先遍历 runningApplications 找 isFrontmost，再退回 SBWorkspace。
+// 前台应用：多条路依次尝试，每条都记下来源，方便真机上判断哪条可用。
 static id BCFrontmostApp(void) {
+    // 1) SpringBoard 自己的私有接口，内部走 SBSceneManagerCoordinator，最贴近“用户正在看的界面”
+    UIApplication *springboard = UIApplication.sharedApplication;
+    for (NSString *name in @[@"_accessibilityFrontMostApplication", @"_accessibilityFrontmostApplication"]) {
+        SEL sel = NSSelectorFromString(name);
+        if ([springboard respondsToSelector:sel]) {
+            id app = ((id (*)(id, SEL))objc_msgSend)(springboard, sel);
+            if (BCBundleIDOf(app).length) {
+                gFrontProbe = [@"springboard/" stringByAppendingString:name];
+                return app;
+            }
+        }
+    }
+
     Class cls = NSClassFromString(@"SBApplicationController");
     if (cls && [cls respondsToSelector:@selector(sharedInstance)]) {
         id ctrl = ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
@@ -131,11 +145,36 @@ static id BCFrontmostApp(void) {
             NSArray *apps = ((id (*)(id, SEL))objc_msgSend)(ctrl, @selector(runningApplications));
             if ([apps isKindOfClass:[NSArray class]]) {
                 for (id app in apps) {
-                    for (NSString *name in @[@"isFrontmost", @"isFrontmostApplication"]) {
+                    for (NSString *name in @[@"isFrontmost", @"isFrontmostApplication", @"_isFrontmost"]) {
                         SEL sel = NSSelectorFromString(name);
                         if ([app respondsToSelector:sel] &&
-                            ((BOOL (*)(id, SEL))objc_msgSend)(app, sel)) return app;
+                            ((BOOL (*)(id, SEL))objc_msgSend)(app, sel)) {
+                            gFrontProbe = [@"running/" stringByAppendingString:name];
+                            return app;
+                        }
                     }
+                    // 老路子：SBApplication.process.isFrontmost
+                    SEL procSel = @selector(process);
+                    if ([app respondsToSelector:procSel]) {
+                        id process = ((id (*)(id, SEL))objc_msgSend)(app, procSel);
+                        SEL frontSel = NSSelectorFromString(@"isFrontmost");
+                        if (process && [process respondsToSelector:frontSel] &&
+                            ((BOOL (*)(id, SEL))objc_msgSend)(process, frontSel)) {
+                            gFrontProbe = @"process/isFrontmost";
+                            return app;
+                        }
+                    }
+                }
+            }
+        }
+        // 某些版本 SBApplicationController 直接提供前台应用
+        for (NSString *name in @[@"frontmostApplication", @"_frontmostApplication"]) {
+            SEL sel = NSSelectorFromString(name);
+            if ([ctrl respondsToSelector:sel]) {
+                id app = ((id (*)(id, SEL))objc_msgSend)(ctrl, sel);
+                if (BCBundleIDOf(app).length) {
+                    gFrontProbe = [@"controller/" stringByAppendingString:name];
+                    return app;
                 }
             }
         }
@@ -147,10 +186,14 @@ static id BCFrontmostApp(void) {
             SEL sel = NSSelectorFromString(name);
             if ([workspace respondsToSelector:sel]) {
                 id app = ((id (*)(id, SEL))objc_msgSend)(workspace, sel);
-                if (app) return app;
+                if (BCBundleIDOf(app).length) {
+                    gFrontProbe = [@"workspace/" stringByAppendingString:name];
+                    return app;
+                }
             }
         }
     }
+    gFrontProbe = @"none";
     return nil;
 }
 
@@ -186,14 +229,6 @@ static void BCAddAppTime(NSString *bid, NSTimeInterval delta) {
         if (display.length) names[bid] = display;
     }
 
-    // 防止长期使用后字典无限膨胀，只保留用时最长的 30 个。
-    if (usage.count > 40) {
-        NSArray *sorted = [usage keysSortedByValueUsingSelector:@selector(compare:)];
-        for (NSUInteger i = 0; i + 30 < sorted.count; i++) {
-            [usage removeObjectForKey:sorted[i]];
-            [names removeObjectForKey:sorted[i]];
-        }
-    }
     gDirty = YES;
 }
 
@@ -349,6 +384,7 @@ static void BCSample(void) {
         gState[@"frontApp"] = frontID ?: @"";
         gDirty = YES;
     }
+    gState[@"frontProbe"] = gFrontProbe ?: @"none";
 
     gState[@"lastCharging"] = @(charging);
     gState[@"lastBatteryPercent"] = @(percent);
@@ -410,6 +446,25 @@ static void BCStartTracker(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                                     BCOnScreenNote, CFSTR("com.apple.springboard.hasUnblankedScreen"),
                                     NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    // 应用切换通知：探测拿不到前台时，用通知里带的 SBApplication 兜底。
+    for (NSString *noteName in @[@"SBApplicationDidChangeActiveNotification",
+                                 @"SBApplicationDidBecomeActiveNotification"]) {
+        [[NSNotificationCenter defaultCenter] addObserverForName:noteName
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification *note) {
+            id app = note.userInfo[@"SBApplicationKey"];
+            if (!app) app = note.object;
+            NSString *bid = BCBundleIDOf(app);
+            if (bid.length && ![bid isEqualToString:@"com.apple.springboard"]) {
+                gLastApp = bid;
+                gState[@"frontApp"] = bid;
+                gState[@"frontProbe"] = @"notification";
+                gDirty = YES;
+            }
+        }];
+    }
+
     [[NSNotificationCenter defaultCenter] addObserverForName:UIDeviceBatteryStateDidChangeNotification
                                                       object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(__unused NSNotification *note) { BCSample(); }];

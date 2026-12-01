@@ -1,6 +1,6 @@
 Package: com.netskao.batterycycletime
 Name: 电池周期-屏幕使用情况统计
-Version: 0.3.0-1
+Version: 0.3.0-2
 Architecture: iphoneos-arm64
 Description: 记录上次拔掉充电器之后的亮屏时长与熄屏时长，秒级实时刷新。
  屏幕亮/灭状态不再依赖系统通知，而是每 5 秒实测一次（背光控制器 → displayStatus → 锁屏状态），

@@ -297,6 +297,7 @@ static const NSInteger BCTagAppFill  = 9205;
 @property(nonatomic,strong) NSDate *powerStamp;
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic) BOOL powerMode;   // NO = 使用时间（默认），YES = 耗电百分比
+@property(nonatomic) NSUInteger specifierAppCount;
 @end
 
 @implementation BatteryCycleTimeSettingsController
@@ -420,6 +421,7 @@ static const NSInteger BCTagAppFill  = 9205;
     [self buildAppRows];
     _specifiers = nil;            // 行数随应用数量变化，重建一次
     [self reloadSpecifiers];
+    self.specifierAppCount = self.appRows.count;
     [self refreshValues];
 }
 
@@ -470,14 +472,15 @@ static const NSInteger BCTagAppFill  = 9205;
     double on = [self liveScreenOn:d];
     NSDictionary *usage = d[@"appUsage"];
     NSDictionary *names = d[@"appNames"];
-    if (![usage isKindOfClass:NSDictionary.class] || usage.count == 0 || on <= 0) {
+    if (![usage isKindOfClass:NSDictionary.class]) usage = @{};
+    if (on <= 30) {
         self.appRows = @[];
         return;
     }
 
     NSArray *sorted = [usage keysSortedByValueUsingSelector:@selector(compare:)];
     NSMutableArray *picked = [NSMutableArray array];
-    for (NSInteger i = (NSInteger)sorted.count - 1; i >= 0 && picked.count < 6; i--) {
+    for (NSInteger i = (NSInteger)sorted.count - 1; i >= 0; i--) {
         NSString *bid = sorted[(NSUInteger)i];
         if ([usage[bid] doubleValue] >= 1.0) [picked addObject:bid];
     }
@@ -499,7 +502,8 @@ static const NSInteger BCTagAppFill  = 9205;
     }
 
     double other = MAX(0.0, on - sum);
-    if (other >= 30) {
+    // 一个应用都没识别出来时也给出「其他进程」，至少能看出亮屏时间在走
+    if (other >= 30 || rows.count == 0) {
         [rows addObject:@{@"bid": @"__other__",
                           @"name": @"其他进程",
                           @"sec": @(other),
@@ -601,6 +605,13 @@ static const NSInteger BCTagAppFill  = 9205;
 
     [self loadPowerUsageIfNeeded];
     [self buildAppRows];
+
+    // 页面停留期间又开了新应用：补一行，不打断当前滚动位置
+    if (self.appRows.count != self.specifierAppCount) {
+        _specifiers = nil;
+        [self reloadSpecifiers];
+        self.specifierAppCount = self.appRows.count;   // reload 内部会再算一次
+    }
 
     for (UITableViewCell *cell in self.table.visibleCells) {
         NSIndexPath *ip = [self.table indexPathForCell:cell];
