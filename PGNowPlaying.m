@@ -441,7 +441,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
                     self.manualOverrideEvidenceCount = 0;
                     self.lastManualOverrideEvidenceTime = 0.0;
                 }
-                if (self.manualOverrideEvidenceCount >= 1) {
+                if (self.manualOverrideEvidenceCount >= 2) {
                     self.hasManualPlaybackOverride = NO;
                     self.manualOverrideEvidenceCount = 0;
                     PGDebugLog(@"NowPlaying: 暂停后收到连续播放证据，解除暂停锁定");
@@ -592,6 +592,9 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 
 - (void)applyManualPlaybackOverride:(BOOL)playing {
     NSTimeInterval now = CACurrentMediaTime();
+    // 必须在改动 override 之前取当前秒数：一旦把 manual 置 YES，getter 会按
+    // "正在播放"去插值，用暂停时刻的 anchor 会把暂停时长也算进去。
+    double frozenElapsed = self.elapsed;
     self.hasManualPlaybackOverride = YES;
     self.manualPlaybackOverride = playing;
     self.playing = playing;
@@ -609,14 +612,15 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         self.stationarySampleCount = 2;
         self.lastPlayingTime = 0.0;
         self.advancingUntil = 0.0;
-        self.elapsedAnchor = self.elapsed;
+        self.elapsed = frozenElapsed;
+        self.elapsedAnchor = frozenElapsed;
         self.elapsedSampleTime = now;
     } else {
         // 恢复播放：从当前秒数重新起锚，并给缓存中的 rate=0 留出宽限窗口，
         // 保证按钮一按下秒数就继续走。
-        self.elapsedAnchor = self.elapsed;
+        self.elapsed = frozenElapsed;
+        self.elapsedAnchor = frozenElapsed;
         self.elapsedSampleTime = now;
-        self.lastElapsed = self.elapsed;
         self.elapsedAdvancing = NO;
         self.stationarySampleCount = 0;
         self.advancingUntil = now + 4.0;
