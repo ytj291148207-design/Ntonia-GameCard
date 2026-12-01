@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 把 rootless 包转成 RootHide 布局：/var/jb 提到根、Architecture 改 iphoneos-arm64e。
 set -euo pipefail
 src="${1:?usage: build-roothide.sh <rootless.deb> <out.deb>}"
 dst="${2:?usage: build-roothide.sh <rootless.deb> <out.deb>}"
