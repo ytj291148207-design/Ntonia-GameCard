@@ -249,15 +249,11 @@ static const NSInteger BCTagDot   = 9104;
     self.refreshTimer = nil;
 }
 
-// 主数值只显示 时:分:秒，秒数作为小字后缀单独排版
+// 主数值只显示 时:分:秒，不再附带秒数后缀
 - (NSString *)clock:(double)value {
     NSInteger seconds = MAX(0, (NSInteger)value);
     return [NSString stringWithFormat:@"%ld:%02ld:%02ld",
             (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
-}
-
-- (NSString *)secondsText:(double)value {
-    return [NSString stringWithFormat:@"%ld 秒", (long)MAX(0, (NSInteger)value)];
 }
 
 - (NSString *)stringForDate:(NSDate *)date {
@@ -313,11 +309,11 @@ static const NSInteger BCTagDot   = 9104;
     }
 
     self.values = @{
-        @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on], @"s": [self secondsText:on],
+        @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on],
                               @"c": BCOrange(), @"ic": BCOrange()},
-        @"screenOffSeconds": @{@"t": @"熄屏", @"v": [self clock:off], @"s": [self secondsText:off],
+        @"screenOffSeconds": @{@"t": @"熄屏", @"v": [self clock:off],
                                @"c": BCBlue(), @"ic": BCBlue()},
-        @"totalSeconds": @{@"t": @"合计", @"v": [self clock:on + off], @"s": [self secondsText:on + off],
+        @"totalSeconds": @{@"t": @"合计", @"v": [self clock:on + off],
                            @"c": [UIColor labelColor], @"ic": BCNeutral()},
         @"active": @{@"t": @"统计状态", @"v": status, @"c": [UIColor secondaryLabelColor], @"d": dotColor},
         @"screenState": @{@"t": @"采样状态", @"v": screen, @"c": [UIColor secondaryLabelColor]},
@@ -373,20 +369,8 @@ static const NSInteger BCTagDot   = 9104;
         value.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
         [content addSubview:value];
     }
-    NSString *suffix = info[@"s"];
-    if (suffix.length) {
-        NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:info[@"v"]
-            attributes:@{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular],
-                         NSForegroundColorAttributeName: info[@"c"]}];
-        [as appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"  %@", suffix]
-            attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:11],
-                         NSForegroundColorAttributeName: [UIColor tertiaryLabelColor]}]];
-        value.attributedText = as;
-    } else {
-        value.attributedText = nil;
-        value.text = info[@"v"];
-        value.textColor = info[@"c"];
-    }
+    value.text = info[@"v"];
+    value.textColor = info[@"c"];
     [value sizeToFit];
 
     CGFloat vx = W - 32 - value.frame.size.width;

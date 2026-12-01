@@ -21,10 +21,10 @@
 | 屏幕亮屏 | 上次拔线后，屏幕实际点亮的总时长 |
 | 屏幕熄屏 | 上次拔线后，屏幕实际熄灭的总时长（含锁屏待机） |
 | 本轮合计 | 亮屏 + 熄屏，理论上等于拔线至今的总时长 |
-| 采样状态 | 当前判定屏幕亮灭所走的探测路径，用于排障 |
+| 采样状态 | 当前实测到的屏幕状态：屏幕亮着 / 屏幕熄灭 / 未知 |
 | 统计状态 | 正在统计 / 本轮已结束 / 等待充满后拔线 |
 
-格式统一为 `时:分:秒（总秒数）`，例如 `4:12:37（15157 秒）`，需要精确读数时直接看括号里的秒数。
+格式统一为 `时:分:秒`，例如 `4:12:37`。
 
 ## 实时刷新是怎么做到的
 
@@ -59,10 +59,17 @@
 
 | 包 | 适用 |
 |---|---|
-| `BatteryCycleTime_0.2.2-4_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
-| `BatteryCycleTime_0.2.2-4_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
+| `BatteryCycleTime_0.2.2-6_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
+| `BatteryCycleTime_0.2.2-6_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
 
 装完 Respring，进「设置 → 电池周期-屏幕使用情况统计」。两个包均为 `arm64 + arm64e` 通用二进制。
+
+## 0.2.2-6 更新
+
+- 去掉时长后面的小字秒数后缀，每行只显示 `时:分:秒`，读起来更干净；
+- 数值仍为等宽数字并统一右对齐，秒位每秒跳动；
+- 包作者改为 `Ntonia`（Sileo 详情页显示的 Author 字段）；
+- 其余逻辑与 0.2.2-5 一致。
 
 ## 0.2.2-5 更新
 
