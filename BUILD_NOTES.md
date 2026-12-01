@@ -428,3 +428,11 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - 紧凑/普通卡的最小展开高度同步加 6pt（底部留白 8 → 14），避免矮卡片把封面压成 0 还贴边。
 
 <!-- retrigger 1.1-111 build (runner 排队被取消) -->
+
+<!-- retrigger 1.1-112 build -->
+
+## 1.1-112（2026-12-02）数值移出滑条 / 标题栏居中
+
+- **数值不再压在轨道上**：数值 label 之前按滑块中心算 y，正好落在轨道尾部（真机截图里「90」直接压在蓝色滑条上）。现在数值移到**标题行右端**，与名称同一行右对齐；滑块行整行留给轨道，轨道铺满行宽，数值再没有重叠的可能。`pgUpdateSliderValueLabel:` 不再回写 frame（拖动时只刷新文本），位置统一由 `pgDecorateSliderCell:` 的 layout 负责。
+- **顶部品牌区居中**：图标、名称、版本号改为中轴居中排列——图标 46pt 在上，名称 16.5pt 与「版本 1.1-112 · 作者 Ntonia」依次居中。
+- **分组标题居中**：分组小标题（Ntonia-游戏便捷信息卡片）文字居中；系统给 header 的 frame 左右有缩进，只改 `textAlignment` 会看着仍偏左，所以 frame 也撑到整行宽度。

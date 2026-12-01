@@ -407,7 +407,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (!icon) icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
     if (icon) {
         UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
-        iconView.frame = CGRectMake(18.0, 30.0, 46.0, 46.0);
+        // 整栏居中：图标在中轴上方，名称与版本号各占一行居中排列。
+        iconView.frame = CGRectMake((width - 46.0) * 0.5, 12.0, 46.0, 46.0);
         // 图标是满幅正方形（图案居中、四周留白均匀），这里按 iOS 图标规范裁一次圆角，
         // 让它在页头和「越狱插件」列表里都是同一张圆角图。
         iconView.layer.cornerRadius = 11.0;
@@ -421,14 +422,16 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     title.text = @"Ntonia-游戏便捷信息卡片";
     title.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
     title.textColor = PGNeonTitle();
-    title.frame = CGRectMake(76.0, 34.0, width - 94.0, 22.0);
+    title.textAlignment = NSTextAlignmentCenter;
+    title.frame = CGRectMake(16.0, 63.0, width - 32.0, 22.0);
     [header addSubview:title];
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-111 · 作者 Ntonia";
+    subtitle.text = @"版本 1.1-112 · 作者 Ntonia";
     subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     subtitle.textColor = PGNeonFaint();
-    subtitle.frame = CGRectMake(76.0, 57.0, width - 94.0, 16.0);
+    subtitle.textAlignment = NSTextAlignmentCenter;
+    subtitle.frame = CGRectMake(16.0, 85.0, width - 32.0, 16.0);
     [header addSubview:subtitle];
 
     return header;
@@ -810,6 +813,14 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             if (isHeader) {
                 label.font = headerFont;
                 label.textColor = PGNeonSection();
+                label.textAlignment = NSTextAlignmentCenter;
+                // 分组小标题居中对齐整张卡片。系统给 header 的 frame 左右各留了缩进，
+                // 只改 textAlignment 时文字会在缩进框里居中、看着还是偏左，
+                // 所以把 frame 也撑到整行；即使系统之后重排 frame，textAlignment 仍然生效。
+                CGRect box = [cell convertRect:label.frame fromView:label.superview];
+                box.origin.x = 0.0;
+                box.size.width = CGRectGetWidth(cell.bounds);
+                label.frame = [label.superview convertRect:box fromView:cell];
                 if (label.text.length) {
                     label.attributedText = [[NSAttributedString alloc] initWithString:label.text attributes:@{
                         NSFontAttributeName: headerFont,
@@ -817,6 +828,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                         NSKernAttributeName: @(1.1)
                     }];
                 }
+                label.textAlignment = NSTextAlignmentCenter;
             } else {
                 label.font = footerFont;
                 label.textColor = PGNeonFaint();
@@ -871,12 +883,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.75;
     label.textAlignment = NSTextAlignmentRight;
-    label.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
-    CGRect sliderRect = [slider convertRect:slider.bounds toView:cell.contentView];
-    CGFloat valueWidth = 46.0;
-    CGRect target = CGRectMake(MAX(0.0, CGRectGetWidth(cell.contentView.bounds) - valueWidth - 16.0),
-                               CGRectGetMidY(sliderRect) - 9.0, valueWidth, 18.0);
-    label.frame = [label.superview convertRect:target fromView:cell.contentView];
+    label.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    label.textColor = PGNeonAccent();
+    // 位置只由 pgDecorateSliderCell 的 layout 负责（标题行右端）。
+    // 以前这里按滑块中心算 y 并回写 frame，拖动时就把数值重新推回轨道上，
+    // 真机截图里「90」正好压在滑条尾部——这就是那个 bug 的来源。
 }
 
 - (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier {
@@ -1066,16 +1077,17 @@ static double PGSliderSnappedValue(UISlider *slider, double value) {
             }
         }
         if (valueLabel) {
-            // Exclude the value label from the slider-container translation; it gets
-            // its own frame below so its baseline stays on the track center.
-            CGFloat valueY = sliderCenter - 8.0;
+            // 数值挪到标题行右端，和名称同一行；滑块那一行整行留给轨道。
+            // 轨道铺满行宽，数值再没有机会压到滑条上（之前 y 跟着滑块中心走，
+            // 「90」就正正压在轨道尾部）。
             if (numericSlider) valueLabel.text = [NSString stringWithFormat:@"%.0f", (double)numericSlider.value];
-            valueLabel.frame = CGRectMake(width - valueWidth - 16.0, valueY, valueWidth, 16.0);
+            valueLabel.frame = CGRectMake(width - valueWidth - 16.0, labelTop + 1.0, valueWidth, 16.0);
             valueLabel.textAlignment = NSTextAlignmentRight;
             valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightSemibold];
             valueLabel.textColor = PGNeonAccent();
             valueLabel.adjustsFontSizeToFitWidth = YES;
             valueLabel.minimumScaleFactor = 0.75;
+            [strongCell.contentView bringSubviewToFront:valueLabel];
             objc_setAssociatedObject([self pgFindSliderInView:strongCell.contentView], PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         [self pgUpdateSliderValueLabel:numericSlider];
