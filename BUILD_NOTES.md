@@ -400,3 +400,5 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **新增「滑块音效」开关**（`SliderSoundEnabled`，默认开），随时可关；恢复默认设置会一并还原。
 - **设置页图标改为 Sileo 同款**：按 Sileo 的显示方式重新生成 `NtoniaPGIcon`（46/92/138）：白色圆角卡片 + 内缩 5pt 的原图标（半径 12/8.5），与包详情页看到的那张完全一致；顶部品牌区不再二次裁圆角。
 - **插件介绍/使用说明**改为：游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）／1.长按进入亮度/音量调节／2.双指长按展开滑块调节卡片／3.上滑关闭卡片（`control` 与 `Root.plist` footer 同步）。
+
+<!-- retrigger: ldid 安装网络失败，重新构建 -->
