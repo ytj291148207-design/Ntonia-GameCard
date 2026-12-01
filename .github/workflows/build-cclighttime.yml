@@ -79,3 +79,5 @@ jobs:
             --title "CCLightTime 0.1.18 r1 RootHide" \
             --notes "RootHide (隐根/无根) 版：新图标 + 面板对比度优化。构建号 ${{ github.run_number }}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+# build-trigger: 2026-12-01 21:04:38
