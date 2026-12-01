@@ -144,4 +144,5 @@ jobs:
           path: |
             dist/GrabberCard_*.deb
             dist/*roothide.deb
+            dist/*rootless.deb
           if-no-files-found: error

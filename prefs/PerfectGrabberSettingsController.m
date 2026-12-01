@@ -49,63 +49,130 @@ static UIColor *PGNeonTrackCyan(void) {
     return [UIColor colorWithRed:0.125f green:0.839f blue:0.910f alpha:1.0f];   // #20D6E8
 }
 
-/// 发光轨道贴图：中间 6pt 是实心轨道，上下留白给辉光。
+/// 发光轨道贴图（玻璃胶囊）：整条做成一根玻璃管 —— 未播放段是带内描边、内高光的玻璃，
+/// 已播放段是半透青蓝 + 竖向玻璃高光，外面一圈同色辉光。
 /// 用图片而不是纯 tintColor，是因为 UISlider 的 tint 只能纯色、做不出"灯管"。
+static const CGFloat PGNeonTrackHeight = 9.0;
+
 static UIImage *PGNeonTrackImage(BOOL filled) {
-    CGFloat width = 72.0;
-    CGFloat height = 18.0;
-    CGFloat trackHeight = 6.0;
+    CGFloat width = 160.0;
+    CGFloat height = 26.0;
+    CGFloat trackHeight = PGNeonTrackHeight;
     CGRect track = CGRectMake(0.0, (height - trackHeight) * 0.5, width, trackHeight);
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:trackHeight * 0.5];
+    CGFloat radius = trackHeight * 0.5;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:radius];
+    UIBezierPath *stroke = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(track, 0.5, 0.5)
+                                                    cornerRadius:radius - 0.5];
 
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.opaque = NO;
+    format.scale = 3.0;      // 固定 3x，轨道即使被拉伸也不糊
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(width, height)
                                                                              format:format];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextRef ctx = context.CGContext;
-        if (!filled) {
-            [[UIColor colorWithRed:0.071f green:0.094f blue:0.125f alpha:1.0f] setFill];
-            [path fill];
-            return;
-        }
-        // 外发光
-        CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, CGSizeZero, 5.0,
-                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.85f].CGColor);
-        [PGNeonTrackBlue() setFill];
-        [path fill];
-        CGContextRestoreGState(ctx);
-        // 蓝 → 青 渐变
-        CGContextSaveGState(ctx);
-        [path addClip];
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        NSArray *colors = @[(id)PGNeonTrackBlue().CGColor, (id)PGNeonTrackCyan().CGColor];
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0.0, 0.0), CGPointMake(width, 0.0), 0);
-        CGGradientRelease(gradient);
+        CGFloat top = CGRectGetMinY(track);
+        CGFloat bottom = CGRectGetMaxY(track);
+
+        if (!filled) {
+            // 玻璃管底色 + 极淡青晕
+            CGContextSaveGState(ctx);
+            CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+                                        [PGNeonTrackCyan() colorWithAlphaComponent:0.16f].CGColor);
+            [[UIColor colorWithWhite:0.60 alpha:0.10] setFill];
+            [path fill];
+            CGContextRestoreGState(ctx);
+
+            // 上亮下暗的玻璃纵向渐变
+            CGContextSaveGState(ctx);
+            [path addClip];
+            NSArray *glass = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
+                               (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                               (id)[UIColor colorWithWhite:0.0 alpha:0.12].CGColor];
+            CGFloat glassLocs[3] = {0.0, 0.45, 1.0};
+            CGGradientRef glassGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)glass, glassLocs);
+            CGContextDrawLinearGradient(ctx, glassGradient, CGPointMake(0.0, top), CGPointMake(0.0, bottom), 0);
+            CGGradientRelease(glassGradient);
+            CGContextRestoreGState(ctx);
+
+            [[PGNeonTrackCyan() colorWithAlphaComponent:0.28f] setStroke];
+            stroke.lineWidth = 1.0;
+            [stroke stroke];
+        } else {
+            // 外辉光
+            CGContextSaveGState(ctx);
+            CGContextSetShadowWithColor(ctx, CGSizeZero, 7.0,
+                                        [PGNeonTrackCyan() colorWithAlphaComponent:0.60f].CGColor);
+            [PGNeonTrackBlue() setFill];
+            [path fill];
+            CGContextRestoreGState(ctx);
+
+            CGContextSaveGState(ctx);
+            [path addClip];
+            // 横向：深蓝 → 青 → 冰蓝
+            NSArray *hues = @[(id)PGNeonTrackBlue().CGColor,
+                              (id)PGNeonTrackCyan().CGColor,
+                              (id)[UIColor colorWithRed:0.48f green:0.92f blue:1.0f alpha:1.0f].CGColor];
+            CGFloat hueLocs[3] = {0.0, 0.68, 1.0};
+            CGGradientRef hueGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)hues, hueLocs);
+            CGContextDrawLinearGradient(ctx, hueGradient, CGPointMake(0.0, 0.0), CGPointMake(width, 0.0), 0);
+            CGGradientRelease(hueGradient);
+            // 竖向玻璃高光
+            NSArray *sheen = @[(id)[UIColor colorWithWhite:1.0 alpha:0.34].CGColor,
+                               (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                               (id)[UIColor colorWithWhite:0.0 alpha:0.16].CGColor];
+            CGFloat sheenLocs[3] = {0.0, 0.50, 1.0};
+            CGGradientRef sheenGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)sheen, sheenLocs);
+            CGContextDrawLinearGradient(ctx, sheenGradient, CGPointMake(0.0, top), CGPointMake(0.0, bottom), 0);
+            CGGradientRelease(sheenGradient);
+            CGContextRestoreGState(ctx);
+
+            [[UIColor colorWithWhite:1.0 alpha:0.55] setStroke];
+            stroke.lineWidth = 1.0;
+            [stroke stroke];
+        }
         CGColorSpaceRelease(space);
-        CGContextRestoreGState(ctx);
     }];
-    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 24.0, 0.0, 24.0)];
+    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 12.0, 0.0, 12.0)];
 }
 
-/// 白色发光圆点把手。
+/// 白色发光圆点把手（略微带冷色内渐变，和玻璃轨道配套）。
 static UIImage *PGNeonThumbImage(void) {
-    CGFloat size = 24.0;
+    CGFloat size = 26.0;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.opaque = NO;
+    format.scale = 3.0;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)
                                                                              format:format];
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextRef ctx = context.CGContext;
-        CGRect dot = CGRectMake((size - 14.0) * 0.5, (size - 14.0) * 0.5, 14.0, 14.0);
+        CGRect dot = CGRectMake((size - 16.0) * 0.5, (size - 16.0) * 0.5, 16.0, 16.0);
         CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 5.0,
                                     [PGNeonTrackCyan() colorWithAlphaComponent:0.90f].CGColor);
         [[UIColor whiteColor] setFill];
         [[UIBezierPath bezierPathWithOvalInRect:dot] fill];
         CGContextRestoreGState(ctx);
+
+        // 内层冷色渐变 + 细描边，避免大白点显得"贴纸"
+        CGContextSaveGState(ctx);
+        UIBezierPath *clip = [UIBezierPath bezierPathWithOvalInRect:dot];
+        [clip addClip];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[(id)[UIColor whiteColor].CGColor,
+                            (id)[UIColor colorWithRed:0.86f green:0.95f blue:1.0f alpha:1.0f].CGColor];
+        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0.0, CGRectGetMinY(dot)),
+                                    CGPointMake(0.0, CGRectGetMaxY(dot)), 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+        CGContextRestoreGState(ctx);
+
+        [[UIColor colorWithRed:0.47f green:0.86f blue:1.0f alpha:0.55f] setStroke];
+        UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(dot, 0.4, 0.4)];
+        ring.lineWidth = 0.8;
+        [ring stroke];
     }];
 }
 static id PGReadValue(NSString *key, id fallback) {
@@ -309,11 +376,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (icon) {
         UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
         iconView.frame = CGRectMake(18.0, 30.0, 46.0, 46.0);
-        // 图片本身已经是"Sileo 同款"白色圆角卡片 + 内嵌图案，这里不再二次裁圆角，
-        // 否则白卡的四个角会被切掉、和 Sileo 里看到的不一样。
-        iconView.layer.cornerRadius = 12.0;
-        iconView.layer.masksToBounds = NO;
-        iconView.contentMode = UIViewContentModeScaleAspectFit;
+        // 图标是满幅正方形（图案居中、四周留白均匀），这里按 iOS 图标规范裁一次圆角，
+        // 让它在页头和「越狱插件」列表里都是同一张圆角图。
+        iconView.layer.cornerRadius = 11.0;
+        iconView.layer.cornerCurve = kCACornerCurveContinuous;
+        iconView.layer.masksToBounds = YES;
+        iconView.contentMode = UIViewContentModeScaleAspectFill;
         [header addSubview:iconView];
     }
 
@@ -325,7 +393,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [header addSubview:title];
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-108 · 作者 Ntonia";
+    subtitle.text = @"版本 1.1-109 · 作者 Ntonia";
     subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     subtitle.textColor = PGNeonFaint();
     subtitle.frame = CGRectMake(76.0, 57.0, width - 94.0, 16.0);
