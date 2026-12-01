@@ -363,3 +363,6 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **进度刷新不再依赖展开判定**，改为看进度条是否可见；秒数先更新、总时长缺失也不影响。
 - **新增读秒诊断日志**（每 5 秒一行：位置/速率/时钟有效/原始值/距上次采样/有无推送）。
 - **插件介绍**改为使用说明：游戏界面下拉通知栏感受震动呼出卡片 / 1.上滑回收卡片 / 2.长按切换卡片调节亮度音量 / 3.双指长按呼出滑块调节（`control` 与设置页 footer 同步）。
+
+## 1.1-103（2026-12-01）
+- **设置页图标与 Sileo 图标统一**：用 `icon/NtoniaGameCard.png` 重新生成 `prefs/Resources/NtoniaPGIcon.png / @2x / @3x`（29/58/87），设置列表里的插件入口从此与 Sileo 显示同一张图。
