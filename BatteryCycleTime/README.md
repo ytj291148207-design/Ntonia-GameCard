@@ -8,11 +8,11 @@
 
 ## 图标含义
 
-- **白色圆形表盘**：一轮完整的统计周期（充满拔线 → 再次插电）
-- **橙色扇形**：本轮剩余电量，随电量减少而收窄
-- **两根指针**：这一轮已经走过的时间
+- **白色电池轮廓**：一个完整的电池周期（充满拔线 → 再次插电）
+- **橙色电量填充**：本轮的剩余电量
+- **电量区里的时钟**：这一轮已经走过的屏幕时间
 
-表盘 + 电量扇形在 29pt 的列表尺寸下仍然是一个干净的「计时器」符号，不会像方框内两根指针那样被误认成信封图标。
+电池负责「是什么」，时钟负责「在计时」，两者叠在一枚图形里；深蓝底在浅色和深色设置页都有足够对比，29pt 下依然可辨。
 
 ## 它统计什么
 
@@ -58,10 +58,16 @@
 
 | 包 | 适用 |
 |---|---|
-| `BatteryCycleTime_0.2.2-2_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
-| `BatteryCycleTime_0.2.2-2_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
+| `BatteryCycleTime_0.2.2-3_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
+| `BatteryCycleTime_0.2.2-3_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
 
 装完 Respring，进「设置 → 电池周期统计」。两个包均为 `arm64 + arm64e` 通用二进制。
+
+## 0.2.2-3 更新
+
+- 图标换成「电池 + 内嵌时钟」：白描边横置电池、橙色电量填充、电量区内的白色表盘与指针；
+- 设置列表（`SettingsResources/icon*.png`）与 Sileo 包图标（`Icon:` 字段，512px）同步替换；
+- 其余逻辑与 0.2.2 一致。
 
 ## 0.2.2-2 更新
 
@@ -99,7 +105,7 @@
 ```bash
 export THEOS=~/theos
 make package THEOS_PACKAGE_SCHEME=rootless
-./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2-2+roothide.deb
+./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2-3+roothide.deb
 ```
 
 GitHub Actions 会在 `battery-cycle-time` 分支收到 `BatteryCycleTime/**` 变更时自动构建两个包。
