@@ -8,11 +8,11 @@
 
 ## 图标含义
 
-- **左半橙黄 + 太阳**：屏幕亮着的时间
-- **右半深蓝 + 月牙**：屏幕熄灭的时间
-- **外圈白色圆弧 + 端点圆点**：一圈代表「本轮周期」，端点就是此刻
+- **白色电池轮廓**：一个完整的电池周期（充满拔线 → 再次插电）
+- **橙色电量填充**：当前周期的剩余电量
+- **电池里的钟表指针**：这一轮已经走过的时间
 
-一眼能看出这是「记录亮屏 / 熄屏时长的计时器」，不会和省电、电池健康类插件混淆。
+轮廓是「电池」，内部是「表」，两个信息在 29pt 的列表尺寸下依然能读出「电池 + 计时」。
 
 ## 它统计什么
 
@@ -58,10 +58,15 @@
 
 | 包 | 适用 |
 |---|---|
-| `BatteryCycleTime_0.2.2_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
-| `BatteryCycleTime_0.2.2_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
+| `BatteryCycleTime_0.2.2-1_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
+| `BatteryCycleTime_0.2.2-1_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
 
 装完 Respring，进「设置 → 电池周期统计」。两个包均为 `arm64 + arm64e` 通用二进制。
+
+## 0.2.2-1 更新
+
+- 图标换成「横置电池 + 指针」款：电池轮廓 + 橙色电量 + 10:10 表针，白描边不再与背景同色导致融合；
+- 其余逻辑与 0.2.2 完全一致。
 
 ## 0.2.2 更新
 
@@ -93,7 +98,7 @@
 ```bash
 export THEOS=~/theos
 make package THEOS_PACKAGE_SCHEME=rootless
-./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2+roothide.deb
+./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2-1+roothide.deb
 ```
 
 GitHub Actions 会在 `battery-cycle-time` 分支收到 `BatteryCycleTime/**` 变更时自动构建两个包。
