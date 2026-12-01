@@ -102,10 +102,11 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 static const NSTimeInterval PGCommandGrace = 2.5;
 /// 拖动进度条后，等 MediaRemote 追上目标位置的保护窗口。
 static const NSTimeInterval PGSeekGuard = 3.0;
-/// 采样值比本地钟落后多少以内直接忽略（本地单调钟比滞后样本更准）。
-static const double PGClockTolerance = 1.0;
 /// 超过这个差值就当作跳转（拖动 / 换歌 / 长时间没采样），直接重锚。
-static const double PGClockJump = 2.0;
+static const double PGClockJump = 2.5;
+/// 单次校准最多修正这么多秒。差得更多就分几拍追上去 —— 这样秒数永远不会
+/// 一次跳好几格，只会"某一秒稍微长一点"，肉眼看不出来。
+static const double PGClockCatchUp = 0.30;
 
 #pragma mark -
 
@@ -490,18 +491,22 @@ static const double PGClockJump = 2.0;
             self.rewindCandidate = 0.0;
             [self pgLogTimeline:@"重锚(重播)" from:predicted to:sampleElapsed];
         } else if (diff > PGClockJump) {
+            // 真跳转（拖动到后面 / 隔了很久才采到样）：一次到位。
             if (trustJumps) {
                 self.clockBase = sampleElapsed;
                 self.clockStamp = now;
                 self.rewindCandidate = 0.0;
                 [self pgLogTimeline:@"重锚(向前跳转)" from:predicted to:sampleElapsed];
             }
-        } else if (diff > 0.02) {
-            // 采样比本地钟快：向前对齐。时间只会往前走，不会看到秒数倒退。
-            self.clockBase = sampleElapsed;
+        } else if (diff > PGClockCatchUp) {
+            // 只补一小步，剩下的下一拍继续补：秒数不会一次跳好几格。
+            self.clockBase = predicted + PGClockCatchUp;
             self.clockStamp = now;
-        } else if (diff < -PGClockTolerance) {
-            // 采样往回退：必须"有新推送 + 连续两次落在同一位置"才认，否则一定是旧样本。
+        } else if (diff > 0.02) {
+            // 采样略微超前：本拍不动，攒到超过 0.3s 再一起追，避免被样本抖动带快。
+        } else if (diff < -PGClockJump) {
+            // 采样往回退一大截：必须"有新推送 + 连续两次落在同一位置"才认，
+            // 否则一定是旧样本（那会表现为秒数突然倒退）。
             if (trustJumps && fabs(sampleElapsed - self.rewindCandidate) < 0.40) {
                 self.clockBase = sampleElapsed;
                 self.clockStamp = now;
@@ -512,7 +517,7 @@ static const double PGClockJump = 2.0;
                 if (rewoundSample) self.elapsedAdvancing = NO;
             }
         }
-        // |diff| ≤ 1s 的落后：本地单调钟比滞后样本更准，保持不动。
+        // 落后的差值在 2.5s 以内：本地单调钟比滞后样本更准，保持不动。
 
         // ---- 3. 换挡（播放 ↔ 暂停）时以当前秒数定格 ----
         if (fabs(rate - self.clockRate) > 0.0001) {
@@ -607,13 +612,13 @@ static const double PGClockJump = 2.0;
     if (!isfinite(reportedElapsed) || reportedElapsed < 0.0) reportedElapsed = 0.0;
 
     // ---- 换歌检测：标题 + 时长变了就当成新的一条时间轴 ----
+    // 只看歌名：流媒体常常先把 Duration 报成 0、过一会儿才给真实时长，
+    // 以前把时长也拼进 key，导致同一首歌被误判成"换歌"，秒数直接跳回 0。
     NSString *rawTitle = [title isKindOfClass:NSString.class] ? title : nil;
-    NSString *timelineKey = rawTitle.length
-        ? [NSString stringWithFormat:@"%@|%.0f", rawTitle, incomingDuration] : nil;
     BOOL trackChanged = NO;
-    if (timelineKey.length) {
-        if (self.elapsedTrackKey.length && ![self.elapsedTrackKey isEqualToString:timelineKey]) trackChanged = YES;
-        self.elapsedTrackKey = timelineKey;
+    if (rawTitle.length) {
+        if (self.elapsedTrackKey.length && ![self.elapsedTrackKey isEqualToString:rawTitle]) trackChanged = YES;
+        self.elapsedTrackKey = rawTitle;
     }
     self.duration = incomingDuration;
 
