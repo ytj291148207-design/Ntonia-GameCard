@@ -1,9 +1,8 @@
-# 自动锁定cc模块 0.1.10
+# 自动锁定cc模块 0.1.11
 
-iOS 15+ Control Center Auto-Lock picker. Requires CCSupport.
+- CCSupport module is a custom `NSObject <CCUIContentModule>`, not a `CCUIToggleModule`.
+- Its collapsed controller presents a real UIButton; short press requests native CC expansion, press duration above 0.45s is ignored. Native context and transition callbacks log with `[CCLightTime]`.
+- Module glyph variants follow CCSupport recommendations: 35×48, 70×96, 105×144. `SettingsIcon` and `Icon` variants are 29/58/87px, derived from the uploaded transparent clock/lock artwork.
+- Expanded picker contains the timeout presets and custom 30–3600-second selection.
 
-- **Tap the module once** to open the timeout picker; long-press expansion is disabled.
-- Select 30s, 1/2/3/4/5 min, or Never. Writes through the same ManagedConfiguration path as Display & Brightness Settings (`MCProfileConnection` / `MCFeatureAutoLockTime`), verifies both user and effective values, and keeps the v0.1.5 completion-block ABI crash fix.
-- Tile and Settings → Control Center add-list use the supplied translucent icon.
-
-This revision uses the supplied transparent clock-and-lock art for both the compact tile and Settings → Control Center gallery. Tap requests the native expanded CC card with a two-column picker; it never substitutes a separate modal sheet. Long-press is intentionally not an expansion gesture. This package has not yet been tested on device; after installing, add the module again and verify respring behavior before using it normally.
+Still needs on-device verification. Install without an automatic respring, then respring manually only when a jailbreak-manager recovery path is available. Remove the old Control Center tile, add the new tile again, test a short tap, then check device logs for `[CCLightTime] setContentModuleContext`, `compact tile UIButton tapped`, `requestExpandModule`, and transition messages. Do not use it to claim the prior UIKit keyboard-prewarm crash is fixed without a new `.ips` report.

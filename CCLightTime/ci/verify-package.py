@@ -12,8 +12,9 @@ import zlib
 from pathlib import Path
 
 ROOT = Path("Library/ControlCenter/Bundles/CCLightTimeModule.bundle")
-VERSION = "0.1.10+roothide.1"
-ICON_SHA256 = "9944b0211f79f9f6189759a328e237c70427417223371319c299db3ff5e598e5"
+VERSION = "0.1.11+roothide.1"
+GLYPH3X_SHA256 = "f1537167feeb4caf4d6e6a38a9aea4e5daabc05d0107343fd31ed801d26d1868"
+SETTINGSICON3X_SHA256 = "cebf142c6da149daa673679871bf405f0869c5bf7c7fcb45c91da971efb0a2ad"
 CPU_ARM64 = 0x0100000C
 MH_DYLIB = 6
 LC_CODE_SIGNATURE = 0x1D
@@ -22,7 +23,7 @@ FAT = {b"\xca\xfe\xba\xbe": (">", False), b"\xbe\xba\xfe\xca": ("<", False),
        b"\xca\xfe\xba\xbf": (">", True), b"\xbf\xba\xfe\xca": ("<", True)}
 THIN = {b"\xce\xfa\xed\xfe": ("<", 28), b"\xfe\xed\xfa\xce": (">", 28),
         b"\xcf\xfa\xed\xfe": ("<", 32), b"\xfe\xed\xfa\xcf": (">", 32)}
-FILES = {"Info.plist", "CCLightTimeModule", "icon@3x.png", "Icon.png", "Icon@2x.png", "SettingsIcon.png", "SettingsIcon@2x.png"}
+FILES = {"Info.plist", "CCLightTimeModule", "CCModuleGlyph.png", "CCModuleGlyph@2x.png", "CCModuleGlyph@3x.png", "Icon.png", "Icon@2x.png", "SettingsIcon.png", "SettingsIcon@2x.png", "SettingsIcon@3x.png"}
 DIRS = {Path("Library"), Path("Library/ControlCenter"), Path("Library/ControlCenter/Bundles"), ROOT}
 
 class Invalid(ValueError):
@@ -32,7 +33,7 @@ def require(ok, message):
     if not ok:
         raise Invalid(message)
 
-def check_png(path, side):
+def check_png(path, expected_size):
     data = path.read_bytes()
     require(data.startswith(b"\x89PNG\r\n\x1a\n"), f"{path.name}: not PNG")
     pos, saw_alpha, ended = 8, False, False
@@ -59,7 +60,7 @@ def check_png(path, side):
             break
         pos = end
     require(ended and pos == len(data), f"{path.name}: incomplete PNG")
-    require((width, height) == (side, side), f"{path.name}: expected {side}x{side}")
+    require((width, height) == tuple(expected_size), f"{path.name}: expected {expected_size[0]}x{expected_size[1]}")
     require(saw_alpha, f"{path.name}: transparency is required")
 
 def thin(data):
@@ -136,19 +137,22 @@ def main(deb):
         require(stat.S_IMODE(binary.stat().st_mode) == 0o755, "module mode must be 0755")
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
         for key, value in {"CFBundleExecutable":"CCLightTimeModule", "CFBundlePackageType":"BNDL",
-                           "CFBundleShortVersionString":"0.1.10", "CFBundleVersion":"3",
+                           "CFBundleShortVersionString":"0.1.11", "CFBundleVersion":"4",
                            "NSPrincipalClass":"STTimeoutModule"}.items():
             require(info.get(key) == value, f"Info.plist {key} mismatch")
-        require(set(info.get("CFBundleIconFiles", [])) >= {"Icon", "Icon@2x", "SettingsIcon@2x"},
-                "Info.plist is missing Control Center list icons")
-        for name, side in (("icon@3x.png",120),("Icon.png",40),("Icon@2x.png",80),
-                           ("SettingsIcon.png",40),("SettingsIcon@2x.png",80)):
-            check_png(bundle / name, side)
+        advertised = set(info.get("CFBundleIconFiles", []))
+        require(advertised >= {"Icon", "Icon@2x", "SettingsIcon", "SettingsIcon@2x", "SettingsIcon@3x", "CCModuleGlyph", "CCModuleGlyph@2x", "CCModuleGlyph@3x"},
+                "Info.plist is missing SettingsIcon scale variants")
+        for name, size in (("CCModuleGlyph.png",(35,48)),("CCModuleGlyph@2x.png",(70,96)),
+                           ("CCModuleGlyph@3x.png",(105,144)),("Icon.png",(29,29)),
+                           ("Icon@2x.png",(58,58)),("SettingsIcon.png",(29,29)),
+                           ("SettingsIcon@2x.png",(58,58)),("SettingsIcon@3x.png",(87,87))):
+            check_png(bundle / name, size)
         import hashlib
-        require(hashlib.sha256((bundle / "icon@3x.png").read_bytes()).hexdigest() == ICON_SHA256,
-                "tile icon is not the uploaded transparent clock/lock artwork")
-        require((bundle / "Icon@2x.png").read_bytes() == (bundle / "SettingsIcon@2x.png").read_bytes(),
-                "CC tile-list icon variants must match")
+        require(hashlib.sha256((bundle / "CCModuleGlyph@3x.png").read_bytes()).hexdigest() == GLYPH3X_SHA256,
+                "3x CC glyph does not match the alpha template generated from the uploaded image")
+        require(hashlib.sha256((bundle / "SettingsIcon@3x.png").read_bytes()).hexdigest() == SETTINGSICON3X_SHA256,
+                "3x SettingsIcon does not match the alpha template generated from the uploaded image")
         check_macho(binary)
     print("RootHide DEB verified: package/version, payload, principal class, icons, signed arm64/arm64e MH_DYLIB")
 

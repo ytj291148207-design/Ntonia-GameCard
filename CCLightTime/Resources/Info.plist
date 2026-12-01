@@ -14,13 +14,17 @@
     <string>6.0</string>
     <key>CFBundleName</key>
     <string>自动锁定cc模块</string>
-    <!-- 控制中心模块库（设置 → 控制中心）图标：80x80（@2x 槽位），由 icon@3x.png 缩放生成。
-         模块磁贴本身用 120x120 的 icon@3x.png，由运行时 iconGlyph 读取，不走这里。 -->
+    <!-- Control Center module list artwork; provides SettingsIcon at @1x/@2x/@3x. -->
     <key>CFBundleIconFiles</key>
     <array>
-        <string>Icon@2x</string>
-        <string>Icon</string>
+        <string>SettingsIcon</string>
         <string>SettingsIcon@2x</string>
+        <string>SettingsIcon@3x</string>
+        <string>Icon</string>
+        <string>Icon@2x</string>
+        <string>CCModuleGlyph</string>
+        <string>CCModuleGlyph@2x</string>
+        <string>CCModuleGlyph@3x</string>
     </array>
     <key>CFBundleIcons</key>
     <dict>
@@ -39,9 +43,9 @@
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.10</string>
+    <string>0.1.11</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>CFBundleSupportedPlatforms</key>
     <array><string>iPhoneOS</string></array>
     <key>MinimumOSVersion</key>
