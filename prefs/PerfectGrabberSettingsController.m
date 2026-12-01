@@ -23,6 +23,91 @@ static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
 static const void *PGSliderConfiguredKey = &PGSliderConfiguredKey;
 static const void *PGSliderValueLabelKey = &PGSliderValueLabelKey;
 static const void *PGSliderCellKey = &PGSliderCellKey;
+static const void *PGSliderThemedKey = &PGSliderThemedKey;
+
+#pragma mark - 深色霓虹主题
+
+static UIColor *PGNeonBackground(void) {
+    return [UIColor colorWithRed:0.031f green:0.043f blue:0.063f alpha:1.0f];   // #080B10
+}
+static UIColor *PGNeonTitle(void) {
+    return [UIColor colorWithRed:0.863f green:0.894f blue:0.941f alpha:1.0f];   // #DCE4F0
+}
+static UIColor *PGNeonAccent(void) {
+    return [UIColor colorWithRed:0.310f green:0.659f blue:1.000f alpha:1.0f];   // #4FA8FF
+}
+static UIColor *PGNeonSection(void) {
+    return [UIColor colorWithRed:0.224f green:0.839f blue:1.000f alpha:1.0f];   // #39D6FF
+}
+static UIColor *PGNeonFaint(void) {
+    return [UIColor colorWithRed:0.424f green:0.486f blue:0.569f alpha:1.0f];   // #6C7C91
+}
+static UIColor *PGNeonTrackBlue(void) {
+    return [UIColor colorWithRed:0.043f green:0.357f blue:1.000f alpha:1.0f];   // #0B5BFF
+}
+static UIColor *PGNeonTrackCyan(void) {
+    return [UIColor colorWithRed:0.125f green:0.839f blue:0.910f alpha:1.0f];   // #20D6E8
+}
+
+/// 发光轨道贴图：中间 6pt 是实心轨道，上下留白给辉光。
+/// 用图片而不是纯 tintColor，是因为 UISlider 的 tint 只能纯色、做不出"灯管"。
+static UIImage *PGNeonTrackImage(BOOL filled) {
+    CGFloat width = 72.0;
+    CGFloat height = 18.0;
+    CGFloat trackHeight = 6.0;
+    CGRect track = CGRectMake(0.0, (height - trackHeight) * 0.5, width, trackHeight);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:trackHeight * 0.5];
+
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(width, height)
+                                                                             format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        if (!filled) {
+            [[UIColor colorWithRed:0.071f green:0.094f blue:0.125f alpha:1.0f] setFill];
+            [path fill];
+            return;
+        }
+        // 外发光
+        CGContextSaveGState(ctx);
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 5.0,
+                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.85f].CGColor);
+        [PGNeonTrackBlue() setFill];
+        [path fill];
+        CGContextRestoreGState(ctx);
+        // 蓝 → 青 渐变
+        CGContextSaveGState(ctx);
+        [path addClip];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[(id)PGNeonTrackBlue().CGColor, (id)PGNeonTrackCyan().CGColor];
+        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0.0, 0.0), CGPointMake(width, 0.0), 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+        CGContextRestoreGState(ctx);
+    }];
+    return [image resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 24.0, 0.0, 24.0)];
+}
+
+/// 白色发光圆点把手。
+static UIImage *PGNeonThumbImage(void) {
+    CGFloat size = 24.0;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)
+                                                                             format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        CGRect dot = CGRectMake((size - 14.0) * 0.5, (size - 14.0) * 0.5, 14.0, 14.0);
+        CGContextSaveGState(ctx);
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.90f].CGColor);
+        [[UIColor whiteColor] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:dot] fill];
+        CGContextRestoreGState(ctx);
+    }];
+}
 static id PGReadValue(NSString *key, id fallback) {
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)PGDomain);
@@ -78,6 +163,10 @@ static void PGWriteValue(NSString *key, id value) {
 - (void)pgSliderTouchDown:(UISlider *)slider;
 - (void)pgSliderChanged:(UISlider *)slider;
 - (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier;
+- (void)pgApplyTheme;
+- (void)pgThemeSlider:(UISlider *)slider;
+- (void)pgStyleSwitchesInView:(UIView *)view;
+- (void)pgStyleGroupCell:(UITableViewCell *)cell;
 @end
 
 /// 设置页崩溃自诊断：把异常原因写到 /var/mobile/Media，装不上/闪退时可以直接发日志定位。
@@ -172,6 +261,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                          (unsigned long)loaded.count]);
     [self pgWireButtonActions];
     [self pgRefreshDynamicTitles];
+    [self pgApplyTheme];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -189,10 +279,106 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
     [self pgWireButtonActions];
     [self pgRefreshDynamicTitles];
+    [self pgApplyTheme];
     dispatch_async(dispatch_get_main_queue(), ^{
         UITableView *table = self.table ?: self.tableView;
         if (self.view.window && table) [table reloadData];
     });
+}
+
+#pragma mark - 深色霓虹主题
+
+/// 顶部品牌区：插件图标 + 名称 + 版本/作者，背后一团蓝色径向光。
+- (UIView *)pgHeaderView {
+    CGFloat width = MAX(320.0, CGRectGetWidth(self.view.bounds));
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 108.0)];
+    header.backgroundColor = UIColor.clearColor;
+
+    CAGradientLayer *glow = [CAGradientLayer layer];
+    glow.type = kCAGradientLayerRadial;
+    glow.frame = CGRectMake(-80.0, -140.0, width + 160.0, 320.0);
+    glow.colors = @[(id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.34f].CGColor,
+                    (id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.0f].CGColor];
+    glow.startPoint = CGPointMake(0.5, 0.5);
+    glow.endPoint = CGPointMake(1.0, 1.0);
+    [header.layer addSublayer:glow];
+
+    NSBundle *bundle = [NSBundle bundleForClass:self.class];
+    UIImage *icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
+    if (icon) {
+        UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
+        iconView.frame = CGRectMake(18.0, 30.0, 46.0, 46.0);
+        iconView.layer.cornerRadius = 12.0;
+        iconView.layer.masksToBounds = YES;
+        [header addSubview:iconView];
+    }
+
+    UILabel *title = [UILabel new];
+    title.text = @"Ntonia-游戏便捷信息卡片";
+    title.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
+    title.textColor = PGNeonTitle();
+    title.frame = CGRectMake(76.0, 34.0, width - 94.0, 22.0);
+    [header addSubview:title];
+
+    UILabel *subtitle = [UILabel new];
+    subtitle.text = @"版本 1.1-107 · 作者 Ntonia";
+    subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    subtitle.textColor = PGNeonFaint();
+    subtitle.frame = CGRectMake(76.0, 57.0, width - 94.0, 16.0);
+    [header addSubview:subtitle];
+
+    return header;
+}
+
+- (void)pgApplyTheme {
+    if (@available(iOS 13.0, *)) {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    }
+    UIColor *background = PGNeonBackground();
+    self.view.backgroundColor = background;
+    UITableView *table = self.table ?: self.tableView;
+    if (!table) return;
+    table.backgroundColor = background;
+    table.separatorColor = [UIColor colorWithRed:0.094f green:0.122f blue:0.153f alpha:1.0f];
+    if (table.backgroundView) table.backgroundView.backgroundColor = background;
+
+    // 顶部品牌区（只在没有时插入一次，避免每次进场重置滚动位置）
+    if (!table.tableHeaderView) {
+        table.tableHeaderView = [self pgHeaderView];
+    } else if (fabs(CGRectGetHeight(table.tableHeaderView.frame) - 108.0) > 0.5) {
+        table.tableHeaderView = [self pgHeaderView];
+    }
+
+    UINavigationBar *bar = self.navigationController.navigationBar;
+    if (bar) {
+        bar.barStyle = UIBarStyleBlack;
+        bar.tintColor = PGNeonAccent();
+        bar.titleTextAttributes = @{NSForegroundColorAttributeName: PGNeonTitle()};
+    }
+}
+
+/// 滑块换成「蓝→青渐变 + 青色辉光」的轨道和发光圆点。
+- (void)pgThemeSlider:(UISlider *)slider {
+    if (!slider) return;
+    if ([objc_getAssociatedObject(slider, PGSliderThemedKey) boolValue]) return;
+    objc_setAssociatedObject(slider, PGSliderThemedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIImage *minTrack = PGNeonTrackImage(YES);
+    UIImage *maxTrack = PGNeonTrackImage(NO);
+    [slider setMinimumTrackImage:minTrack forState:UIControlStateNormal];
+    [slider setMaximumTrackImage:maxTrack forState:UIControlStateNormal];
+    UIImage *thumb = PGNeonThumbImage();
+    [slider setThumbImage:thumb forState:UIControlStateNormal];
+    [slider setThumbImage:thumb forState:UIControlStateHighlighted];
+}
+
+- (void)pgStyleSwitchesInView:(UIView *)view {
+    if (!view) return;
+    if ([view isKindOfClass:UISwitch.class]) {
+        UISwitch *toggle = (UISwitch *)view;
+        toggle.onTintColor = PGNeonTrackBlue();
+        return;
+    }
+    for (UIView *subview in view.subviews) [self pgStyleSwitchesInView:subview];
 }
 
 /// 兜底：Root.plist 里按钮只写了 `action` 字符串，部分系统的 Preferences 不会把它
@@ -387,6 +573,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 于是自绘的名称标签就正好压在轨道上（用户看到的重合）。
     UISlider *slider = [self pgFindSliderInView:cell.contentView];
     if (slider) {
+        [self pgThemeSlider:slider];
         objc_setAssociatedObject(slider, PGSliderCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self pgConfigureSlider:slider specifier:cellSpecifier];
         [self pgDecorateSliderCell:cell specifier:cellSpecifier];
@@ -395,17 +582,57 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         return;
     }
 
-    // group 标题（粗大版）：把 cell 里的 UILabel 全部放大加粗，兼容 PSTableCell 的各种实现。
+    // 分组标题 / 脚注：深色霓虹主题下用青色小标题 + 灰蓝脚注。
     if ([cell isKindOfClass:NSClassFromString(@"PSGroupCell")]) {
-        UIFont *headerFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
-        if (cell.textLabel) cell.textLabel.font = headerFont;
-        NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
-        while (pending.count) {
-            UIView *view = pending.lastObject;
-            [pending removeLastObject];
-            if ([view isKindOfClass:UILabel.class]) ((UILabel *)view).font = headerFont;
-            [pending addObjectsFromArray:view.subviews];
+        [self pgStyleGroupCell:cell];
+        return;
+    }
+
+    // 普通行：开关染成霓虹蓝，按钮文字用浅色。
+    cell.backgroundColor = UIColor.clearColor;
+    cell.tintColor = PGNeonAccent();
+    [self pgStyleSwitchesInView:cell.contentView];
+    if (cell.textLabel && cell.textLabel.text.length) cell.textLabel.textColor = PGNeonTitle();
+    if (cell.detailTextLabel && cell.detailTextLabel.text.length) cell.detailTextLabel.textColor = PGNeonFaint();
+}
+
+- (void)pgStyleGroupCell:(UITableViewCell *)cell {
+    NSString *headerText = cell.textLabel.text;
+    UIFont *headerFont = [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold];
+    UIFont *footerFont = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
+    while (pending.count) {
+        UIView *view = pending.lastObject;
+        [pending removeLastObject];
+        if ([view isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)view;
+            NSString *text = label.text ?: @"";
+            BOOL isHeader;
+            if (headerText.length > 0) {
+                isHeader = [text isEqualToString:headerText];
+            } else {
+                // 有些系统上 PSGroupCell 的标题不在 textLabel 里：用长度/标点做兜底判断，
+                // 短句是分组标题，长句（含句号或换行）是脚注说明。
+                isHeader = text.length > 0 && text.length <= 14
+                    && [text rangeOfString:@"。"].location == NSNotFound
+                    && [text rangeOfString:@"\n"].location == NSNotFound;
+            }
+            if (isHeader) {
+                label.font = headerFont;
+                label.textColor = PGNeonSection();
+                if (label.text.length) {
+                    label.attributedText = [[NSAttributedString alloc] initWithString:label.text attributes:@{
+                        NSFontAttributeName: headerFont,
+                        NSForegroundColorAttributeName: PGNeonSection(),
+                        NSKernAttributeName: @(1.1)
+                    }];
+                }
+            } else {
+                label.font = footerFont;
+                label.textColor = PGNeonFaint();
+            }
         }
+        [pending addObjectsFromArray:view.subviews];
     }
 }
 
@@ -540,8 +767,8 @@ static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
     if (!nameLabel) {
         nameLabel = [UILabel new];
         nameLabel.tag = 0x9E71;
-        nameLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-        nameLabel.textColor = UIColor.secondaryLabelColor;
+        nameLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+        nameLabel.textColor = PGNeonTitle();
         nameLabel.numberOfLines = 1;
         [cell.contentView addSubview:nameLabel];
     }
@@ -572,9 +799,10 @@ static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
             objc_setAssociatedObject(numericSlider, PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(numericSlider, PGSliderCellKey, strongCell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-        CGFloat labelTop = 1.0;
-        CGFloat labelHeight = 13.0;
+        label.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+        label.textColor = PGNeonTitle();
+        CGFloat labelTop = 5.0;
+        CGFloat labelHeight = 18.0;
         CGFloat width = CGRectGetWidth(strongCell.contentView.bounds);
         CGFloat valueWidth = 46.0;
         label.frame = CGRectMake(16.0, labelTop, MAX(40.0, width - valueWidth - 32.0), labelHeight);
@@ -597,7 +825,8 @@ static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
             if (numericSlider) valueLabel.text = [NSString stringWithFormat:@"%.0f", (double)numericSlider.value];
             valueLabel.frame = CGRectMake(width - valueWidth - 16.0, valueY, valueWidth, 16.0);
             valueLabel.textAlignment = NSTextAlignmentRight;
-            valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
+            valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightSemibold];
+            valueLabel.textColor = PGNeonAccent();
             valueLabel.adjustsFontSizeToFitWidth = YES;
             valueLabel.minimumScaleFactor = 0.75;
             objc_setAssociatedObject([self pgFindSliderInView:strongCell.contentView], PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
