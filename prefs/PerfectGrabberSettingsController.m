@@ -589,7 +589,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
 
     // 普通行：开关染成霓虹蓝，按钮文字用浅色。
-    cell.backgroundColor = UIColor.clearColor;
+    // 卡片底色交给系统深色主题（inset grouped 自带圆角卡片），不硬改 backgroundColor，
+    // 否则会把圆角卡片刷成一块平铺的方块。
     cell.tintColor = PGNeonAccent();
     [self pgStyleSwitchesInView:cell.contentView];
     if (cell.textLabel && cell.textLabel.text.length) cell.textLabel.textColor = PGNeonTitle();
