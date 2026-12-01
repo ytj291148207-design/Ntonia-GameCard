@@ -1,0 +1,62 @@
+name: Build BetterCCVPN App Tunnel Test
+on:
+  push:
+    branches: [betterccvpn-app-tunnel-test]
+    paths:
+      - 'BetterCCVPN-AppTunnel-Test/**'
+      - '.github/workflows/build-betterccvpn-app-tunnel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      THEOS: /Users/runner/theos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Theos and ldid
+        run: |
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/bin"
+          if [ "$(uname -m)" = arm64 ]; then A=ldid_macosx_arm64; else A=ldid_macosx_x86_64; fi
+          curl -fsSL --retry 3 "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/$A" -o "$HOME/theos/bin/ldid"
+          chmod +x "$HOME/theos/bin/ldid"
+      - name: Install iPhoneOS 16.5 SDK
+        run: |
+          mkdir -p "$HOME/theos/sdks"
+          cd "$HOME/theos/sdks"
+          curl -fL --retry 3 "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o sdk.tar.xz
+          tar -xf sdk.tar.xz
+          rm sdk.tar.xz
+      - name: Install package tools
+        run: brew install dpkg xz
+      - name: Build rootless arm64 + arm64e package
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd BetterCCVPN-AppTunnel-Test
+          make clean || true
+          make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
+          mkdir -p dist
+          cp packages/*.deb dist/BetterCCVPN_0.2.0-test1_rootless.deb
+          dpkg-deb -f dist/BetterCCVPN_0.2.0-test1_rootless.deb Package Version Architecture Depends
+          MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
+          test -x "$MODULE"
+          lipo "$MODULE" -verify_arch arm64 arm64e
+          otool -D "$MODULE"
+      - name: Build RootHide package
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd BetterCCVPN-AppTunnel-Test
+          chmod +x roothide-repack.sh
+          ./roothide-repack.sh dist/BetterCCVPN_0.2.0-test1_rootless.deb dist/BetterCCVPN_0.2.0-test1_RootHide.deb
+          shasum -a 256 dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BetterCCVPN-AppTunnel-Test-${{ github.run_number }}
+          path: BetterCCVPN-AppTunnel-Test/dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
