@@ -51,6 +51,20 @@ double BCCurrentMilliamps(void) {
     return result;
 }
 
+// 电池当前剩余容量，单位 mAh。读不到返回 -1。
+// 与满充容量（AppleRawMaxCapacity）配套，用差值就能精确算出本轮用了多少 mAh，
+// 比瞬时电流积分更稳：电流字段在很多机型上只短暂出现、经常是 0 或读不到。
+double BCCurrentCapacityMilliampHours(void) {
+    io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,
+                                                       IOServiceMatching("AppleSmartBattery"));
+    if (service) {
+        double value = BCNumberProperty(service, CFSTR("AppleRawCurrentCapacity"));
+        IOObjectRelease(service);
+        if (value >= 0) return value;
+    }
+    return -1;
+}
+
 // 电池满充容量，单位 mAh。读不到返回 -1。
 double BCCapacityMilliampHours(void) {
     io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,

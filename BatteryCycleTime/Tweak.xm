@@ -32,9 +32,6 @@ int proc_name(int pid, void *buffer, uint32_t buffersize);
 #define BC_PROC_SIDL   1
 #define BC_PROC_SSTOP  4
 #define BC_PROC_SZOMB  5
-// proc_bsdinfo.pbi_flags：进程被 task_suspend 挂起
-#define BC_PROC_FLAG_SUSPENDED 0x00002000
-
 // Darwin 的 proc_bsdinfo，iOS SDK 里没有这个头，按 64 位布局照抄。
 struct bc_proc_bsdinfo {
     uint32_t pbi_flags;
@@ -286,6 +283,8 @@ static NSString *BCDisplayNameOfBundleID(NSString *bid) {
 
 static NSInteger BCBatteryPercent(void);
 static BOOL BCIsCharging(UIDeviceBatteryState state);
+// BatteryPower.m 里的 IOKit 读取，提前声明，供 BCStartCycle 快照起点剩余容量。
+extern "C" double BCCurrentCapacityMilliampHours(void);
 
 // 把「上次结算点 -> now」这段时间记到当前屏幕状态对应的桶里。
 // 屏幕状态未知（gScreenOn < 0）时不记账，只推进结算点。
@@ -313,6 +312,8 @@ static void BCStartCycle(NSDate *now) {
     gState[@"screenOffSeconds"] = @0;
     gState[@"cycleMah"] = @0;
     gState[@"cycleStartPercent"] = @(BCBatteryPercent());
+    gState[@"cycleStartMah"] = @(BCCurrentCapacityMilliampHours());
+    gState[@"lastRemainingMah"] = @(-1);
     for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appSeen", @"appCPU",
                             @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames"]) {
         [gState removeObjectForKey:key];
@@ -404,13 +405,15 @@ static BOOL BCIsCharging(UIDeviceBatteryState state) {
 extern "C" {
 double BCCurrentMilliamps(void);
 double BCCapacityMilliampHours(void);
+double BCCurrentCapacityMilliampHours(void);
 }
 
 static NSDictionary *BCPowerSourceInfo(void) {
     double current = BCCurrentMilliamps();
     double capacity = BCCapacityMilliampHours();
-    if (current < 0 && capacity < 100) return nil;
-    return @{@"current": @(current), @"capacity": @(capacity)};
+    double remaining = BCCurrentCapacityMilliampHours();
+    if (current < 0 && capacity < 100 && remaining < 0) return nil;
+    return @{@"current": @(current), @"capacity": @(capacity), @"remaining": @(remaining)};
 }
 
 #pragma mark - 进程 CPU 时间
@@ -434,12 +437,12 @@ static double BCCPUTimeOfPid(pid_t pid, mach_timebase_info_data_t tb) {
 #pragma mark - 应用运行时长
 
 // 每 5 秒扫一遍进程表：
-//   - 被 suspend（task_suspend）或已经僵尸的进程跳过；
+//   - 只跳过僵尸、正在创建、被调试器停住的进程；其余「活着的」进程都算在运行；
 //   - uid 是 mobile 且路径能对到 .app 的，记到该应用的运行时长与 CPU 时间；
 //   - 其余进程只进「进程明细」，不计入任何应用。
 //
-// 这样锁屏听歌（进程没被挂起）、分屏双开、后台下载都会照常累计，
-// 而挂在后台被系统冻结的应用不会白涨时间。
+// 只要进程还在就记，不看前台后台：锁屏听歌、分屏双开、后台下载都照常累计。
+// 系统把后台应用 task_suspend 后进程依然在，也照样记录，符合「只要在运行就算」的口径。
 static void BCSampleApps(NSDate *now) {
     if (!gState) { gLastAppSample = now; return; }
 
@@ -481,7 +484,6 @@ static void BCSampleApps(NSDate *now) {
         if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) <= 0) continue;
         if (info.pbi_status == BC_PROC_SZOMB || info.pbi_status == BC_PROC_SIDL) continue;
         if (info.pbi_status == BC_PROC_SSTOP) continue;
-        if (info.pbi_flags & BC_PROC_FLAG_SUSPENDED) continue;   // 已被系统冻结
 
         double cpu = BCCPUTimeOfPid(pid, tb);
         double prev = [gProcBase[@(pid)] doubleValue];
@@ -578,18 +580,38 @@ static void BCSample(void) {
     // 3) 剩余屏幕时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
-    // 4) 本轮放电量：按瞬时电流积分。放电时 Current 为负值。
+    // 4) 本轮放电量（mAh）。
+    //    主口径：AppleSmartBattery 的剩余容量（AppleRawCurrentCapacity）差值，稳定可靠；
+    //    剩余容量读不到时退回瞬时电流积分（放电时 Current 为负值）。
     NSDictionary *ps = BCPowerSourceInfo();
     if (ps) {
         double capacity = [ps[@"capacity"] doubleValue];
         if (capacity > 100) gState[@"batteryCapacityMah"] = @(capacity);
+        double remaining = [ps[@"remaining"] doubleValue];
         double current = [ps[@"current"] doubleValue];
-        if (BCFlag(@"active") && !charging && current < 0 && gLastSampleDate) {
-            NSTimeInterval dt = [now timeIntervalSinceDate:gLastSampleDate];
-            if (dt > 0 && dt < 60) {
-                gState[@"cycleMah"] = @(BCNumber(@"cycleMah") + fabs(current) * dt / 3600.0);
-                gDirty = YES;
+        if (BCFlag(@"active") && !charging) {
+            if (remaining >= 0) {
+                double startMah = BCNumber(@"cycleStartMah");
+                if (startMah < 0) {
+                    // 起点快照缺失（例如首次采样没读到），就地补一个
+                    gState[@"cycleStartMah"] = @(remaining);
+                } else {
+                    double used = startMah - remaining;
+                    if (used >= 0) {
+                        gState[@"cycleMah"] = @(MAX(BCNumber(@"cycleMah"), used));
+                        gDirty = YES;
+                    }
+                }
+                gState[@"lastRemainingMah"] = @(remaining);
+            } else if (current < -1 && gLastSampleDate) {
+                NSTimeInterval dt = [now timeIntervalSinceDate:gLastSampleDate];
+                if (dt > 0 && dt < 60) {
+                    gState[@"cycleMah"] = @(BCNumber(@"cycleMah") + fabs(current) * dt / 3600.0);
+                    gDirty = YES;
+                }
             }
+        } else if (remaining >= 0) {
+            gState[@"lastRemainingMah"] = @(remaining);
         }
     }
     gLastSampleDate = now;

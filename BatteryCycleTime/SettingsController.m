@@ -80,18 +80,39 @@ static UIImage *BCAppIcon(NSString *bid) {
 
 #pragma mark - 耗电（PowerLog）
 
-static NSString *BCFirstTable(sqlite3 *db, NSString *pattern) {
-    NSString *sql = [NSString stringWithFormat:
-                     @"SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%@' LIMIT 1", pattern];
+static NSArray *BCAllTables(sqlite3 *db) {
+    NSMutableArray *tables = [NSMutableArray array];
+    const char *sql = "SELECT name FROM sqlite_master WHERE type='table'";
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) return nil;
-    NSString *name = nil;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        const unsigned char *text = sqlite3_column_text(stmt, 0);
-        if (text) name = [NSString stringWithUTF8String:(const char *)text];
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const unsigned char *text = sqlite3_column_text(stmt, 0);
+            if (text) [tables addObject:[NSString stringWithUTF8String:(const char *)text]];
+        }
+        sqlite3_finalize(stmt);
     }
-    sqlite3_finalize(stmt);
-    return name;
+    return tables;
+}
+
+static NSArray *BCTableColumns(sqlite3 *db, NSString *table) {
+    NSMutableArray *cols = [NSMutableArray array];
+    NSString *sql = [NSString stringWithFormat:@"PRAGMA table_info(\"%@\")", table];
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const unsigned char *text = sqlite3_column_text(stmt, 1);
+            if (text) [cols addObject:[NSString stringWithUTF8String:(const char *)text]];
+        }
+        sqlite3_finalize(stmt);
+    }
+    return cols;
+}
+
+static NSString *BCColumnContaining(NSArray *cols, NSString *key) {
+    for (NSString *c in cols) {
+        if ([c.lowercaseString containsString:key]) return c;
+    }
+    return nil;
 }
 
 // 节点名形如 App:com.tencent.xin，取出 bundle id
@@ -120,15 +141,38 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     }
     sqlite3_busy_timeout(db, 800);
 
+    // 动态定位「能量表」与「节点表」。CoreData 的表名/列名在不同 iOS 版本间会变，
+    // 所以不写死 RootNodeEnergy / Node，而是按列名特征找，尽量做到版本无关。
+    NSString *energyTable = nil, *energyCol = nil, *timeCol = nil, *nodeFKCol = nil;
+    NSString *nodeTable = nil, *nodePKCol = nil, *nameCol = nil;
+    for (NSString *t in BCAllTables(db)) {
+        NSString *lower = t.lowercaseString;
+        NSArray *cols = BCTableColumns(db, t);
+        NSString *e = BCColumnContaining(cols, @"energy");
+        NSString *ti = BCColumnContaining(cols, @"timestamp");
+        if (e && ti) {
+            // 优先 RootNodeEnergy（按应用汇总的能量），普通 NodeEnergy 只作兜底
+            if (!energyTable || [lower containsString:@"root"]) {
+                energyTable = t; energyCol = e; timeCol = ti;
+                nodeFKCol = BCColumnContaining(cols, @"node");
+            }
+        }
+        if (!nodeTable && [lower containsString:@"node"]) {
+            NSString *nm = BCColumnContaining(cols, @"name");
+            NSString *pk = BCColumnContaining(cols, @"z_pk");
+            if (nm && pk) { nodeTable = t; nameCol = nm; nodePKCol = pk; }
+        }
+    }
+
     NSDictionary *map = nil;
-    NSString *energyTable = BCFirstTable(db, @"%RootNodeEnergy%");
-    NSString *nodeTable = BCFirstTable(db, @"%EventNone_Nodes%");
-    if (energyTable && nodeTable) {
-        double start = since ? since.timeIntervalSince1970
-                             : ([NSDate.date timeIntervalSince1970] - 86400.0);
+    if (energyTable && nodeTable && energyCol && timeCol && nodeFKCol && nameCol && nodePKCol) {
+        // CoreData 把日期存成「距 2001-01-01 的秒数」，不是 Unix 时间戳，这里必须用 reference date
+        double start = since ? since.timeIntervalSinceReferenceDate
+                             : ([NSDate.date timeIntervalSinceReferenceDate] - 86400.0);
         NSString *sql = [NSString stringWithFormat:
-            @"SELECT n.name, SUM(e.energy) FROM %@ e LEFT JOIN %@ n ON n.node_id = e.node_id "
-             "WHERE e.timestamp >= ? GROUP BY n.name", energyTable, nodeTable];
+            @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
+             "WHERE e.%@ >= ? GROUP BY n.%@",
+            nameCol, energyCol, energyTable, nodeTable, nodePKCol, nodeFKCol, timeCol, nameCol];
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
             sqlite3_bind_double(stmt, 1, start);
@@ -813,11 +857,14 @@ static const NSInteger BCTagDot   = 9104;
     return delta;
 }
 
-// 本轮累计放电量（mAh）。优先用 SpringBoard 按电流积分出来的值；
-// 拿不到（或不足 5mAh）时退回「电量差 × 电池容量」的粗算。都拿不到返回 0，界面显示 —。
+// 本轮累计放电量（mAh）。优先用 SpringBoard 算好的剩余容量差值（cycleMah）；
+// 拿不到时退回「剩余容量差值」，再退回「电量百分比差 × 电池容量」粗算。都拿不到返回 0，界面显示 —。
 - (double)totalDischargeMah:(NSDictionary *)d {
     double mah = [d[@"cycleMah"] doubleValue];
-    if (mah >= 5) return mah;
+    if (mah >= 1) return mah;
+    double startMah = [d[@"cycleStartMah"] doubleValue];
+    double remaining = [d[@"lastRemainingMah"] doubleValue];
+    if (startMah > 0 && remaining >= 0 && startMah > remaining) return startMah - remaining;
     double capacity = [d[@"batteryCapacityMah"] doubleValue];
     double start = [d[@"cycleStartPercent"] doubleValue];
     double current = [d[@"lastBatteryPercent"] doubleValue];
