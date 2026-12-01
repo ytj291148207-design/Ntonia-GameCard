@@ -51,7 +51,13 @@ static NSDictionary *BCReadState(void) {
     }
     self.statRows = rows;
     PSSpecifier *help = [PSSpecifier groupSpecifierWithName:@"统计规则"];
-    [help setProperty:@"0.2.1 起每 5 秒实测一次屏幕亮/灭状态（背光控制器 → displayStatus → 锁屏状态），不再只依赖熄屏/亮屏通知；本页按 1 秒刷新，并按最近一次采样向前外推，所以秒数会连续跳动。首次安装需观察到充满至 100% 后拔线才开始统计；统计期间接入充电器会结束本轮并保留数值，下一次拔线重新开始。" forKey:@"footerText"];
+    NSString *rules =
+        @"① 充满 100% 后拔掉充电器，本轮开始计时（首次使用需充满一次）。\n"
+        @"② 亮屏、熄屏按实测的屏幕状态分别累加，二者之和即本轮合计。\n"
+        @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始。\n"
+        @"④ 每 5 秒实测一次屏幕亮/灭，本页每秒刷新并用最近一次采样向前外推，所以秒数连续跳动。\n"
+        @"⑤ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。";
+    [help setProperty:rules forKey:@"footerText"];
     [items addObject:help];
     _specifiers = [items copy];
     return _specifiers;
@@ -122,9 +128,7 @@ static NSDictionary *BCReadState(void) {
     NSString *level = percent >= 0 ? [NSString stringWithFormat:@"%ld%%", (long)percent] : @"未知";
     NSString *screen = @"未知";
     if ([d[@"screenOnNow"] respondsToSelector:@selector(boolValue)]) {
-        BOOL onNow = [d[@"screenOnNow"] boolValue];
-        NSString *source = [d[@"screenSource"] isKindOfClass:NSString.class] ? d[@"screenSource"] : @"unknown";
-        screen = [NSString stringWithFormat:@"屏幕%@（来源 %@）", onNow ? @"亮着" : @"熄灭", source];
+        screen = [d[@"screenOnNow"] boolValue] ? @"屏幕亮着" : @"屏幕熄灭";
     }
     NSString *cycleEnd = [self stringForDate:d[@"cycleEnd"]];
 
