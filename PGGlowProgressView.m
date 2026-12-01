@@ -55,42 +55,48 @@ static NSString *const PGFluidShaderSource =
     "    float w = max(u.size.x, 1.0f);\n"
     "    float h = max(u.size.y, 1.0f);\n"
     "    float2 p = float2(in.uv.x * w, (1.0f - in.uv.y) * h);\n"
-    "    // Thicker capsule rail (~5pt) with fully rounded caps.\n"
+    "    // Thick capsule rail (~5pt) with fully rounded caps.\n"
     "    float trackH = clamp(h * 0.34f, 4.0f, 6.0f);\n"
     "    float r = trackH * 0.5f;\n"
     "    float trackY = h * 0.5f;\n"
     "    float2 nearest = float2(clamp(p.x, r, max(r, w - r)), trackY);\n"
     "    float dist = length(p - nearest) - r;\n"
-    "    float trackMask = 1.0f - smoothstep(-0.75f, 0.75f, dist);\n"
+    "    float trackMask = 1.0f - smoothstep(-0.7f, 0.7f, dist);\n"
     "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
+    "    float visible = step(0.0005f, progress);\n"
     "    float headX = clamp(progress * w, r, max(r, w - r));\n"
-    "    float fillMask = 1.0f - smoothstep(headX - 0.9f, headX + 0.9f, p.x);\n"
-    "    fillMask *= step(0.0005f, progress);\n"
+    "    float fillMask = 1.0f - smoothstep(headX - 0.8f, headX + 0.8f, p.x);\n"
+    "    fillMask *= visible;\n"
     "    fillMask = max(fillMask, step(0.9995f, progress));\n"
-    "    // Keep the whole played section in the user-selected hue; add flowing\n"
-    "    // noise and two-speed light bands instead of fading into a grey rail.\n"
+    "    float3 deep = u.deepColor.rgb;\n"
+    "    float3 aqua = u.aquaColor.rgb;\n"
+    "    // Fluid: slow noise advection plus two light bands at different speeds.\n"
     "    float flow = pgFbm(float2(p.x * 0.010f - u.time * 0.55f, p.y * 0.08f + u.time * 0.30f));\n"
     "    float wave = 0.5f + 0.5f * sin(p.x * 0.030f - u.time * 2.10f + flow * 5.2f);\n"
     "    float sweep = 0.5f + 0.5f * sin(p.x * 0.011f + u.time * 0.90f + flow * 2.4f);\n"
-    "    float3 deep = u.deepColor.rgb;\n"
-    "    float3 aqua = u.aquaColor.rgb;\n"
-    "    float3 fill = mix(deep, aqua, clamp(0.22f + flow * 0.62f + wave * 0.34f, 0.0f, 1.0f));\n"
-    "    fill = mix(fill, float3(1.0f), pow(wave, 3.0f) * 0.30f + pow(sweep, 5.0f) * 0.22f);\n"
-    "    // Restore saturation after mixing with white so it stays vivid.\n"
+    "    float3 fill = mix(deep, aqua, clamp(0.20f + flow * 0.60f + wave * 0.30f, 0.0f, 1.0f));\n"
+    "    // Centerline is brighter: gives the rail a lit-from-inside glass look.\n"
+    "    float band = 1.0f - smoothstep(0.0f, r * 1.15f, abs(p.y - trackY));\n"
+    "    fill *= (0.88f + 0.46f * band);\n"
+    "    fill += float3(1.0f) * (pow(wave, 6.0f) * 0.45f + pow(sweep, 8.0f) * 0.30f) * (0.35f + 0.65f * band);\n"
+    "    // Keep the hue saturated after the white highlights.\n"
     "    float luma = dot(fill, float3(0.299f, 0.587f, 0.114f));\n"
-    "    fill = clamp(mix(float3(luma), fill, 1.30f), 0.0f, 1.0f);\n"
-    "    float3 color = float3(1.0f);\n"
-    "    float alpha = trackMask * 0.18f;\n"
+    "    fill = clamp(mix(float3(luma), fill, 1.26f), 0.0f, 1.0f);\n"
+    "    // Soft outer glow hugging the played section (no detached shadow).\n"
+    "    float halo = exp(-max(dist, 0.0f) * 2.6f) * fillMask * visible;\n"
+    "    float3 color = float3(0.86f, 0.90f, 0.98f);\n"
+    "    float alpha = trackMask * 0.16f;\n"
+    "    color = mix(color, mix(deep, aqua, 0.75f) * 1.15f, clamp(halo * 0.62f, 0.0f, 1.0f));\n"
+    "    alpha = max(alpha, clamp(halo * 0.46f, 0.0f, 1.0f));\n"
     "    color = mix(color, fill, fillMask * trackMask);\n"
-    "    alpha = mix(alpha, trackMask, fillMask);\n"
-    "    // Bright head: white core plus a soft same-hue glow, clipped to the rail.\n"
+    "    alpha = max(alpha, trackMask * fillMask);\n"
+    "    // Head: white-hot core with a same-hue bloom clipped to the rail height.\n"
     "    float2 hq = p - float2(headX, trackY);\n"
     "    float hd = length(hq);\n"
-    "    float visible = step(0.0005f, progress);\n"
-    "    float core = (1.0f - smoothstep(r * 0.55f, r * 1.25f, hd)) * visible;\n"
-    "    float glow = exp(-(hd * hd) / max(r * r * 2.6f, 0.001f)) * visible;\n"
-    "    color = mix(color, float3(1.0f), clamp(core * 0.55f + glow * 0.25f, 0.0f, 1.0f));\n"
-    "    alpha = max(alpha, trackMask * clamp(core + glow * 0.55f, 0.0f, 1.0f));\n"
+    "    float core = (1.0f - smoothstep(r * 0.45f, r * 1.15f, hd)) * visible;\n"
+    "    float bloom = exp(-(hd * hd) / max(r * r * 3.4f, 0.001f)) * visible;\n"
+    "    color = mix(color, float3(1.0f), clamp(core * 0.62f + bloom * 0.30f, 0.0f, 1.0f));\n"
+    "    alpha = max(alpha, clamp((core * 0.95f + bloom * 0.62f), 0.0f, 1.0f));\n"
     "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
     "    return float4(clamp(color, 0.0f, 1.0f) * alpha, alpha);\n"
     "}\n";
@@ -319,6 +325,12 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _fillMask = [CALayer layer];
     _fillMask.backgroundColor = UIColor.whiteColor.CGColor;
     _fillLayer.mask = _fillMask;
+    // 流体发光：填充段自身带一圈同色辉光（垂直方向扩散，视觉上像"灯管"）。
+    _fillLayer.shadowColor = [UIColor colorWithRed:0.20 green:0.72 blue:0.95 alpha:1.0].CGColor;
+    _fillLayer.shadowRadius = 5.0;
+    _fillLayer.shadowOpacity = 0.0;
+    _fillLayer.shadowOffset = CGSizeZero;
+    _fillLayer.masksToBounds = NO;
     [_trackContainer addSublayer:_fillLayer];
 
     _sheenLayer = [CAGradientLayer layer];
@@ -391,7 +403,10 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     // CA 回退版本的填充同样跟着走（GPU 未就绪/不可用时看的也是这个颜色）。
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor, (id)PGLightenColor(aqua, 0.32).CGColor];
+    _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor, (id)PGLightenColor(aqua, 0.42).CGColor];
+    _fillLayer.shadowColor = PGLightenColor(_fluidColor, 0.24).CGColor;
+    _fillLayer.shadowRadius = 5.0;
+    _fillLayer.shadowOpacity = 0.85;
     _fillLayer.locations = @[@0.0, @0.62, @1.0];
     [CATransaction commit];
     // 用户选的颜色优先，关掉自动变色动画，避免把自定义色洗掉。

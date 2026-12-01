@@ -104,8 +104,8 @@ static const NSTimeInterval PGCommandGrace = 2.5;
 static const NSTimeInterval PGSeekGuard = 3.0;
 /// 超过这个差值就当作跳转（拖动 / 换歌 / 长时间没采样），直接重锚。
 static const double PGClockJump = 2.5;
-/// 单次校准最多修正这么多秒。差得更多就分几拍追上去 —— 这样秒数永远不会
-/// 一次跳好几格，只会"某一秒稍微长一点"，肉眼看不出来。
+/// 单次校准最多修正这么多秒（平滑追赶用）。差得更多就分几拍追上去，
+/// 这样秒数永远不会一次跳好几格，只会"某一秒稍微长一点"，肉眼看不出来。
 static const double PGClockCatchUp = 0.30;
 
 #pragma mark -
@@ -145,6 +145,12 @@ static const double PGClockCatchUp = 0.30;
 @property (nonatomic, assign) BOOL hasSample;
 /// 最近一次确认"播放进度确实在前进"的时刻。
 @property (nonatomic, assign) NSTimeInterval lastMovementStamp;
+/// 实测倍速：用"报上来的秒数变化 / 经过时间"反推，比字典里的 PlaybackRate 可靠。
+@property (nonatomic, assign) double measuredRate;
+@property (nonatomic, assign) NSTimeInterval measuredRateStamp;
+/// 上一次"不同的"原始秒数与它的到货时刻，用来算实测倍速。
+@property (nonatomic, assign) double lastDistinctElapsed;
+@property (nonatomic, assign) NSTimeInterval lastDistinctStamp;
 /// 回退采样确认用：连续两次落在同一点才认为是外部跳转。
 @property (nonatomic, assign) double rewindCandidate;
 
@@ -231,6 +237,8 @@ static const double PGClockCatchUp = 0.30;
     self.rewindCandidate = 0.0;
     self.seekGuardStamp = 0.0;
     self.lastMovementStamp = 0.0;
+    self.lastDistinctElapsed = self.clockBase;
+    self.lastDistinctStamp = now;
 }
 
 /// 换挡：先把当前秒数定格，再改倍速，避免时间被重复计算或倒算。
@@ -290,13 +298,16 @@ static const double PGClockCatchUp = 0.30;
         [center addObserver:self selector:@selector(handleMediaNotification:) name:name object:nil];
     }
 
-    // 兜底轮询：少数 App 不发声通知，1 秒对一次状态（三路信号 + 进度校准），代价可忽略。
+    // 兜底轮询：0.25 秒拉一次进度。App 的推送间隔常常是 1~5 秒，采样越密，
+    // 「时间戳补偿」要补的年龄就越短，读秒误差也越小（这是读秒准不准的关键）。
+    // 播放态 / 客户端查询较重，每 4 拍（约 1 秒）查一次。
     [self.pollTimer invalidate];
-    NSTimer *timer = [NSTimer timerWithTimeInterval:1.0
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.25
                                              target:self
                                            selector:@selector(handlePollTimer)
                                            userInfo:nil
                                             repeats:YES];
+    timer.tolerance = 0.05;
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     self.pollTimer = timer;
 
@@ -334,17 +345,24 @@ static const double PGClockCatchUp = 0.30;
 }
 
 - (void)handlePollTimer {
-    // 每 5 秒一行状态，方便下次直接看出读秒卡在哪一步（正常播放时位置应稳步增长）。
     static NSUInteger tick = 0;
     tick += 1;
-    if (tick % 5 == 0) {
+    if (!self.monitoring) return;
+    // 拍拍只拉进度（轻量）；播放态、客户端、前台 App 每秒对齐一次。
+    [self fetchInfo];
+    if (tick % 4 == 0) {
+        [self fetchIsPlaying];
+        [self fetchClient];
+        self.frontmostBundleIdentifier = PGFrontmostBundleIdentifier();
+    }
+    // 每 5 秒一行状态，方便下次直接看出读秒卡在哪一步（正常播放时位置应稳步增长）。
+    if (tick % 20 == 0) {
         PGDebugLog(@"读秒诊断: 位置%.2f/%.0f 速率%.2f 时钟%d 在播%d 原始%.2f 距上次采样%.1fs 推送=%@",
                    self.elapsed, self.duration, self.clockRate, self.clockValid,
                    self.isPlaying, self.lastReportedElapsed,
                    self.hasSample ? CACurrentMediaTime() - self.lastSampleStamp : -1.0,
                    self.lastInfoTimestamp ? @"有" : @"无");
     }
-    [self refresh];
 }
 
 #pragma mark - 查询
@@ -438,7 +456,27 @@ static const double PGClockCatchUp = 0.30;
                  atNow:(NSTimeInterval)now {
     BOOL hadSample = self.hasSample;
     NSTimeInterval gap = hadSample ? (now - self.lastSampleStamp) : 0.0;
-    // "在走"只看 App 自己推上来的原始秒数，避免时间戳补偿把静止的进度算成前进。
+
+    // ---- 0. 实测倍速 ----
+    // 相当多 App（尤其游戏/流媒体）的 PlaybackRate 字段是空的，或者暂停后一直留着 0，
+    // 但推上来的 ElapsedTime 是准的。用"秒数变化 ÷ 经过时间"反推倍速最可靠：
+    // 只要时间轴真的在动，就一定能测到 1.0（或 1.25/1.5），完全不依赖字典字段。
+    if (reportedElapsed > self.lastDistinctElapsed + 0.05) {
+        NSTimeInterval span = now - self.lastDistinctStamp;
+        if (self.lastDistinctStamp > 0.0 && span > 0.18 && span < 6.0) {
+            double measured = (reportedElapsed - self.lastDistinctElapsed) / span;
+            if (measured > 0.40 && measured < 2.10) {
+                self.measuredRate = self.measuredRate > 0.0 ? (self.measuredRate * 0.6 + measured * 0.4) : measured;
+                self.measuredRateStamp = now;
+            }
+        }
+        self.lastDistinctElapsed = reportedElapsed;
+        self.lastDistinctStamp = now;
+    } else if (self.lastDistinctStamp <= 0.0) {
+        self.lastDistinctElapsed = reportedElapsed;
+        self.lastDistinctStamp = now;
+    }
+
     BOOL advanced = hadSample && gap > 0.05 && (reportedElapsed - self.lastReportedElapsed) > 0.12;
     BOOL rewoundSample = hadSample && (reportedElapsed - self.lastReportedElapsed) < -0.40;
     self.elapsedAdvancing = advanced;
@@ -446,19 +484,29 @@ static const double PGClockCatchUp = 0.30;
 
     // ---- 1. 此刻该走还是该停 ----
     BOOL commanded = [self pgCommandActiveAt:now];
-    BOOL moving = advanced || (now - self.lastMovementStamp < 2.5);
+    BOOL pauseLocked = commanded && !self.commandPlaying;
+    // 实测倍速只在"MR 说在播"或"刚刚确实看到进度在动"时才采信，
+    // 否则暂停后会把 8 秒前的旧倍速继续用下去。
+    BOOL measuredFresh = self.measuredRate > 0.0
+        && (now - self.measuredRateStamp) < 8.0
+        && (mrPlaying || (now - self.lastMovementStamp) < 2.5);
+
     double rate = 0.0;
     if (commanded) {
         rate = self.commandPlaying ? 1.0 : 0.0;
-    } else if (hasRate) {
-        rate = mrRate > 0.01 ? mrRate : 0.0;
-        // 字典里的速率有时还是暂停前的缓存；只要时间轴确实在动，就以"在动"为准。
-        if (rate <= 0.0 && moving) rate = 1.0;
+    } else if (measuredFresh) {
+        // 有实测证据就照它走 —— 这是"秒数不走"最常见的根因：字典 rate=0，
+        // 但进度其实一直在前进。
+        rate = self.measuredRate;
+    } else if (mrPlaying) {
+        rate = (hasRate && mrRate > 0.01) ? MIN(mrRate, 2.0) : 1.0;
+    } else if (hasRate && mrRate > 0.01 && (now - self.lastMovementStamp) < 3.0) {
+        rate = mrRate;
     } else {
-        rate = (mrPlaying || moving) ? 1.0 : 0.0;
+        rate = 0.0;
     }
 
-    // ---- 2. 校准时钟 ----
+    // ---- 2. 校准 ----
     if (!self.clockValid) {
         self.clockBase = sampleElapsed;
         self.clockStamp = now;
@@ -468,10 +516,7 @@ static const double PGClockCatchUp = 0.30;
         double predicted = self.clockBase + MAX(0.0, now - self.clockStamp) * self.clockRate;
         double diff = sampleElapsed - predicted;
         BOOL guarded = self.seekGuardStamp > 0.0 && (now - self.seekGuardStamp) < PGSeekGuard;
-        // 刚按下暂停：宽限期内的采样都是"还没停住"的旧进度，不能让时钟继续往前。
-        BOOL pauseLocked = commanded && !self.commandPlaying;
-        // 只有"确实收到了 App 的新推送"才允许大幅跳转。否则同一份旧字典被反复读取，
-        // 会让秒数定期超前再倒回 —— 那些 App 播放中根本不刷新 Timestamp。
+        // 只有"确实收到了 App 的新推送"才允许大幅跳转，否则同一份旧字典被反复读到会来回拉。
         BOOL trustJumps = !hasPushTime || freshPush;
         // 已经播到尾部又回到开头：循环/重播，直接认。
         BOOL naturalRestart = self.duration > 0.0 && predicted >= self.duration - 0.75 && sampleElapsed <= 1.5;
@@ -479,7 +524,6 @@ static const double PGClockCatchUp = 0.30;
         if (pauseLocked) {
             self.rewindCandidate = 0.0;
         } else if (guarded) {
-            // 拖完进度条，MediaRemote 要过一会儿才报新位置。追上了就解除保护。
             if (fabs(sampleElapsed - self.seekTarget) <= 1.2) {
                 self.seekGuardStamp = 0.0;
                 self.clockBase = sampleElapsed;
@@ -491,22 +535,19 @@ static const double PGClockCatchUp = 0.30;
             self.rewindCandidate = 0.0;
             [self pgLogTimeline:@"重锚(重播)" from:predicted to:sampleElapsed];
         } else if (diff > PGClockJump) {
-            // 真跳转（拖动到后面 / 隔了很久才采到样）：一次到位。
             if (trustJumps) {
                 self.clockBase = sampleElapsed;
                 self.clockStamp = now;
                 self.rewindCandidate = 0.0;
                 [self pgLogTimeline:@"重锚(向前跳转)" from:predicted to:sampleElapsed];
             }
-        } else if (diff > PGClockCatchUp) {
-            // 只补一小步，剩下的下一拍继续补：秒数不会一次跳好几格。
-            self.clockBase = predicted + PGClockCatchUp;
+        } else if (diff > 0.06) {
+            // 平滑追赶：单拍最多补 0.3s，差得更多分几拍追上。
+            // 这样秒数不会一次跳好几格，最多是"某一秒稍微长 0.3 秒"，肉眼无感。
+            self.clockBase = predicted + MIN(diff, PGClockCatchUp);
             self.clockStamp = now;
-        } else if (diff > 0.02) {
-            // 采样略微超前：本拍不动，攒到超过 0.3s 再一起追，避免被样本抖动带快。
         } else if (diff < -PGClockJump) {
-            // 采样往回退一大截：必须"有新推送 + 连续两次落在同一位置"才认，
-            // 否则一定是旧样本（那会表现为秒数突然倒退）。
+            // 往回退一大截：必须"有新推送 + 连续两次落在同一位置"才认，否则就是旧样本。
             if (trustJumps && fabs(sampleElapsed - self.rewindCandidate) < 0.40) {
                 self.clockBase = sampleElapsed;
                 self.clockStamp = now;
@@ -517,19 +558,19 @@ static const double PGClockCatchUp = 0.30;
                 if (rewoundSample) self.elapsedAdvancing = NO;
             }
         }
-        // 落后的差值在 2.5s 以内：本地单调钟比滞后样本更准，保持不动。
+        // -2.5s < diff < 0.06s：本地单调钟比滞后样本更准，保持不动（永不倒退）。
 
-        // ---- 3. 换挡（播放 ↔ 暂停）时以当前秒数定格 ----
+        // ---- 3. 换挡时先把当前秒数定格，再改倍速 ----
         if (fabs(rate - self.clockRate) > 0.0001) {
             double current = self.clockBase + MAX(0.0, now - self.clockStamp) * self.clockRate;
             double oldRate = self.clockRate;
             self.clockBase = current;
             self.clockStamp = now;
             self.clockRate = rate;
-            PGDebugLog(@"读秒: 速率 %.2f → %.2f (源=%@) 位置%.1f 样本%.1f",
+            PGDebugLog(@"读秒: 速率 %.2f → %.2f (源=%@ 实测%.2f) 位置%.1f 样本%.1f",
                        oldRate, rate,
-                       commanded ? @"按键" : (hasRate ? @"字典速率" : @"播放态"),
-                       current, sampleElapsed);
+                       commanded ? @"按键" : (measuredFresh ? @"实测" : (hasRate ? @"字典" : @"播放态")),
+                       self.measuredRate, current, sampleElapsed);
         }
     }
 
@@ -552,7 +593,11 @@ static const double PGClockCatchUp = 0.30;
         return;
     }
     BOOL moving = (now - self.lastMovementStamp) < 2.5;
-    double rate = (self.mrIsPlaying || moving) ? 1.0 : 0.0;
+    BOOL measuredFresh = self.measuredRate > 0.0 && (now - self.measuredRateStamp) < 8.0
+        && (self.mrIsPlaying || moving);
+    double rate = 0.0;
+    if (measuredFresh) rate = self.measuredRate;
+    else if (self.mrIsPlaying || moving) rate = 1.0;
     [self pgSetRate:rate at:now];
     [self notifyIfChanged];
 }
@@ -628,6 +673,9 @@ static const double PGClockCatchUp = 0.30;
         self.rewindCandidate = 0.0;
         self.seekGuardStamp = 0.0;
         self.lastMovementStamp = 0.0;
+        self.measuredRate = 0.0;
+        self.measuredRateStamp = 0.0;
+        self.lastDistinctStamp = 0.0;
         self.clockValid = NO;
         PGDebugLog(@"读秒: 换歌 → %@", rawTitle ?: @"-");
     }

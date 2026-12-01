@@ -484,8 +484,16 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
 }
 
+/// 触觉刻度：不管滑块是 20~100 还是 13~26，都按"整条行程 100 格"分。
+/// 卡片里的滑块就是 100 格，这样两边的震动密度、节奏完全一致。
+static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
+    double span = (double)slider.maximumValue - (double)slider.minimumValue;
+    if (!isfinite(span) || span <= 0.0001) return 0;
+    return (NSInteger)llround(((value - (double)slider.minimumValue) / span) * 100.0);
+}
+
 - (void)pgSliderTouchDown:(UISlider *)slider {
-    NSInteger index = (NSInteger)lround((slider.value - slider.minimumValue));
+    NSInteger index = PGSliderStepIndex(slider, slider.value);
     objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // 和双指长按卡片里的滑块走同一个反馈器、同一套"跨一格震一下"的时序。
     PGSliderPrepareHaptic();
@@ -502,7 +510,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     PGWriteValue(key, @(stored));
     [self pgUpdateSliderValueLabel:slider];
 
-    NSInteger index = (NSInteger)lround(value - slider.minimumValue);
+    NSInteger index = PGSliderStepIndex(slider, value);
     NSInteger previous = [objc_getAssociatedObject(slider, PGSliderLastStepKey) integerValue];
     if (index != previous) PGSliderImpactHaptic();
     objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
