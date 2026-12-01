@@ -79,8 +79,15 @@ static const CGFloat PGNeonTrackHeight = 12.0;
     CGFloat height = CGRectGetHeight(self.bounds);
     if (width < 8.0 || height < 8.0) return;
 
-    CGFloat trackHeight = MAX(6.0, MIN(PGNeonTrackHeight, height - 6.0));
-    CGRect track = CGRectMake(0.0, (height - trackHeight) * 0.5, width, trackHeight);
+    // 轨道画在 UISlider 的 trackRect 内（trackRect 两端给把手让出了半径），
+    // 这样把手圆心正好落在轨道两端：拉满时填充到把手圆心 = 轨道右端，胶囊填满。
+    // 之前轨道铺满整个 view，把手圆心停在 trackRect.maxX，右侧总留一截灰色没填。
+    CGRect sliderTrack = [slider trackRectForBounds:slider.bounds];
+    CGRect trackHere = [self convertRect:sliderTrack fromView:slider];
+    CGFloat trackMidY = CGRectGetMidY(trackHere);
+    CGFloat trackHeight = MAX(6.0, MIN(PGNeonTrackHeight, CGRectGetHeight(trackHere) - 6.0));
+    CGRect track = CGRectMake(CGRectGetMinX(trackHere), trackMidY - trackHeight * 0.5,
+                              CGRectGetWidth(trackHere), trackHeight);
     CGFloat radius = trackHeight * 0.5;
     UIBezierPath *channel = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:radius];
 
@@ -119,9 +126,10 @@ static const CGFloat PGNeonTrackHeight = 12.0;
     CGRect trackRect = [slider trackRectForBounds:slider.bounds];
     CGRect thumbRect = [slider thumbRectForBounds:slider.bounds trackRect:trackRect value:slider.value];
     CGRect thumbHere = [self convertRect:thumbRect fromView:slider];
-    CGFloat endX = MAX(0.0, MIN(width, CGRectGetMidX(thumbHere)));
-    if (endX > trackHeight * 0.9) {
-        CGRect fillRect = CGRectMake(0.0, CGRectGetMinY(track), endX, trackHeight);
+    CGFloat endX = MAX(CGRectGetMinX(track), MIN(CGRectGetMaxX(track), CGRectGetMidX(thumbHere)));
+    if (endX - CGRectGetMinX(track) > trackHeight * 0.5) {
+        CGRect fillRect = CGRectMake(CGRectGetMinX(track), CGRectGetMinY(track),
+                                     endX - CGRectGetMinX(track), trackHeight);
         UIBezierPath *fillPath = [UIBezierPath bezierPathWithRoundedRect:fillRect cornerRadius:radius];
 
         CGContextSaveGState(ctx);
@@ -140,7 +148,7 @@ static const CGFloat PGNeonTrackHeight = 12.0;
                           (id)[UIColor colorWithRed:0.498f green:0.914f blue:1.0f alpha:1.0f].CGColor];
         CGFloat hueLocs[4] = {0.0, 0.52, 0.90, 1.0};
         CGGradientRef hueGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)hues, hueLocs);
-        CGContextDrawLinearGradient(ctx, hueGradient, CGPointMake(0.0, 0.0), CGPointMake(endX, 0.0), 0);
+        CGContextDrawLinearGradient(ctx, hueGradient, CGPointMake(CGRectGetMinX(track), 0.0), CGPointMake(endX, 0.0), 0);
         CGGradientRelease(hueGradient);
 
         // 玻璃高光：上亮下暗，让填充段和未播放段看起来是同一根管子里的东西。
@@ -427,7 +435,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [header addSubview:title];
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-113 · 作者 Ntonia";
+    subtitle.text = @"版本 1.1-114 · 作者 Ntonia";
     subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     subtitle.textColor = PGNeonFaint();
     subtitle.textAlignment = NSTextAlignmentCenter;
@@ -806,9 +814,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             } else {
                 // 有些系统上 PSGroupCell 的标题不在 textLabel 里：用长度/标点做兜底判断，
                 // 短句是分组标题，长句（含句号或换行）是脚注说明。
-                isHeader = text.length > 0 && text.length <= 14
+                // 标题「Ntonia-游戏便捷信息卡片」是 15 个字符，之前 14 的上限把它误判成脚注，
+                // 结果分组小标题一直没居中——上限放宽到 30，脚注仍靠句号/换行排除。
+                isHeader = text.length > 0 && text.length <= 30
                     && [text rangeOfString:@"。"].location == NSNotFound
-                    && [text rangeOfString:@"\n"].location == NSNotFound;
+                    && [text rangeOfString:@"\n"].location == NSNotFound
+                    && [text rangeOfString:@"，" ].location == NSNotFound;
             }
             if (isHeader) {
                 label.font = headerFont;

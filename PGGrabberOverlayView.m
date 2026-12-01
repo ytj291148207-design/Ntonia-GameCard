@@ -966,10 +966,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
             // 居中进度条，时间秒数分列左右两侧： 0:42 ▬▬▬▬ 3:58
             // PGFrameInset 只保证"不越界"：算出来的内缩刚好让时间文字底边擦着
             // 弧线，视觉上仍像被圆角切了一刀。这里再加 6pt 呼吸位。
-            CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius) + 6.0 * scale;
+            CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius) + 16.0 * scale;
             CGFloat rowW = MAX(0.0, width - progressInset * 2.0);
-            CGFloat timeW = MIN(46.0 * scale, MAX(32.0 * scale, rowW * 0.14));
-            CGFloat timeGap = 6.0 * scale;
+        CGFloat timeW = MIN(48.0 * scale, MAX(36.0 * scale, rowW * 0.15));
+        CGFloat timeGap = 14.0 * scale;
             CGFloat sliderW = MAX(24.0, rowW - (timeW + timeGap) * 2.0);
             CGFloat sliderX = progressInset + timeW + timeGap;
             CGFloat labelH = 14.0 * scale;
@@ -1079,11 +1079,11 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat controlsY = CGRectGetMaxY(self.previousButton.frame);
         CGFloat sliderY = controlsY + 6.0 * scale;
         CGFloat sliderH = 22.0 * scale;
-        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + sliderH, height, radius) + 6.0 * scale;
+        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + sliderH, height, radius) + 16.0 * scale;
         CGFloat rowX = sidePad + sliderInset;
         CGFloat rowW = MAX(40.0, width - rowX * 2.0);
-        CGFloat timeW = MIN(50.0 * scale, MAX(34.0 * scale, rowW * 0.12));
-        CGFloat timeGap = 6.0 * scale;
+        CGFloat timeW = MIN(52.0 * scale, MAX(38.0 * scale, rowW * 0.13));
+        CGFloat timeGap = 14.0 * scale;
         CGFloat sliderW = MAX(30.0, rowW - (timeW + timeGap) * 2.0);
         CGFloat sliderX = rowX + timeW + timeGap;
         CGFloat labelH = 14.0 * scale;
