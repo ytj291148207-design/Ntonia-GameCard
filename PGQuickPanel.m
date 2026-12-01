@@ -113,7 +113,7 @@ static void PGQuickWrite(NSString *key, double value) {
 - (void)buildRows {
     NSArray<NSDictionary *> *definitions = @[
         @{@"key":@"CardWidth", @"title":@"卡片宽度", @"min":@240.0, @"max":@900.0, @"fallback":@460.0, @"percent":@NO},
-        @{@"key":@"CardHeightScale", @"title":@"卡片高度", @"min":@0.2, @"max":@2.0, @"fallback":@1.0, @"percent":@YES},
+        @{@"key":@"CardHeightScale", @"title":@"卡片高度", @"min":@0.2, @"max":@1.0, @"fallback":@1.0, @"percent":@YES},
         @{@"key":@"FontSize", @"title":@"文字大小", @"min":@9.0, @"max":@50.0, @"fallback":@15.0, @"percent":@NO},
         @{@"key":@"FontWeight", @"title":@"文字粗细", @"min":@0.0, @"max":@1.0, @"fallback":@0.6, @"percent":@YES},
         @{@"key":@"CardOpacity", @"title":@"透明度", @"min":@0.05, @"max":@1.0, @"fallback":@0.32, @"percent":@YES},

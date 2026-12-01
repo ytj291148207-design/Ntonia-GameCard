@@ -72,7 +72,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cardWidth = MAX(240.0, MIN(900.0,
                       [[self valueForKey:@"CardWidth" fallback:@460.0] doubleValue]));
     self.cardScale = MAX(0.7, MIN(1.6, [[self valueForKey:@"CardScale" fallback:@1.0] doubleValue]));
-    self.cardHeightScale = MAX(0.20, MIN(2.00, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
+    self.cardHeightScale = MAX(0.20, MIN(1.00, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
     self.fontWeight = MAX(0.0, MIN(1.0, [[self valueForKey:@"FontWeight" fallback:@0.6] doubleValue]));
     self.longPressControls = [[self valueForKey:@"LongPressControls" fallback:@YES] boolValue];
     self.lyricsLookupEnabled = [[self valueForKey:@"LyricsLookupEnabled" fallback:@NO] boolValue];

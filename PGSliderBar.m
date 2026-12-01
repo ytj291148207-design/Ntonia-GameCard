@@ -2,16 +2,33 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
-static BOOL PGSliderVibrationEnabled(void) {
-    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("VibrationFeedback"),
-                                                        CFSTR("com.netskao.perfectgrabber"));
-    BOOL enabled = value ? [(__bridge id)value boolValue] : YES;
-    if (value) CFRelease(value);
-    return enabled;
-}
-
 static const CGFloat PGSliderTrackHeight = 4.0;
 static const CGFloat PGSliderThumbDiameter = 24.0;
+
+#pragma mark - 共用触觉反馈
+
+/// 常驻一个 Light 反馈器：设置页和卡片用的是同一个对象、同一套时序，
+/// 拖动时"每跨 1 个整数刻度震一下"，松手/按下前先 prepare，震感不会迟到。
+static UIImpactFeedbackGenerator *PGSliderSharedHapticGenerator(void) {
+    static UIImpactFeedbackGenerator *generator;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    });
+    return generator;
+}
+
+void PGSliderPrepareHaptic(void) {
+    if (![NSThread isMainThread]) return;
+    [PGSliderSharedHapticGenerator() prepare];
+}
+
+void PGSliderImpactHaptic(void) {
+    if (![NSThread isMainThread]) return;
+    UIImpactFeedbackGenerator *generator = PGSliderSharedHapticGenerator();
+    [generator impactOccurred];
+    [generator prepare];
+}
 
 /// 细轨道：4pt 高的圆头色条，横向可拉伸。
 static UIImage *PGSliderTrackImage(UIColor *color) {
@@ -54,9 +71,7 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 @property (nonatomic, strong) UIButton *plusButton;
 @property (nonatomic, strong) UISlider *slider;
 @property (nonatomic, strong) UILabel *valueLabel;
-@property (nonatomic, strong) UIImpactFeedbackGenerator *haptics;
 @property (nonatomic, assign) BOOL didBuild;
-@property (nonatomic, assign) BOOL hapticsEnabled;
 @property (nonatomic, assign) NSInteger lastStepIndex;
 @end
 
@@ -68,7 +83,6 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
         _minimumValue = 0.0;
         _maximumValue = 1.0;
         _stepInterval = 1.0;
-        _hapticsEnabled = PGSliderVibrationEnabled();
         _contentScale = 1.0;
         self.backgroundColor = UIColor.clearColor;
         self.userInteractionEnabled = YES;
@@ -244,8 +258,7 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 #pragma mark - Actions
 
 - (void)sliderTouchDown:(UISlider *)slider {
-    self.hapticsEnabled = PGSliderVibrationEnabled();
-    if (self.hapticsEnabled) [self.haptics prepare];
+    PGSliderPrepareHaptic();
     self.lastStepIndex = [self stepIndexForValue:slider.value];
     if (self.onEditingChanged) self.onEditingChanged(YES);
 }
@@ -258,10 +271,7 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     double value = [self quantizedValue:slider.value];
     [slider setValue:(float)value animated:NO];
     NSInteger step = [self stepIndexForValue:value];
-    if (self.hapticsEnabled && step != self.lastStepIndex) {
-        [self.haptics impactOccurred];
-        [self.haptics prepare];
-    }
+    if (step != self.lastStepIndex) PGSliderImpactHaptic();
     self.lastStepIndex = step;
     [self updateValueText];
     if (self.onValueChanged) self.onValueChanged(value);
@@ -272,21 +282,12 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     double step = self.stepInterval > 0.0 ? self.stepInterval : 1.0;
     double current = [self quantizedValue:self.value];
     [self setValue:current + (direction < 0.0 ? -step : step)];
-    self.hapticsEnabled = PGSliderVibrationEnabled();
-    if (self.hapticsEnabled) {
-        [self.haptics impactOccurred];
-        [self.haptics prepare];
-    }
+    PGSliderImpactHaptic();
     if (self.onValueChanged) self.onValueChanged([self value]);
 }
 
 - (void)stepDown { [self stepBy:-1.0]; }
 - (void)stepUp { [self stepBy:1.0]; }
-
-- (UIImpactFeedbackGenerator *)haptics {
-    if (!_haptics) _haptics = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    return _haptics;
-}
 
 #pragma mark - Layout
 

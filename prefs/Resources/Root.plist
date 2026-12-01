@@ -34,22 +34,6 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>label</key>
-			<string>滑动触觉反馈</string>
-			<key>key</key>
-			<string>VibrationFeedback</string>
-			<key>defaults</key>
-			<string>com.netskao.perfectgrabber</string>
-			<key>default</key>
-			<true/>
-			<key>PostNotification</key>
-			<string>com.netskao.perfectgrabber.settingschanged</string>
-			<key>height</key>
-			<integer>36</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>label</key>
 			<string>卡片宽度</string>
@@ -90,7 +74,7 @@
 			<key>min</key>
 			<integer>20</integer>
 			<key>max</key>
-			<integer>200</integer>
+			<integer>100</integer>
 			<key>showValue</key>
 			<true/>
 			<key>height</key>

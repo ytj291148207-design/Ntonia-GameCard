@@ -137,6 +137,9 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 @property (nonatomic, assign) NSInteger manualOverrideEvidenceCount;
 @property (nonatomic, assign) NSTimeInterval lastManualOverrideEvidenceTime;
 @property (nonatomic, assign) NSTimeInterval lastElapsedAdvanceTime;
+/// 最近一次确认"进度确实在前进"的时间窗口。暂停后 MR 缓存常继续报 rate=0，
+/// 只看速率会把已经恢复播放的秒数永久冻住；只要窗口内看到前进就按在播处理。
+@property (nonatomic, assign) NSTimeInterval advancingUntil;
 @property (nonatomic, assign) double externalRegressionCandidate;
 @property (nonatomic, assign) NSUInteger infoRequestSerial;
 @property (nonatomic, assign) NSUInteger lastAppliedInfoSerial;
@@ -156,9 +159,13 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     // interpolation immediately; stale isPlaying notifications cannot advance it.
     if (self.hasManualPlaybackOverride && !self.manualPlaybackOverride) return _elapsed;
     BOOL commandedPlay = self.hasManualPlaybackOverride && self.manualPlaybackOverride;
-    if (self.hasPlaybackRate && self.lastRate <= 0.01 && !commandedPlay) return _elapsed;
     NSTimeInterval now = CACurrentMediaTime();
-    if (!self.hasPlaybackRate && (!self.isPlaying || self.stationarySampleCount >= 1) && !commandedPlay) return _elapsed;
+    // 暂停→播放后，MediaRemote 的缓存里 PlaybackRate 往往还是 0。只要最近
+    // 真实看到过进度前进（advancingUntil 窗口），仍然按 1.0 倍速插值，
+    // 否则秒数会一直停在暂停时的那一秒。
+    BOOL progressing = now < self.advancingUntil;
+    if (self.hasPlaybackRate && self.lastRate <= 0.01 && !commandedPlay && !progressing) return _elapsed;
+    if (!self.hasPlaybackRate && (!self.isPlaying || self.stationarySampleCount >= 1) && !commandedPlay && !progressing) return _elapsed;
     double rate = (self.hasPlaybackRate && self.lastRate > 0.01) ? self.lastRate : 1.0;
     double value = self.elapsedAnchor + MAX(0.0, now - self.elapsedSampleTime) * rate;
     if (self.duration > 0.0) value = MIN(self.duration, value);
@@ -375,6 +382,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         self.hasElapsedSample = NO;
         self.stationarySampleCount = 0;
         self.lastElapsedAdvanceTime = 0.0;
+        self.advancingUntil = 0.0;
         self.externalRegressionCandidate = 0.0;
         self.hasManualPlaybackOverride = NO;
         self.manualOverrideEvidenceCount = 0;
@@ -410,20 +418,21 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         if (advanced) {
             self.stationarySampleCount = 0;
             self.lastElapsedAdvanceTime = sampleTime;
+            self.advancingUntil = sampleTime + 3.0;
         } else if (hadPreviousSample && sampleTime - self.elapsedSampleTime >= 0.55) {
             self.stationarySampleCount += 1;
         }
         self.hasElapsedSample = YES;
 
-        BOOL explicitPaused = self.hasPlaybackRate && self.lastRate <= 0.01;
-        BOOL resumeEvidence = self.hasPlaybackRate
-            ? (self.ratePositive && self.mrIsPlaying && advanced)
-            : (self.mrIsPlaying && advanced);
+        // 只要这一拍真的看到时间前进，就不能算暂停：rate 可能是暂停前的缓存值。
+        BOOL explicitPaused = self.hasPlaybackRate && self.lastRate <= 0.01 && !advanced;
+        BOOL resumeEvidence = advanced;
         if (self.hasManualPlaybackOverride) {
             if (!self.manualPlaybackOverride) {
                 // A pause command stays authoritative despite stale MR=playing samples.
-                // Release only after playback rate plus MR (or no-rate elapsed movement)
-                // confirms a real resume on distinct post-command samples.
+                // Once the timeline really advances after the command, release the
+                // pause lock immediately — otherwise a stale rate=0 MR cache would
+                // keep the seconds frozen forever after tapping Play.
                 if (resumeEvidence && sampleTime > self.manualOverrideStartedAt + 0.25 &&
                     sampleTime - self.lastManualOverrideEvidenceTime >= 0.35) {
                     self.manualOverrideEvidenceCount += 1;
@@ -432,7 +441,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
                     self.manualOverrideEvidenceCount = 0;
                     self.lastManualOverrideEvidenceTime = 0.0;
                 }
-                if (self.manualOverrideEvidenceCount >= 2) {
+                if (self.manualOverrideEvidenceCount >= 1) {
                     self.hasManualPlaybackOverride = NO;
                     self.manualOverrideEvidenceCount = 0;
                     PGDebugLog(@"NowPlaying: 暂停后收到连续播放证据，解除暂停锁定");
@@ -444,7 +453,7 @@ static NSString *PGBundleIdentifierForPID(int pid) {
             } else {
                 // A Play override is temporary: confirm it from fresh MR evidence,
                 // otherwise return to the sampled state after a short acknowledgement window.
-                if ((self.ratePositive && self.mrIsPlaying) || (advanced && self.mrIsPlaying) ||
+                if (advanced || (self.ratePositive && self.mrIsPlaying) ||
                     sampleTime - self.manualOverrideStartedAt > 3.0) {
                     self.hasManualPlaybackOverride = NO;
                     self.manualOverrideEvidenceCount = 0;
@@ -523,13 +532,15 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 /// 三路信号取或。只信 MRMediaRemoteGetNowPlayingApplicationIsPlaying 会漏：
 /// 在某些 App（尤其是后台播放）上它稳定返回 NO，歌名就永远出不来。
 - (void)recomputePlaying {
+    BOOL progressing = CACurrentMediaTime() < self.advancingUntil;
     if (self.hasManualPlaybackOverride) {
         _playing = self.manualPlaybackOverride;
     } else if (self.hasPlaybackRate) {
-        // PlaybackRate is the strongest signal: rate 0 must override stale MR=playing.
-        _playing = self.ratePositive;
+        // PlaybackRate is the strongest signal, but a stale rate 0 right after
+        // resuming must not win over a timeline that is visibly moving.
+        _playing = self.ratePositive || progressing;
     } else {
-        _playing = (self.stationarySampleCount < 2) && (self.mrIsPlaying || self.elapsedAdvancing);
+        _playing = (self.stationarySampleCount < 2) && (self.mrIsPlaying || self.elapsedAdvancing || progressing);
     }
     if (_playing) self.lastPlayingTime = CACurrentMediaTime();
     [self notifyIfChanged];
@@ -580,23 +591,35 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 }
 
 - (void)applyManualPlaybackOverride:(BOOL)playing {
+    NSTimeInterval now = CACurrentMediaTime();
     self.hasManualPlaybackOverride = YES;
     self.manualPlaybackOverride = playing;
     self.playing = playing;
-    self.manualOverrideStartedAt = CACurrentMediaTime();
+    self.manualOverrideStartedAt = now;
     self.manualOverrideEvidenceCount = 0;
     self.lastManualOverrideEvidenceTime = 0.0;
+    // 关键：暂停时不要伪造 "hasPlaybackRate = YES, rate = 0"。很多 App 的
+    // now-playing 字典压根不带 PlaybackRate，伪造后恢复播放也永远读到 0，
+    // 于是"再点播放时间不走"。暂停只锁 override 状态。
     if (!playing) {
         self.playing = NO;
         self.mrIsPlaying = NO;
         self.ratePositive = NO;
-        self.hasPlaybackRate = YES;
-        self.lastRate = 0.0;
         self.elapsedAdvancing = NO;
         self.stationarySampleCount = 2;
         self.lastPlayingTime = 0.0;
+        self.advancingUntil = 0.0;
         self.elapsedAnchor = self.elapsed;
-        self.elapsedSampleTime = CACurrentMediaTime();
+        self.elapsedSampleTime = now;
+    } else {
+        // 恢复播放：从当前秒数重新起锚，并给缓存中的 rate=0 留出宽限窗口，
+        // 保证按钮一按下秒数就继续走。
+        self.elapsedAnchor = self.elapsed;
+        self.elapsedSampleTime = now;
+        self.lastElapsed = self.elapsed;
+        self.elapsedAdvancing = NO;
+        self.stationarySampleCount = 0;
+        self.advancingUntil = now + 4.0;
     }
     [self notifyIfChanged];
 }

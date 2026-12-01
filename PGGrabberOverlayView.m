@@ -223,7 +223,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _backgroundOpacity = PGClamp(preferences.cardOpacity, 0.0, 1.0);
     _cornerRadius = PGClamp(preferences.cardCornerRadius, 0.0, 160.0);
     _cornerStyle = MAX(0, MIN(3, preferences.cornerStyle));
-    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.20, 2.00);
+    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.20, 1.00);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     _longPressControls = YES;
     _expanded = NO; // 固定两行默认；下拉展开进度与控制，长按切换形态，上滑回收卡片。
@@ -543,7 +543,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
 - (void)setCardHeightScale:(CGFloat)value {
-    CGFloat next = PGClamp(value, 0.20, 2.00);
+    CGFloat next = PGClamp(value, 0.20, 1.00);
     if (fabs(next - _cardHeightScale) < 0.001) return;
     _cardHeightScale = next;
     CGFloat height = [self heightForCurrentWidth];
@@ -613,7 +613,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 1.00);
     BOOL compact = self.compactMode;
     CGFloat statusH = [self statusRowHeightForCompact:compact scale:scale];
     CGFloat baseline = (compact ? 106.0 : 112.0) * scale;
@@ -625,10 +625,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 /// 控制卡（亮度/音量）的固定高度：状态行 + 两条滑杆。
 - (CGFloat)controlsHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 1.00);
     CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
     CGFloat content = (8.0 + statusH / scale + 5.0 + 88.0 + 8.0) * scale;
-    return MAX(104.0 * scale, content * MAX(0.20, MIN(2.00, vertical)));
+    return MAX(104.0 * scale, content * MAX(0.20, MIN(1.00, vertical)));
 }
 
 - (CGFloat)expandedHeightForWidth:(CGFloat)width {
@@ -636,14 +636,14 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat delta = MAX(0.0, [self statusRowHeightForCompact:self.compactMode scale:scale] -
                             (self.compactMode ? 22.0 : 27.0) * scale);
     if (self.compactMode) {
-        CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
+        CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 1.00);
         // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
         CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
         BOOL landscape = screen.width > screen.height * 1.05;
         // Reserve enough space for the status row, album row, controls, and the
         // separate progress/time footer even when the height slider is minimized.
         CGFloat compactStatus = [self statusRowHeightForCompact:YES scale:scale];
-        CGFloat minimumPlayerHeight = (3.0 + compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale;
+        CGFloat minimumPlayerHeight = (3.0 + compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 6.0 + 22.0 + 8.0) * scale;
         CGFloat maximum = 700.0 * scale + delta * 2.0;
         CGFloat landscapeFloor = MAX(160.0, minimumPlayerHeight);
         if (landscape) return MIN(maximum, MAX(landscapeFloor, 198.0 * vertical * scale + delta * 2.0));
@@ -651,7 +651,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         return MIN(maximum, MAX(landscapeFloor, controlContentHeight));
     }
     CGFloat nonCompactStatus = [self statusRowHeightForCompact:NO scale:scale];
-    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 5.0 + 52.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale;
+    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 5.0 + 52.0 + 5.0 + 22.0 + 8.0) * scale;
     CGFloat requestedHeight = (112.0 + 64.0 * self.cardHeightScale) * scale + delta;
     return MAX(nonCompactMinimum, requestedHeight);
 }
@@ -901,7 +901,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         // whatever remains so no card-height setting can make rows overlap.
         CGFloat albumY = statusY + statusH + 4.0 * scale;
         BOOL expandedLayout = self.isExpanded || self.interactiveExpansion;
-        CGFloat footerReserve = expandedLayout ? (6.0 + 46.0 + 5.0 + 15.0 + 13.0 + 8.0) * scale : 8.0 * scale;
+        CGFloat footerReserve = expandedLayout ? (6.0 + 46.0 + 6.0 + 22.0 + 8.0) * scale : 8.0 * scale;
         CGFloat art = MAX(0.0, MIN(64.0 * scale, height - albumY - footerReserve));
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
         CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
@@ -942,9 +942,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat controlsW = buttonSize * 3.0 + buttonGap * 2.0;
         CGFloat controlsX = (width - controlsW) * 0.5;
         CGFloat controlsY = albumY + art + 6.0 * scale;
-        CGFloat progressY = controlsY + buttonSize + 5.0 * scale;
-        CGFloat sliderH = 15.0 * scale;
-        CGFloat timeY = progressY + sliderH;
+        CGFloat progressY = controlsY + buttonSize + 6.0 * scale;
+        CGFloat sliderH = 22.0 * scale;
 
         self.progressSlider.hidden = !expandedLayout;
         self.elapsedLabel.hidden = !expandedLayout;
@@ -954,16 +953,26 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.nextButton.hidden = !expandedLayout;
         if (expandedLayout) {
             // Transport controls first; seek rail and time row stay strictly below.
+            // 居中进度条，时间秒数分列左右两侧： 0:42 ▬▬▬▬ 3:58
             CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius);
-            CGFloat sliderW = MAX(0.0, width - progressInset * 2.0);
+            CGFloat rowW = MAX(0.0, width - progressInset * 2.0);
+            CGFloat timeW = MIN(46.0 * scale, MAX(32.0 * scale, rowW * 0.14));
+            CGFloat timeGap = 6.0 * scale;
+            CGFloat sliderW = MAX(24.0, rowW - (timeW + timeGap) * 2.0);
+            CGFloat sliderX = progressInset + timeW + timeGap;
+            CGFloat labelH = 14.0 * scale;
+            CGFloat labelY = progressY + (sliderH - labelH) * 0.5;
             self.previousButton.frame = CGRectMake(controlsX, controlsY, buttonSize, buttonSize);
             self.playPauseButton.frame = CGRectMake(controlsX + buttonSize + buttonGap, controlsY, buttonSize, buttonSize);
             self.nextButton.frame = CGRectMake(controlsX + (buttonSize + buttonGap) * 2.0, controlsY, buttonSize, buttonSize);
-            self.progressSlider.frame = CGRectMake(progressInset, progressY, sliderW, sliderH);
-            self.elapsedLabel.frame = CGRectMake(progressInset, timeY, sliderW * 0.5, 13.0 * scale);
-            self.durationLabel.frame = CGRectMake(progressInset + sliderW * 0.5, timeY, sliderW * 0.5, 13.0 * scale);
-            self.elapsedLabel.textAlignment = NSTextAlignmentLeft;
-            self.durationLabel.textAlignment = NSTextAlignmentRight;
+            self.progressSlider.frame = CGRectMake(sliderX, progressY, sliderW, sliderH);
+            self.elapsedLabel.frame = CGRectMake(progressInset, labelY, timeW, labelH);
+            self.durationLabel.frame = CGRectMake(sliderX + sliderW + timeGap, labelY, timeW, labelH);
+            self.elapsedLabel.textAlignment = NSTextAlignmentRight;
+            self.durationLabel.textAlignment = NSTextAlignmentLeft;
+            UIFont *timeFont = [UIFont monospacedDigitSystemFontOfSize:11.0 * scale weight:UIFontWeightMedium];
+            self.elapsedLabel.font = timeFont;
+            self.durationLabel.font = timeFont;
             CGFloat controlsAlpha = PGClamp((expansion - 0.24) / 0.22, 0.0, 1.0);
             CGFloat seekAlpha = PGClamp((expansion - 0.58) / 0.30, 0.0, 1.0);
             self.previousButton.alpha = controlsAlpha;
@@ -1019,7 +1028,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat buttonSize = 52.0 * scale;
         CGFloat gap = 34.0 * scale;
         CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
-        CGFloat controlsY = MAX(0.0, height - (buttonSize + 5.0 + 15.0 + 13.0 + 8.0) * scale);
+        CGFloat controlsY = MAX(0.0, height - (buttonSize + 6.0 + 22.0 + 8.0) * scale);
         CGFloat startX = MAX(pad, (width - controlsWidth) / 2.0);
         self.previousButton.frame = CGRectMake(startX, controlsY, buttonSize, buttonSize);
         self.playPauseButton.frame = CGRectMake(startX + buttonSize + gap, controlsY, buttonSize, buttonSize);
@@ -1054,15 +1063,25 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (self.isExpanded) {
         // Place the seek rail below, never across, the transport button row.
         CGFloat controlsY = CGRectGetMaxY(self.previousButton.frame);
-        CGFloat sliderY = controlsY + 5.0 * scale;
-        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + 15.0 * scale, height, radius);
-        self.progressSlider.frame = CGRectMake(sidePad + sliderInset, sliderY,
-                                               MAX(40.0, width - (sidePad + sliderInset) * 2.0), 15.0 * scale);
+        CGFloat sliderY = controlsY + 6.0 * scale;
+        CGFloat sliderH = 22.0 * scale;
+        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + sliderH, height, radius);
+        CGFloat rowX = sidePad + sliderInset;
+        CGFloat rowW = MAX(40.0, width - rowX * 2.0);
+        CGFloat timeW = MIN(50.0 * scale, MAX(34.0 * scale, rowW * 0.12));
+        CGFloat timeGap = 6.0 * scale;
+        CGFloat sliderW = MAX(30.0, rowW - (timeW + timeGap) * 2.0);
+        CGFloat sliderX = rowX + timeW + timeGap;
+        CGFloat labelH = 14.0 * scale;
+        self.progressSlider.frame = CGRectMake(sliderX, sliderY, sliderW, sliderH);
+        self.elapsedLabel.frame = CGRectMake(rowX, sliderY + (sliderH - labelH) * 0.5, timeW, labelH);
+        self.durationLabel.frame = CGRectMake(sliderX + sliderW + timeGap, sliderY + (sliderH - labelH) * 0.5, timeW, labelH);
+        self.elapsedLabel.textAlignment = NSTextAlignmentRight;
+        self.durationLabel.textAlignment = NSTextAlignmentLeft;
+        UIFont *timeFont = [UIFont monospacedDigitSystemFontOfSize:11.0 * scale weight:UIFontWeightMedium];
+        self.elapsedLabel.font = timeFont;
+        self.durationLabel.font = timeFont;
         self.progressSlider.hidden = NO;
-        self.elapsedLabel.frame = CGRectMake(CGRectGetMinX(self.progressSlider.frame), sliderY + 15.0 * scale,
-                                             CGRectGetWidth(self.progressSlider.frame) * 0.5, 13.0 * scale);
-        self.durationLabel.frame = CGRectMake(CGRectGetMidX(self.progressSlider.frame), sliderY + 15.0 * scale,
-                                              CGRectGetWidth(self.progressSlider.frame) * 0.5, 13.0 * scale);
         self.elapsedLabel.hidden = NO;
         self.durationLabel.hidden = NO;
     } else {

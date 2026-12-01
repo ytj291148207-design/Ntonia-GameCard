@@ -5,6 +5,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
 #import "PGSliderCell.h"
+#import "PGSliderBar.h"
 #import "PGSpecifierKeys.h"
 
 extern char **environ;
@@ -19,8 +20,6 @@ static BOOL PGSliderUsesIntegerUnits(NSString *key) {
 }
 static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
 static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
-static const void *PGSliderHapticsKey = &PGSliderHapticsKey;
-static const void *PGSliderGeneratorKey = &PGSliderGeneratorKey;
 static const void *PGSliderConfiguredKey = &PGSliderConfiguredKey;
 static const void *PGSliderValueLabelKey = &PGSliderValueLabelKey;
 static const void *PGSliderCellKey = &PGSliderCellKey;
@@ -274,15 +273,14 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSMutableArray *items = [NSMutableArray array];
 
     PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏便捷信息卡片"];
-    [main setProperty:@"下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度/音量）之间切换。"
+    [main setProperty:@"使用说明：游戏中从屏幕顶部下拉呼出卡片；轻点卡片展开播放控制，左右拖动进度条跳转；长按在媒体卡与亮度/音量控制卡之间切换；上滑或点 × 收回，回到桌面自动收起。"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"滑动触觉反馈" key:@"VibrationFeedback" defaultValue:@YES cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
-        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@100.0, @"min":@20.0, @"max":@200.0},
+        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@100.0, @"min":@20.0, @"max":@100.0},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@50.0},
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@60.0, @"min":@0.0, @"max":@100.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@32.0, @"min":@5.0, @"max":@100.0},
@@ -374,11 +372,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     PGWriteValue(key, PGSliderStoredValue(key, value));
 }
 
-- (BOOL)vibrationEnabled {
-    id value = PGReadValue(@"VibrationFeedback", nil);
-    return value ? [value boolValue] : YES;
-}
-
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
     // 不用 KVC 取 specifier（valueForKey: 有抛异常的可能），直接走 PSTableCell 的属性。
     PSSpecifier *cellSpecifier = nil;
@@ -397,6 +390,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         objc_setAssociatedObject(slider, PGSliderCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self pgConfigureSlider:slider specifier:cellSpecifier];
         [self pgDecorateSliderCell:cell specifier:cellSpecifier];
+        // 提前唤醒反馈器，第一次拖动就能立刻跟上（和卡片滑块同一套）。
+        PGSliderPrepareHaptic();
         return;
     }
 
@@ -492,13 +487,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 - (void)pgSliderTouchDown:(UISlider *)slider {
     NSInteger index = (NSInteger)lround((slider.value - slider.minimumValue));
     objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    BOOL enabled = [self vibrationEnabled];
-    objc_setAssociatedObject(slider, PGSliderHapticsKey, @(enabled), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (enabled) {
-        UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-        [generator prepare];
-        objc_setAssociatedObject(slider, PGSliderGeneratorKey, generator, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    // 和双指长按卡片里的滑块走同一个反馈器、同一套"跨一格震一下"的时序。
+    PGSliderPrepareHaptic();
 }
 
 - (void)pgSliderChanged:(UISlider *)slider {
@@ -514,11 +504,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
     NSInteger index = (NSInteger)lround(value - slider.minimumValue);
     NSInteger previous = [objc_getAssociatedObject(slider, PGSliderLastStepKey) integerValue];
-    if ([objc_getAssociatedObject(slider, PGSliderHapticsKey) boolValue] && index != previous) {
-        UIImpactFeedbackGenerator *generator = objc_getAssociatedObject(slider, PGSliderGeneratorKey);
-        [generator impactOccurred];
-        [generator prepare];
-    }
+    if (index != previous) PGSliderImpactHaptic();
     objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
