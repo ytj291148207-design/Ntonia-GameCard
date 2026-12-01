@@ -61,8 +61,8 @@
 
 | 包 | 适用 |
 |---|---|
-| `BatteryCycleTime_0.3.0-1_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
-| `BatteryCycleTime_0.3.0-1_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
+| `BatteryCycleTime_0.3.0-2_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
+| `BatteryCycleTime_0.3.0-2_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
 
 装完 Respring，进「设置 → 电池周期-屏幕使用情况统计」。两个包均为 `arm64 + arm64e` 通用二进制。
 
