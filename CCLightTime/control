@@ -4,7 +4,7 @@ Version: 0.1.19
 Architecture: iphoneos-arm64
 Description: 自定义多少时间锁屏控制中心模块
 Icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-PreferenceLoader/cclighttime-rootHide-fix/CCLightTime/art/package-icon-512.png
-Maintainer: Minis User
-Author: Minis
+Maintainer: Ntonia
+Author: Ntonia
 Section: Control Center (Modules)
 Depends: com.opa334.ccsupport, firmware (>= 15.0)
