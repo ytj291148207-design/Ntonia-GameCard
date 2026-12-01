@@ -4,6 +4,27 @@
 #import <objc/message.h>
 #import <notify.h>
 #import <math.h>
+#import <sys/sysctl.h>
+#import <sys/resource.h>
+#import <mach/mach_time.h>
+#import <IOKit/IOKitLib.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
+
+// iOS SDK 没有公开 libproc.h，但这些符号都在 libSystem 里，按签名自行声明。
+// .xm 走 ObjC++，必须用 extern "C" 否则会被按 C++ 规则改编成 _Z13proc_listpids...
+extern "C" {
+int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize);
+int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
+int proc_name(int pid, void *buffer, uint32_t buffersize);
+}
+
+#ifndef PROC_ALL_PIDS
+#define PROC_ALL_PIDS 1
+#endif
+#ifndef RUSAGE_INFO_V4
+#define RUSAGE_INFO_V4 4
+#endif
 
 // BatteryCycleTime 0.2.1
 // SpringBoard 侧负责采样与累计；Preferences 侧只负责读取与展示。
@@ -29,13 +50,16 @@ static const NSTimeInterval BCRestartGap    = 600.0;  // 进程重启后允许�
 static BOOL gReady = NO;
 static NSMutableDictionary *gState = nil;
 static int gScreenOn = -1;                 // 1 亮屏 / 0 熄屏 / -1 未知
-static NSString *gLastApp = nil;           // 上一次结算时最前台的应用 bundle id
+static NSArray<NSString *> *gLastApps = nil; // 上一次结算时的前台应用（分屏时可能多个）
 static NSString *gFrontProbe = @"none";    // 前台应用是通过哪条路探测到的（排障用）
 static NSString *gScreenSource = @"none";
 static BOOL gCharging = NO;
 static BOOL gSawFull = NO;
 static BOOL gDirty = NO;
 static NSTimeInterval gLastFlush = 0;
+static NSDate *gLastSampleDate = nil;      // 上一次采样时刻，用于电量积分
+static NSMutableDictionary *gProcBase = nil; // pid -> 该进程上次采到的 CPU 秒数
+static NSUInteger gProcTick = 0;
 static dispatch_source_t gTimer = NULL;
 static int gDisplayCheckToken = 0;
 static int gDisplayDispatchToken = 0;
@@ -124,6 +148,7 @@ static NSString *BCBundleIDOf(id app) {
 }
 
 // 前台应用：多条路依次尝试，每条都记下来源，方便真机上判断哪条可用。
+// 单值路径放在前面兜底；scene 路径单独再走一遍，用来补齐分屏 / 台前调度下的第二个应用。
 static id BCFrontmostApp(void) {
     // 1) SpringBoard 自己的私有接口，内部走 SBSceneManagerCoordinator，最贴近“用户正在看的界面”
     UIApplication *springboard = UIApplication.sharedApplication;
@@ -197,6 +222,80 @@ static id BCFrontmostApp(void) {
     return nil;
 }
 
+// scene 路径：分屏、台前调度下会有多个前台 scene，逐个数出它们各自的应用。
+static NSArray<NSString *> *BCForegroundAppIDsFromScenes(void) {
+    Class cls = NSClassFromString(@"SBMainDisplaySceneManager");
+    if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
+    id manager = ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
+    NSArray *scenes = nil;
+    for (NSString *name in @[@"_allForegroundScenes", @"foregroundScenes", @"_foregroundScenes"]) {
+        SEL sel = NSSelectorFromString(name);
+        if ([manager respondsToSelector:sel]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(manager, sel);
+            if ([v isKindOfClass:[NSArray class]] && [v count]) { scenes = v; break; }
+        }
+    }
+    if (!scenes.count) return nil;
+
+    NSMutableArray *bids = [NSMutableArray array];
+    for (id scene in scenes) {
+        NSString *bid = nil;
+        // SBSceneSettings.applicationBundleIdentifier
+        for (NSString *name in @[@"settings", @"_sceneSettings"]) {
+            SEL sel = NSSelectorFromString(name);
+            if ([scene respondsToSelector:sel]) {
+                id settings = ((id (*)(id, SEL))objc_msgSend)(scene, sel);
+                for (NSString *key in @[@"applicationBundleIdentifier", @"applicationIdentifier"]) {
+                    SEL keySel = NSSelectorFromString(key);
+                    if ([settings respondsToSelector:keySel]) {
+                        id v = ((id (*)(id, SEL))objc_msgSend)(settings, keySel);
+                        if ([v isKindOfClass:[NSString class]] && [v length]) { bid = v; break; }
+                    }
+                }
+            }
+            if (bid.length) break;
+        }
+        // SBSceneHandle.application.bundleIdentifier
+        if (!bid.length) {
+            SEL handleSel = @selector(_applicationSceneHandle);
+            if ([scene respondsToSelector:handleSel]) {
+                id handle = ((id (*)(id, SEL))objc_msgSend)(scene, handleSel);
+                SEL appSel = @selector(application);
+                if ([handle respondsToSelector:appSel]) {
+                    id app = ((id (*)(id, SEL))objc_msgSend)(handle, appSel);
+                    bid = BCBundleIDOf(app);
+                }
+            }
+        }
+        if (bid.length && ![bid isEqualToString:@"com.apple.springboard"] &&
+            ![bids containsObject:bid]) {
+            [bids addObject:bid];
+        }
+    }
+    return bids.count ? bids : nil;
+}
+
+// 汇总本次采样里所有正在前台被使用的应用。分屏时返回两个，普通情况返回一个。
+static NSArray<NSString *> *BCFrontmostApps(void) {
+    NSMutableArray *bids = [NSMutableArray array];
+
+    // scene 列表优先，它是唯一能同时给出多个前台应用的路子
+    NSArray *fromScenes = BCForegroundAppIDsFromScenes();
+    if (fromScenes.count) {
+        [bids addObjectsFromArray:fromScenes];
+        gFrontProbe = fromScenes.count > 1 ? @"scenes/multi" : @"scenes";
+    }
+
+    NSString *single = BCBundleIDOf(BCFrontmostApp());
+    if (single.length && ![single isEqualToString:@"com.apple.springboard"] &&
+        ![bids containsObject:single]) {
+        [bids addObject:single];
+    }
+
+    if (!bids.count) gFrontProbe = @"none";
+    return bids;
+}
+
 static NSString *BCDisplayNameOf(id app) {
     if (!app) return nil;
     for (NSString *name in @[@"displayName", @"applicationName"]) {
@@ -234,6 +333,9 @@ static void BCAddAppTime(NSString *bid, NSTimeInterval delta) {
 
 #pragma mark - 记账
 
+static NSInteger BCBatteryPercent(void);
+static BOOL BCIsCharging(UIDeviceBatteryState state);
+
 // 把「上次结算点 -> now」这段时间记到当前屏幕状态对应的桶里。
 // 屏幕状态未知（gScreenOn < 0）时不记账，只推进结算点。
 static void BCAdvanceTo(NSDate *now) {
@@ -246,7 +348,11 @@ static void BCAdvanceTo(NSDate *now) {
     if (delta > 0 && BCFlag(@"active") && gScreenOn >= 0) {
         NSString *bucket = (gScreenOn == 1) ? @"screenOnSeconds" : @"screenOffSeconds";
         gState[bucket] = @(BCNumber(bucket) + delta);
-        if (gScreenOn == 1) BCAddAppTime(gLastApp, delta);   // 亮屏时间同时归属到最前台应用
+        // 亮屏时间按当时同时在前台的应用平分：分屏时两个应用各记一半，合计不会超过亮屏。
+        if (gScreenOn == 1 && gLastApps.count) {
+            double share = delta / (double)gLastApps.count;
+            for (NSString *bid in gLastApps) BCAddAppTime(bid, share);
+        }
         gDirty = YES;
     }
     gState[@"lastTick"] = now;
@@ -258,8 +364,13 @@ static void BCStartCycle(NSDate *now) {
     [gState removeObjectForKey:@"cycleEnd"];
     gState[@"screenOnSeconds"] = @0;
     gState[@"screenOffSeconds"] = @0;
+    gState[@"cycleMah"] = @0;
+    gState[@"cycleStartPercent"] = @(BCBatteryPercent());
     [gState removeObjectForKey:@"appUsage"];
     [gState removeObjectForKey:@"appNames"];
+    [gState removeObjectForKey:@"procUsage"];
+    [gState removeObjectForKey:@"procNames"];
+    [gProcBase removeAllObjects];
     gState[@"lastTick"] = now;
     gState[@"lastTickScreenOn"] = @(gScreenOn == 1);
     gState[@"waitingForUnplug"] = @NO;
@@ -337,6 +448,138 @@ static BOOL BCIsCharging(UIDeviceBatteryState state) {
     return state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull;
 }
 
+// 电源信息：瞬时电流（mA，放电为负）与电池满充容量（mAh）。取不到返回 -1。
+// 先读 AppleSmartBattery 的原始属性（越狱环境 SpringBoard 有权限），拿不到再退回 IOPowerSources。
+static NSDictionary *BCPowerSourceInfo(void) {
+    double current = -1, capacity = -1;
+
+    io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault,
+                                                   IOServiceMatching("AppleSmartBattery"));
+    if (svc) {
+        CFTypeRef v = IORegistryEntryCreateCFProperty(svc, CFSTR("Amperage"),
+                                                      kCFAllocatorDefault, 0);
+        if (v) {
+            if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+                int x = 0;
+                if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &x)) current = x;
+            }
+            CFRelease(v);
+        }
+        v = IORegistryEntryCreateCFProperty(svc, CFSTR("AppleRawMaxCapacity"),
+                                            kCFAllocatorDefault, 0);
+        if (v) {
+            if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+                int x = 0;
+                if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &x)) capacity = x;
+            }
+            CFRelease(v);
+        }
+        IOObjectRelease(svc);
+    }
+
+    if (current < 0 || capacity < 100) {
+        CFTypeRef blob = IOPSCopyPowerSourcesInfo();
+        if (blob) {
+            CFArrayRef list = IOPSCopyPowerSourcesList(blob);
+            if (list && CFArrayGetCount(list) > 0) {
+                CFDictionaryRef desc = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, 0));
+                if (desc) {
+                    CFNumberRef num = (CFNumberRef)CFDictionaryGetValue(desc, CFSTR(kIOPSCurrentKey));
+                    if (num && current < 0) {
+                        int x = 0;
+                        if (CFNumberGetValue(num, kCFNumberIntType, &x)) current = x;
+                    }
+                    num = (CFNumberRef)CFDictionaryGetValue(desc, CFSTR(kIOPSMaxCapacityKey));
+                    if (num && capacity < 100) {
+                        int x = 0;
+                        if (CFNumberGetValue(num, kCFNumberIntType, &x)) capacity = x;
+                    }
+                }
+            }
+            if (list) CFRelease(list);
+            CFRelease(blob);
+        }
+    }
+
+    if (current < 0 && capacity < 0) return nil;
+    return @{@"current": @(current), @"capacity": @(capacity)};
+}
+
+#pragma mark - 进程
+
+// 进程累计 CPU 时间（秒）。proc_pid_rusage 返回的是 mach 绝对时间，需要按 timebase 折算。
+static double BCCPUTimeOfPid(pid_t pid, mach_timebase_info_data_t tb) {
+    struct rusage_info_v4 ri;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ri) == 0) {
+        uint64_t ticks = ri.ri_user_time + ri.ri_system_time;
+        double scale = (double)tb.numer / (double)(tb.denom ? tb.denom : 1);
+        return (double)ticks * scale / 1e9;
+    }
+    struct rusage_info_v2 r2;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&r2) == 0) {
+        uint64_t ticks = r2.ri_user_time + r2.ri_system_time;
+        double scale = (double)tb.numer / (double)(tb.denom ? tb.denom : 1);
+        return (double)ticks * scale / 1e9;
+    }
+    return -1;
+}
+
+// 遍历全部进程，把每个进程自上次采样以来消耗的 CPU 时间累加进本轮。
+// 这条就是 cocoatop 用的路子：proc_listpids + proc_pid_rusage，不需要 root 也能读自己权限内的进程。
+static void BCSampleProcesses(void) {
+    if (!gState || !BCFlag(@"active")) return;
+    if (!gProcBase) gProcBase = [NSMutableDictionary dictionary];
+
+    static mach_timebase_info_data_t tb;
+    if (tb.denom == 0) mach_timebase_info(&tb);
+
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+    if (bytes <= 0) return;
+    int total = bytes / (int)sizeof(pid_t) + 32;
+    pid_t *pids = (pid_t *)calloc((size_t)total, sizeof(pid_t));
+    if (!pids) return;
+    int n = proc_listpids(PROC_ALL_PIDS, 0, pids, total * (int)sizeof(pid_t));
+    n = n > 0 ? n / (int)sizeof(pid_t) : 0;
+
+    NSMutableDictionary *usage = gState[@"procUsage"];
+    if (![usage isKindOfClass:[NSMutableDictionary class]]) {
+        usage = [NSMutableDictionary dictionary];
+        gState[@"procUsage"] = usage;
+    }
+    NSMutableDictionary *names = gState[@"procNames"];
+    if (![names isKindOfClass:[NSMutableDictionary class]]) {
+        names = [NSMutableDictionary dictionary];
+        gState[@"procNames"] = names;
+    }
+
+    for (int i = 0; i < n; i++) {
+        pid_t pid = pids[i];
+        if (pid <= 0) continue;
+        double cpu = BCCPUTimeOfPid(pid, tb);
+        if (cpu < 0) continue;
+
+        NSNumber *key = @(pid);
+        NSNumber *prev = gProcBase[key];
+        if (!prev) { gProcBase[key] = @(cpu); continue; }   // 第一次见到只记基线
+        double delta = cpu - [prev doubleValue];
+        gProcBase[key] = @(cpu);
+        if (delta <= 0.02) continue;                        // pid 复用或没活动
+
+        NSString *k = key.stringValue;
+        usage[k] = @([usage[k] doubleValue] + delta);
+        if (![names[k] isKindOfClass:[NSString class]]) {
+            char buf[128] = {0};
+            if (proc_name(pid, buf, sizeof(buf)) > 0 && buf[0]) {
+                names[k] = [NSString stringWithUTF8String:buf];
+            } else {
+                names[k] = [NSString stringWithFormat:@"pid %d", pid];
+            }
+        }
+    }
+    free(pids);
+    gDirty = YES;
+}
+
 #pragma mark - 采样
 
 static void BCSample(void) {
@@ -376,15 +619,34 @@ static void BCSample(void) {
     // 3) 剩余时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
-    // 4) 记录本时刻最前台应用，下一段亮屏时间记到它头上
-    id front = BCFrontmostApp();
-    NSString *frontID = BCBundleIDOf(front);
-    if (![frontID isEqualToString:gLastApp]) {
-        gLastApp = frontID;
-        gState[@"frontApp"] = frontID ?: @"";
+    // 4) 本轮放电量：按瞬时电流积分。放电时 Current 为负值。
+    NSDictionary *ps = BCPowerSourceInfo();
+    if (ps) {
+        double capacity = [ps[@"capacity"] doubleValue];
+        if (capacity > 100) gState[@"batteryCapacityMah"] = @(capacity);
+        double current = [ps[@"current"] doubleValue];
+        if (BCFlag(@"active") && !charging && current < 0 && gLastSampleDate) {
+            NSTimeInterval dt = [now timeIntervalSinceDate:gLastSampleDate];
+            if (dt > 0 && dt < 60) {
+                gState[@"cycleMah"] = @(BCNumber(@"cycleMah") + fabs(current) * dt / 3600.0);
+                gDirty = YES;
+            }
+        }
+    }
+    gLastSampleDate = now;
+
+    // 5) 记录本时刻所有前台应用，下一段亮屏时间平分给它们（分屏时会有两个）
+    NSArray<NSString *> *frontIDs = BCFrontmostApps();
+    if (![frontIDs isEqualToArray:gLastApps ?: @[]]) {
+        gLastApps = frontIDs;
+        gState[@"frontApps"] = frontIDs ?: @[];
+        gState[@"frontApp"] = frontIDs.firstObject ?: @"";
         gDirty = YES;
     }
     gState[@"frontProbe"] = gFrontProbe ?: @"none";
+
+    // 6) 进程明细：每两次采样（10 秒）扫一遍，避免主线程被几百次 rusage 拖住
+    if ((gProcTick++ % 2) == 0) BCSampleProcesses();
 
     gState[@"lastCharging"] = @(charging);
     gState[@"lastBatteryPercent"] = @(percent);
@@ -457,7 +719,8 @@ static void BCStartTracker(void) {
             if (!app) app = note.object;
             NSString *bid = BCBundleIDOf(app);
             if (bid.length && ![bid isEqualToString:@"com.apple.springboard"]) {
-                gLastApp = bid;
+                gLastApps = @[bid];
+                gState[@"frontApps"] = gLastApps;
                 gState[@"frontApp"] = bid;
                 gState[@"frontProbe"] = @"notification";
                 gDirty = YES;
@@ -481,7 +744,8 @@ static void BCStartTracker(void) {
     gTimer = timer;
     dispatch_resume(gTimer);
 
-    gLastApp = BCBundleIDOf(BCFrontmostApp());
+    gLastApps = BCFrontmostApps();
+    gLastSampleDate = [NSDate date];
     BCSample();
     BCSaveState(YES);
 }

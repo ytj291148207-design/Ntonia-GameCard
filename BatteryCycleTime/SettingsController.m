@@ -278,6 +278,182 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 
 #pragma mark - 设置页
 
+static NSString *BCClock(double value) {
+    NSInteger seconds = MAX(0, (NSInteger)value);
+    return [NSString stringWithFormat:@"%ld:%02ld:%02ld",
+            (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
+}
+
+#pragma mark - 进程明细页
+
+// 「其他进程」点进去看到的页面：按本轮累计 CPU 时间列出所有进程。
+// 数据由 SpringBoard 侧用 proc_listpids + proc_pid_rusage 采集（cocoatop 用的也是这套）。
+@interface BCProcessController : PSListController
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic,strong) NSArray<NSDictionary *> *rows;
+@property(nonatomic) NSUInteger rowCount;
+@end
+
+static const NSInteger BCTagProcName  = 9301;
+static const NSInteger BCTagProcValue = 9302;
+static const NSInteger BCTagProcSub   = 9303;
+
+@implementation BCProcessController
+
+- (void)loadRows {
+    NSDictionary *d = BCReadState();
+    NSDictionary *usage = d[@"procUsage"];
+    NSDictionary *names = d[@"procNames"];
+    if (![usage isKindOfClass:NSDictionary.class] || !usage.count) {
+        self.rows = @[];
+        return;
+    }
+    if (![names isKindOfClass:NSDictionary.class]) names = @{};
+
+    NSArray *keys = [usage keysSortedByValueUsingSelector:@selector(compare:)];
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSInteger i = (NSInteger)keys.count - 1; i >= 0 && list.count < 200; i--) {
+        NSString *k = keys[(NSUInteger)i];
+        double sec = [usage[k] doubleValue];
+        if (sec < 0.5) continue;
+        NSString *name = [names[k] isKindOfClass:NSString.class] ? names[k] : nil;
+        [list addObject:@{@"pid": k, @"name": name.length ? name : [@"pid " stringByAppendingString:k], @"sec": @(sec)}];
+    }
+    self.rows = list;
+}
+
+- (NSArray *)specifiers {
+    if (_specifiers) return _specifiers;
+    [self loadRows];
+
+    NSMutableArray *items = [NSMutableArray array];
+    PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程"];
+    [group setProperty:@"统计的是各进程在本轮内累计消耗的 CPU 时间（用户态 + 内核态），"
+                      @"与上一页「其他进程」的亮屏时长口径不同，用来看后台究竟是谁在跑。"
+                forKey:@"footerText"];
+    [items addObject:group];
+
+    if (!self.rows.count) {
+        PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有进程记录"
+                                                            target:self set:NULL get:NULL
+                                                            detail:Nil cell:PSStaticTextCell edit:Nil];
+        [empty setProperty:@84 forKey:@"height"];
+        [items addObject:empty];
+    } else {
+        for (NSDictionary *row in self.rows) {
+            PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[@"name"]
+                                                               target:self set:NULL get:NULL
+                                                               detail:Nil cell:PSStaticTextCell edit:Nil];
+            [spec setProperty:[@"proc:" stringByAppendingString:row[@"pid"]] forKey:@"BatteryCycleKey"];
+            [spec setProperty:@52 forKey:@"height"];
+            [items addObject:spec];
+        }
+    }
+    _specifiers = [items copy];
+    return _specifiers;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"进程明细";
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self.timer invalidate];
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+                                                selector:@selector(tick) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [self.timer invalidate];
+    self.timer = nil;
+}
+
+- (void)tick {
+    [self loadRows];
+    if (self.rows.count != self.rowCount) {
+        self.rowCount = self.rows.count;
+        _specifiers = nil;
+        [self reloadSpecifiers];
+    }
+    for (UITableViewCell *cell in self.table.visibleCells) {
+        NSIndexPath *ip = [self.table indexPathForCell:cell];
+        if (ip) [self configureCell:cell atIndexPath:ip];
+    }
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSNumber *height = [spec propertyForKey:@"height"];
+    if ([height isKindOfClass:NSNumber.class] && height.doubleValue > 0) return height.doubleValue;
+    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self configureCell:cell atIndexPath:indexPath];
+}
+
+- (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    if (![key hasPrefix:@"proc:"]) return;
+    NSString *pid = [key substringFromIndex:5];
+
+    NSDictionary *row = nil;
+    for (NSDictionary *r in self.rows) {
+        if ([r[@"pid"] isEqualToString:pid]) { row = r; break; }
+    }
+
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
+    UIView *content = cell.contentView;
+    CGFloat W = content.bounds.size.width;
+    CGFloat H = content.bounds.size.height;
+
+    UILabel *name = [content viewWithTag:BCTagProcName];
+    if (!name) {
+        name = [UILabel new];
+        name.tag = BCTagProcName;
+        name.font = [UIFont systemFontOfSize:15];
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
+        [content addSubview:name];
+    }
+    name.text = row[@"name"];
+    name.textColor = [UIColor labelColor];
+
+    UILabel *value = [content viewWithTag:BCTagProcValue];
+    if (!value) {
+        value = [UILabel new];
+        value.tag = BCTagProcValue;
+        value.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        [content addSubview:value];
+    }
+    value.text = row ? BCClock([row[@"sec"] doubleValue]) : @"—";
+    value.textColor = [UIColor labelColor];
+    [value sizeToFit];
+    value.frame = CGRectMake(W - 32 - value.frame.size.width, (H - 18) / 2.0, value.frame.size.width, 18);
+
+    UILabel *sub = [content viewWithTag:BCTagProcSub];
+    if (!sub) {
+        sub = [UILabel new];
+        sub.tag = BCTagProcSub;
+        sub.font = [UIFont systemFontOfSize:12];
+        sub.textColor = [UIColor secondaryLabelColor];
+        [content addSubview:sub];
+    }
+    sub.text = [@"PID " stringByAppendingString:pid];
+    sub.frame = CGRectMake(32, H / 2.0 + 2, MAX(60, value.frame.origin.x - 32 - 8), 15);
+
+    name.frame = CGRectMake(32, H / 2.0 - 19, MAX(60, value.frame.origin.x - 32 - 8), 18);
+}
+
+@end
+
+#pragma mark - 设置页
+
 static const NSInteger BCTagIcon  = 9101;
 static const NSInteger BCTagTitle = 9102;
 static const NSInteger BCTagValue = 9103;
@@ -324,7 +500,7 @@ static const NSInteger BCTagAppFill  = 9205;
 
     [self buildAppRows];
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
-    NSString *footer = @"点按任意一行，可在使用时间和耗电百分比之间切换。";
+    NSString *footer = @"点按应用行，在使用时间与耗电（百分比 / mAh）之间切换；点「其他进程」可查看各进程的 CPU 时间。";
     BOOL onlyOther = self.appRows.count == 1 &&
                      [self.appRows.firstObject[@"bid"] isEqualToString:@"__other__"];
     if (onlyOther) {
@@ -448,9 +624,7 @@ static const NSInteger BCTagAppFill  = 9205;
 
 // 主数值只显示 时:分:秒，不再附带秒数后缀
 - (NSString *)clock:(double)value {
-    NSInteger seconds = MAX(0, (NSInteger)value);
-    return [NSString stringWithFormat:@"%ld:%02ld:%02ld",
-            (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
+    return BCClock(value);
 }
 
 - (NSString *)stringForDate:(NSDate *)date {
@@ -464,15 +638,34 @@ static const NSInteger BCTagAppFill  = 9205;
 
 // 与 refreshValues 一致的外推口径：只在心跳新鲜时补最近一小段。
 - (double)liveScreenOn:(NSDictionary *)d {
-    double on = [d[@"screenOnSeconds"] doubleValue];
+    double on = [d[@"screenOnSeconds"] doubleValue] + [self liveDelta:d];
+    return on;
+}
+
+// 「上一次采样到现在」这一小段秒数，用来让界面每秒都往前走。
+// 只在心跳新鲜、屏幕亮着、距上次采样不到 6 秒时补，避免把异常缺口算进来。
+- (double)liveDelta:(NSDictionary *)d {
     NSDate *lastTick = [d[@"lastTick"] isKindOfClass:NSDate.class] ? d[@"lastTick"] : nil;
     NSDate *heartbeat = [d[@"lastHeartbeat"] isKindOfClass:NSDate.class] ? d[@"lastHeartbeat"] : nil;
     NSTimeInterval age = heartbeat ? [NSDate.date timeIntervalSinceDate:heartbeat] : CGFLOAT_MAX;
-    if ([d[@"active"] boolValue] && age >= 0 && age < 120 && lastTick) {
-        double delta = MAX(0, [NSDate.date timeIntervalSinceDate:lastTick]);
-        if (delta < 6.0 && [d[@"lastTickScreenOn"] boolValue]) on += delta;
+    if (![d[@"active"] boolValue] || age < 0 || age >= 120 || !lastTick) return 0;
+    double delta = MAX(0, [NSDate.date timeIntervalSinceDate:lastTick]);
+    if (delta >= 6.0 || ![d[@"lastTickScreenOn"] boolValue]) return 0;
+    return delta;
+}
+
+// 本轮累计放电量（mAh）。优先用 SpringBoard 按电流积分出来的值；
+// 拿不到（或不足 5mAh）时退回「电量差 × 电池容量」的粗算。都拿不到返回 0，界面显示 —。
+- (double)totalDischargeMah:(NSDictionary *)d {
+    double mah = [d[@"cycleMah"] doubleValue];
+    if (mah >= 5) return mah;
+    double capacity = [d[@"batteryCapacityMah"] doubleValue];
+    double start = [d[@"cycleStartPercent"] doubleValue];
+    double current = [d[@"lastBatteryPercent"] doubleValue];
+    if (capacity > 100 && start > 0 && current > 0 && start > current) {
+        return (start - current) / 100.0 * capacity;
     }
-    return on;
+    return 0;
 }
 
 - (void)buildAppRows {
@@ -481,10 +674,6 @@ static const NSInteger BCTagAppFill  = 9205;
     NSDictionary *usage = d[@"appUsage"];
     NSDictionary *names = d[@"appNames"];
     if (![usage isKindOfClass:NSDictionary.class]) usage = @{};
-    if (on <= 30) {
-        self.appRows = @[];
-        return;
-    }
 
     NSArray *sorted = [usage keysSortedByValueUsingSelector:@selector(compare:)];
     NSMutableArray *picked = [NSMutableArray array];
@@ -494,10 +683,21 @@ static const NSInteger BCTagAppFill  = 9205;
     }
 
     NSDictionary *power = self.powerMap;
+    double totalMah = [self totalDischargeMah:d];
+    // 当前前台应用（分屏时可能两个）也要把这一小段补上，列表才会每秒跳动
+    NSArray *frontApps = [d[@"frontApps"] isKindOfClass:NSArray.class] ? d[@"frontApps"] : nil;
+    if (!frontApps.count) {
+        NSString *single = [d[@"frontApp"] isKindOfClass:NSString.class] ? d[@"frontApp"] : nil;
+        if (single.length) frontApps = @[single];
+    }
+    double liveDelta = [self liveDelta:d];
+    double liveShare = frontApps.count ? liveDelta / (double)frontApps.count : 0;
+
     NSMutableArray *rows = [NSMutableArray array];
     double sum = 0, appPower = 0;
     for (NSString *bid in picked) {
         double sec = [usage[bid] doubleValue];
+        if (liveShare > 0 && [frontApps containsObject:bid]) sec += liveShare;
         sum += sec;
         double pct = [power[bid] isKindOfClass:NSNumber.class] ? [power[bid] doubleValue] : -1;
         if (pct >= 0) appPower += pct;
@@ -506,17 +706,20 @@ static const NSInteger BCTagAppFill  = 9205;
                           @"name": name.length ? name : bid,
                           @"sec": @(sec),
                           @"frac": @(on > 0 ? MIN(1.0, sec / on) : 0),
-                          @"power": @(pct)}];
+                          @"power": @(pct),
+                          @"mah": @(pct >= 0 ? pct * totalMah : -1)}];
     }
 
     double other = MAX(0.0, on - sum);
-    // 一个应用都没识别出来时也给出「其他进程」，至少能看出亮屏时间在走
-    if (other >= 30 || rows.count == 0) {
+    // 「其他进程」始终保留：它既是差额的落点，也是进入进程明细页的入口
+    {
+        double otherPct = power ? MAX(0.0, 1.0 - appPower) : -1;
         [rows addObject:@{@"bid": @"__other__",
                           @"name": @"其他进程",
                           @"sec": @(other),
                           @"frac": @(on > 0 ? MIN(1.0, other / on) : 0),
-                          @"power": @(power ? MAX(0.0, 1.0 - appPower) : -1),
+                          @"power": @(otherPct),
+                          @"mah": @(otherPct >= 0 ? otherPct * totalMah : -1),
                           @"other": @YES}];
     }
     self.appRows = rows;
@@ -642,6 +845,18 @@ static const NSInteger BCTagAppFill  = 9205;
     if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
 
     UIView *content = cell.contentView;
+    // PSStaticTextCell 在偏好设置框架里默认不可选中，didSelect 走不到，
+    // 所以这里直接挂手势，点一下就切换，不依赖表格的选中机制。
+    BOOL hasTap = NO;
+    for (UIGestureRecognizer *g in content.gestureRecognizers) {
+        if ([g isKindOfClass:[UITapGestureRecognizer class]]) { hasTap = YES; break; }
+    }
+    if (!hasTap) {
+        UITapGestureRecognizer *tap =
+            [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAppTap:)];
+        [content addGestureRecognizer:tap];
+        content.userInteractionEnabled = YES;
+    }
     CGFloat W = content.bounds.size.width;
     CGFloat H = content.bounds.size.height;
     CGFloat right = W - 32;
@@ -693,7 +908,16 @@ static const NSInteger BCTagAppFill  = 9205;
     double pct = [row[@"power"] isKindOfClass:NSNumber.class] ? [row[@"power"] doubleValue] : -1;
     NSString *text;
     if (self.powerMode) {
-        text = pct >= 0 ? [NSString stringWithFormat:@"%ld%%", (long)lround(pct * 100)] : @"—";
+        if (pct >= 0) {
+            double mah = [row[@"mah"] isKindOfClass:NSNumber.class] ? [row[@"mah"] doubleValue] : -1;
+            if (mah >= 0.5) {
+                text = [NSString stringWithFormat:@"%.0f%% · %.0fmAh", pct * 100.0, mah];
+            } else {
+                text = [NSString stringWithFormat:@"%.0f%%", pct * 100.0];
+            }
+        } else {
+            text = @"—";
+        }
     } else {
         text = row ? [self clock:[row[@"sec"] doubleValue]] : @"—";
     }
@@ -741,15 +965,39 @@ static const NSInteger BCTagAppFill  = 9205;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
-    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    // 点击由 contentView 上的手势处理（PSStaticTextCell 默认不响应选中），这里只负责取消高亮。
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
+}
+
+- (void)handleAppTap:(UITapGestureRecognizer *)gesture {
+    UIView *view = gesture.view;
+    UITableViewCell *cell = [view.superview isKindOfClass:[UITableViewCell class]]
+                             ? (UITableViewCell *)view.superview : nil;
+    if (!cell) return;
+    NSIndexPath *ip = [self.table indexPathForCell:cell];
+    if (!ip) return;
+    PSSpecifier *spec = [self specifierAtIndexPath:ip];
+    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
     if (![key hasPrefix:@"app:"]) return;
 
+    // 按下反馈：静态文本行没有系统高亮，手动闪一下
+    cell.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.10];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        cell.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    });
+
+    NSString *bid = [key substringFromIndex:4];
+    if ([bid isEqualToString:@"__other__"]) {
+        BCProcessController *vc = [[BCProcessController alloc] init];
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
+
     self.powerMode = !self.powerMode;
-    for (UITableViewCell *cell in tableView.visibleCells) {
-        NSIndexPath *path = [tableView indexPathForCell:cell];
-        if (path) [self configureCell:cell atIndexPath:path];
+    for (UITableViewCell *c in self.table.visibleCells) {
+        NSIndexPath *path = [self.table indexPathForCell:c];
+        if (path) [self configureCell:c atIndexPath:path];
     }
 }
 
