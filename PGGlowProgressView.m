@@ -65,6 +65,8 @@ static NSString *const PGFluidShaderSource =
     "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
     "    float headX = clamp(progress * w, r, max(r, w - r));\n"
     "    float fillMask = 1.0f - smoothstep(headX - 0.9f, headX + 0.9f, p.x);\n"
+    "    fillMask *= step(0.0005f, progress);\n"
+    "    fillMask = max(fillMask, step(0.9995f, progress));\n"
     "    // Keep the whole played section in the user-selected hue; add flowing\n"
     "    // noise and two-speed light bands instead of fading into a grey rail.\n"
     "    float flow = pgFbm(float2(p.x * 0.010f - u.time * 0.55f, p.y * 0.08f + u.time * 0.30f));\n"
