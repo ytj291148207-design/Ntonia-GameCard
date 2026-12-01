@@ -1,8 +1,9 @@
 Package: com.minis.cclighttime
 Name: 自动锁定cc模块
-Version: 0.1.11
+Version: 0.1.18
 Architecture: iphoneos-arm64
-Description: Tap the Control Center module to choose the iOS Auto-Lock time (7 presets + custom seconds). Long press no longer expands. Icon comes from icon@3x.png (120x120), user-replaceable at /var/mobile/Library/CCLightTime/icon@3x.png.
+Description: 自定义多少时间锁屏控制中心模块
+Icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-PreferenceLoader/cclighttime-rootHide-fix/CCLightTime/art/package-icon-512.png
 Maintainer: Minis User
 Author: Minis
 Section: Control Center (Modules)

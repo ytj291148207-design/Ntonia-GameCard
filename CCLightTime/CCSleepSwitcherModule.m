@@ -11,11 +11,13 @@
 #import <dlfcn.h>
 
 // ---------------------------------------------------------------------------
-// 版本 0.1.11
-// 1. 模块 glyph 与 SettingsIcon 使用 CCSupport 文档建议的 @1x/@2x/@3x 尺寸资源。
-// 2. 单击路径增加点击、context、requestExpand 与 attached-window 诊断日志。
-// 3. 仍使用原生 Control Center 展开流程，不以模态弹窗代替大卡片。
+// 版本 0.1.12
+// 1. CC 模块 glyph 与 SettingsIcon 换成细线时钟加锁的图标，@1x/@2x/@3x 全尺寸重绘。
+// 2. 模块 glyph 改为方形画布，并加一层柔和阴影，浅色卡片上不再与背景同色。
+// 3. 展开面板重新配色：未选中档位有实体底色与描边，文字改用高对比标签色，
+//    应用中的禁用态也不再灰到看不见；"当前：x" 副标题提高对比度。
 // ---------------------------------------------------------------------------
+
 
 static const NSInteger kNeverTimeout = INT_MAX;
 static const NSInteger kTimeouts[] = {30, 60, 120, 180, 240, 300, -1};
@@ -269,6 +271,49 @@ static void STHaptic(void) {
 }
 
 // ---------------------------------------------------------------------------
+// MARK: - 面板配色
+// Control Center 的卡片是一层半透明模糊，systemFill 系列在上面几乎与背景同色。
+// 这里显式给出带明暗两种取值的实色，保证未选中档位也有可见的底色与描边。
+// ---------------------------------------------------------------------------
+
+static UIColor *STOptionFill(BOOL selected, BOOL disabled) {
+    if (selected) return UIColor.systemBlueColor;
+    CGFloat alpha = disabled ? 0.34 : 0.62;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return [UIColor colorWithWhite:1.0 alpha:(disabled ? 0.10 : 0.18)];
+        }
+        return [UIColor colorWithWhite:1.0 alpha:alpha];
+    }];
+}
+
+static UIColor *STOptionBorder(BOOL selected, BOOL disabled) {
+    if (selected) return UIColor.clearColor;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return [UIColor colorWithWhite:1.0 alpha:(disabled ? 0.16 : 0.28)];
+        }
+        return [UIColor colorWithWhite:0.0 alpha:(disabled ? 0.08 : 0.14)];
+    }];
+}
+
+static UIColor *STOptionTitle(BOOL selected, BOOL disabled) {
+    if (selected) return UIColor.whiteColor;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        BOOL dark = (traits.userInterfaceStyle == UIUserInterfaceStyleDark);
+        if (dark) return [UIColor colorWithWhite:1.0 alpha:(disabled ? 0.55 : 0.96)];
+        return [UIColor colorWithWhite:0.0 alpha:(disabled ? 0.42 : 0.88)];
+    }];
+}
+
+static UIColor *STSecondaryText(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        BOOL dark = (traits.userInterfaceStyle == UIUserInterfaceStyleDark);
+        return [UIColor colorWithWhite:(dark ? 1.0 : 0.0) alpha:(dark ? 0.78 : 0.68)];
+    }];
+}
+
+// ---------------------------------------------------------------------------
 // MARK: - 选择面板
 // ---------------------------------------------------------------------------
 
@@ -328,6 +373,11 @@ static void STHaptic(void) {
     UIImageView *tileGlyph = [[UIImageView alloc] initWithImage:STModuleIcon([NSBundle bundleForClass:self.class])];
     tileGlyph.contentMode = UIViewContentModeScaleAspectFit;
     tileGlyph.tintColor = UIColor.whiteColor;
+    // 浅色卡片上白色图形容易和背景糊在一起，补一层淡淡的投影拉开对比。
+    tileGlyph.layer.shadowColor = UIColor.blackColor.CGColor;
+    tileGlyph.layer.shadowOpacity = 0.45;
+    tileGlyph.layer.shadowRadius = 1.6;
+    tileGlyph.layer.shadowOffset = CGSizeMake(0, 0.5);
     tileGlyph.userInteractionEnabled = NO;
     tileGlyph.translatesAutoresizingMaskIntoConstraints = NO;
     [tileButton addSubview:tileGlyph];
@@ -339,8 +389,8 @@ static void STHaptic(void) {
         [tileButton.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [tileGlyph.centerXAnchor constraintEqualToAnchor:tileButton.centerXAnchor],
         [tileGlyph.centerYAnchor constraintEqualToAnchor:tileButton.centerYAnchor],
-        [tileGlyph.widthAnchor constraintEqualToConstant:35],
-        [tileGlyph.heightAnchor constraintEqualToConstant:48]
+        [tileGlyph.widthAnchor constraintEqualToConstant:33],
+        [tileGlyph.heightAnchor constraintEqualToConstant:33]
     ]];
 
     UIView *pickerPanel = [UIView new];
@@ -365,8 +415,8 @@ static void STHaptic(void) {
     title.textColor = UIColor.labelColor;
 
     _currentLabel = [UILabel new];
-    _currentLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
-    _currentLabel.textColor = UIColor.secondaryLabelColor;
+    _currentLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    _currentLabel.textColor = STSecondaryText();
 
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[title, _currentLabel]];
     header.axis = UILayoutConstraintAxisVertical;
@@ -377,9 +427,13 @@ static void STHaptic(void) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         button.tag = (NSInteger)index;
         [button setTitle:kTimeoutLabels[index] forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+        button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         button.layer.cornerRadius = 12;
         button.layer.masksToBounds = YES;
+        button.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+        button.backgroundColor = STOptionFill(NO, NO);
+        button.layer.borderColor = STOptionBorder(NO, NO).CGColor;
+        [button setTitleColor:STOptionTitle(NO, NO) forState:UIControlStateNormal];
         [button addTarget:self action:@selector(optionTapped:) forControlEvents:UIControlEventTouchUpInside];
         [button.heightAnchor constraintEqualToConstant:52].active = YES;
         [_optionButtons addObject:button];
@@ -401,9 +455,13 @@ static void STHaptic(void) {
 
     _customButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_customButton setTitle:@"自定义…" forState:UIControlStateNormal];
-    _customButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _customButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     _customButton.layer.cornerRadius = 12;
     _customButton.layer.masksToBounds = YES;
+    _customButton.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    _customButton.backgroundColor = STOptionFill(NO, NO);
+    _customButton.layer.borderColor = STOptionBorder(NO, NO).CGColor;
+    [_customButton setTitleColor:STOptionTitle(NO, NO) forState:UIControlStateNormal];
     [_customButton addTarget:self action:@selector(customTapped) forControlEvents:UIControlEventTouchUpInside];
     [_customButton.heightAnchor constraintEqualToConstant:52].active = YES;
 
@@ -451,12 +509,14 @@ static void STHaptic(void) {
 
 
 - (void)optionTapped:(UIButton *)button {
+    if (gSTIsApplying) return;
     if (button.tag < 0 || button.tag >= (NSInteger)kPresetCount) return;
     STHaptic();
     [self applyTimeout:kTimeouts[button.tag]];
 }
 
 - (void)customTapped {
+    if (gSTIsApplying) return;
     NSInteger current = STCurrentTimeout();
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自定义自动锁定时间"
                                                                   message:@"输入 30–3600 秒（可在设置 → 显示与亮度里核对结果）。"
@@ -533,18 +593,22 @@ static void STHaptic(void) {
 
     for (NSUInteger i = 0; i < _optionButtons.count; i++) {
         UIButton *button = _optionButtons[i];
-        button.enabled = !gSTIsApplying;
         BOOL selected = kTimeouts[i] == current;
-        UIColor *fill = selected ? UIColor.systemBlueColor : [UIColor tertiarySystemFillColor];
-        [button setTitleColor:selected ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
-        button.backgroundColor = fill;
+        BOOL disabled = gSTIsApplying;
+        button.enabled = !disabled;
+        button.backgroundColor = STOptionFill(selected, disabled);
+        button.layer.borderColor = STOptionBorder(selected, disabled).CGColor;
+        [button setTitleColor:STOptionTitle(selected, disabled) forState:UIControlStateNormal];
+        [button setTitleColor:STOptionTitle(selected, YES) forState:UIControlStateDisabled];
     }
 
     BOOL customSelected = (current >= 0 && !STIsPresetTimeout(current) && !gSTIsApplying);
     [_customButton setTitle:customSelected ? [NSString stringWithFormat:@"自定义：%@", STLongLabel(current)] : @"自定义…"
                   forState:UIControlStateNormal];
-    _customButton.backgroundColor = customSelected ? UIColor.systemBlueColor : [UIColor tertiarySystemFillColor];
-    [_customButton setTitleColor:customSelected ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
+    _customButton.backgroundColor = STOptionFill(customSelected, gSTIsApplying);
+    _customButton.layer.borderColor = STOptionBorder(customSelected, gSTIsApplying).CGColor;
+    [_customButton setTitleColor:STOptionTitle(customSelected, gSTIsApplying) forState:UIControlStateNormal];
+    [_customButton setTitleColor:STOptionTitle(customSelected, YES) forState:UIControlStateDisabled];
     _customButton.enabled = !gSTIsApplying;
 }
 

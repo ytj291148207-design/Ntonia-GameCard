@@ -4,11 +4,11 @@
 - 名称：**自动锁定cc模块**。
 - **单击**控制中心模块的独立紧凑态图标按钮 → 展开 CCUIContentModule 原生大卡片；不把首击交给 toggle 默认的选中/反选状态。
 - 时长：30秒、1、2、3、4、5分钟、永不，另有 **自定义…**（30–3600 秒任填）。实际设置仍由 ManagedConfiguration 的 `MCFeatureAutoLockTime` 写入并回读验证。
-- 磁贴使用 120×120 主图；模块列表使用由同一源图缩放生成的 80×80 别名。
+- 磁贴使用 35/70/105 方形 glyph；模块列表使用 29/58/87 的 SettingsIcon，均由同一 120×120 母版缩放。
 
 ## 图标（默认图 + 自定义路径）
 
-默认图已内置于 `Resources/icon@3x.png`（由你刚提供的透明钟表加锁图裁切缩放），同一图源用于 CC 磁贴和“设置 → 控制中心”模块列表。安装包内会为两个位置派生各自像素尺寸的图标：
+默认图以 120×120 透明「时钟+锁」母版为唯一图源，派生 CC 磁贴与“设置 → 控制中心”模块列表的各倍率图标。安装包内会为两个位置派生各自像素尺寸的图标：
 
 ```
 /Library/ControlCenter/Bundles/CCLightTimeModule.bundle/icon@3x.png
@@ -46,6 +46,25 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 版本
 
+- **0.1.17（RootHide `0.1.17+roothide.1`）**
+  - 新增 `/tmp/cclight.log` 加载探针：记录镜像加载、类注册、模块初始化、contentViewController、viewDidLoad 五个节点。
+- **0.1.16（RootHide `0.1.16+roothide.1`）**
+  - 链接改用 `-fixup_chains`，与 CI（Apple ld64）产物结构一致；0.1.15 用的是旧式 LC_DYLD_INFO 修复表，iOS 16 的 SpringBoard 加载 bundle 时可能直接拒绝。
+- **0.1.15（RootHide `0.1.15+roothide.1`）**
+  - RootHide 包的 `Architecture` 改回 `iphoneos-arm64e`，与 RootHide 的 dpkg 架构一致（0.1.13/0.1.14 标成 `iphoneos-arm64` 会被判为架构不匹配）。
+  - 二进制仍是 arm64 slice（Linux 的 ld64.lld 不支持 arm64e 输出），在 arm64e 设备上由 dyld 正常加载。
+- **0.1.14（RootHide `0.1.14+roothide.1`）**
+  - `control` 增加 `Icon:` 字段，指向仓库内 `art/package-icon-512.png` 直链，Sileo/Zebra 详情页显示插件图标。
+  - 版本：`control`/`Info.plist` 升到 0.1.14（CFBundleVersion 7）。
+- **0.1.13（RootHide `0.1.13+roothide.1`）**
+  - 包管理器详情页介绍改为「自定义多少时间锁屏控制中心模块」。
+  - 新增商店图标 `art/package-icon-512.png`（同时导出 `CydiaIcon.png`），由 `art/make-package-icon.py` 从同一母版生成；在 `control` 里加 `Icon: <图片直链>` 即可在 Sileo/Zebra 详情页显示。
+  - 版本：`control`/`Info.plist` 升到 0.1.13（CFBundleVersion 6）。
+- **0.1.12（RootHide `0.1.12+roothide.1`）**
+  - 图标：CC glyph 与 SettingsIcon 换成细线「时钟+锁」图形，@1x/@2x/@3x 全部按新图重绘；CC glyph 改为方形 35/70/105。
+  - 磁贴：白色 glyph 增加一层柔和投影，浅色卡片上不再和背景糊在一起。
+  - 面板：未选中档位改为可见的实色底 + 细描边（明暗两套取值），文字改用高对比标签色；应用中的禁用态也保持可读；「当前：x」副标题提升对比度。
+  - 版本：`control`/`Info.plist` 升到 0.1.12（CFBundleVersion 5）。
 - **0.1.11（RootHide `0.1.11+roothide.1` 诊断测试版）**
   - 结构：不再继承 `CCUIToggleModule`，改由自有 `CCUIContentModule` compact UIButton 接收短按，并通过 context request 原生展开。
   - 图标：CC glyph 35×48、70×96、105×144；SettingsIcon 和 Icon 提供 29、58、87 像素对应倍率。
@@ -57,8 +76,8 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 ```
 make package
 # RootHide 重打包（改架构与 dylib id）
-./roothide-repack.sh build/com.minis.cclighttime_0.1.11_iphoneos-arm64.deb build/CCLightTime_0.1.11-r1_RootHide.deb
-python3 ci/verify-package.py build/CCLightTime_0.1.11-r1_RootHide.deb
+./roothide-repack.sh build/com.minis.cclighttime_0.1.17_iphoneos-arm64.deb build/CCLightTime_0.1.17-r1_RootHide.deb
+python3 ci/verify-package.py build/CCLightTime_0.1.17-r1_RootHide.deb
 
 ```
 
@@ -70,4 +89,4 @@ python3 ci/verify-package.py build/CCLightTime_0.1.11-r1_RootHide.deb
 
 ## 验证范围
 
-0.1.11 尚未实机验证。请先确认安装时不会自动重启 SpringBoard；安装后 respring、移除旧 tile 并重新添加。确认 CC compact button 显示图标且短按出现 transition/request 日志，再测试自定义时长。若仍无响应，请提供安装管理器记录、SpringBoard 本次 `.ips` 及控制台中 `[CCLightTime]` 日志。
+0.1.17 尚未实机验证。请先确认安装时不会自动重启 SpringBoard；安装后 respring、移除旧 tile 并重新添加。确认 CC compact button 显示图标且短按出现 transition/request 日志，再测试自定义时长。若仍无响应，请提供安装管理器记录、SpringBoard 本次 `.ips` 及控制台中 `[CCLightTime]` 日志。
