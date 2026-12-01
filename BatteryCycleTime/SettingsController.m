@@ -324,8 +324,16 @@ static const NSInteger BCTagAppFill  = 9205;
 
     [self buildAppRows];
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
-    [appGroup setProperty:@"点按任意一行，可在使用时间和耗电百分比之间切换。"
-                   forKey:@"footerText"];
+    NSString *footer = @"点按任意一行，可在使用时间和耗电百分比之间切换。";
+    BOOL onlyOther = self.appRows.count == 1 &&
+                     [self.appRows.firstObject[@"bid"] isEqualToString:@"__other__"];
+    if (onlyOther) {
+        // 只识别到「其他进程」说明前台应用没取到，把探测路径写出来，方便定位
+        NSString *probe = BCReadState()[@"frontProbe"];
+        footer = [NSString stringWithFormat:@"暂未识别到前台应用（%@）。点按任意一行可切换显示。",
+                  [probe isKindOfClass:NSString.class] ? probe : @"none"];
+    }
+    [appGroup setProperty:footer forKey:@"footerText"];
     [items addObject:appGroup];
     if (self.appRows.count == 0) {
         PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有应用使用记录"
