@@ -49,7 +49,7 @@ static UIColor *PGNeonTrackCyan(void) {
     return [UIColor colorWithRed:0.125f green:0.839f blue:0.910f alpha:1.0f];   // #20D6E8
 }
 
-static const CGFloat PGNeonTrackHeight = 11.0;
+static const CGFloat PGNeonTrackHeight = 12.0;
 
 /// 自绘轨道。为什么不用 UISlider 的轨道图：系统会把 min track 图**平铺**，
 /// 一条轨道上会重复出现两三段渐变，接缝处像被切了一刀（真机截图里就是
@@ -88,19 +88,20 @@ static const CGFloat PGNeonTrackHeight = 11.0;
     if (!ctx) return;
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
 
-    // 1) 未播放段：一层很淡的白 + 顶部细高光，只描 0.5pt 的边，不做青色描边、
-    //    不做外发光 —— 之前的亮边让它看着像一根「空心胶囊」，反而显脏。
+    // 1) 未播放段：白 13% 底 + 纵向玻璃渐变 + 0.5pt 淡边。
+    //    之前是 5.5% 白，卡片背景被设成 #000000 时这条轨道在纯黑上等于隐形，
+    //    整根滑块看着像"断成两截"——这就是"怪怪的"的主因。
     CGContextSaveGState(ctx);
-    [[UIColor colorWithWhite:1.0 alpha:0.055] setFill];
+    [[UIColor colorWithWhite:1.0 alpha:0.13] setFill];
     [channel fill];
     CGContextRestoreGState(ctx);
 
     CGContextSaveGState(ctx);
     [channel addClip];
-    NSArray *glass = @[(id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor,
+    NSArray *glass = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
                        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-                       (id)[UIColor colorWithWhite:0.0 alpha:0.10].CGColor];
-    CGFloat glassLocs[3] = {0.0, 0.45, 1.0};
+                       (id)[UIColor colorWithWhite:0.0 alpha:0.12].CGColor];
+    CGFloat glassLocs[3] = {0.0, 0.46, 1.0};
     CGGradientRef glassGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)glass, glassLocs);
     CGContextDrawLinearGradient(ctx, glassGradient,
                                 CGPointMake(0.0, CGRectGetMinY(track)),
@@ -108,50 +109,56 @@ static const CGFloat PGNeonTrackHeight = 11.0;
     CGGradientRelease(glassGradient);
     CGContextRestoreGState(ctx);
 
-    [[UIColor colorWithWhite:1.0 alpha:0.11] setStroke];
+    [[UIColor colorWithWhite:1.0 alpha:0.20] setStroke];
     channel.lineWidth = 0.5;
     [channel stroke];
 
-    // 2) 已播放段：渐变按当前宽度铺满（蓝 → 亮蓝 → 青 → 冰蓝），端头被把手压住。
-    CGFloat lower = (CGFloat)slider.minimumValue;
-    CGFloat upper = (CGFloat)slider.maximumValue;
-    CGFloat span = upper - lower;
-    CGFloat progress = span > 0.0001f ? ((CGFloat)slider.value - lower) / span : 0.0f;
-    progress = MIN(1.0f, MAX(0.0f, progress));
-    CGFloat inset = 13.0;                      // 把手图 26pt，圆心可走 13 … width-13
-    CGFloat endX = inset + (width - inset * 2.0) * progress;
-    if (endX > trackHeight * 1.2) {
+    // 2) 已播放段：渐变一次铺满，末端严格停在把手的真实圆心上。
+    //    UISlider 的 thumb 圆心受 trackRect 内缩影响，自己按 (width - 26) 比例算会偏，
+    //    真机上就表现为"蓝色填充越过把手还多出一截"。
+    CGRect trackRect = [slider trackRectForBounds:slider.bounds];
+    CGRect thumbRect = [slider thumbRectForBounds:slider.bounds trackRect:trackRect value:slider.value];
+    CGRect thumbHere = [self convertRect:thumbRect fromView:slider];
+    CGFloat endX = MAX(0.0, MIN(width, CGRectGetMidX(thumbHere)));
+    if (endX > trackHeight * 0.9) {
         CGRect fillRect = CGRectMake(0.0, CGRectGetMinY(track), endX, trackHeight);
         UIBezierPath *fillPath = [UIBezierPath bezierPathWithRoundedRect:fillRect cornerRadius:radius];
 
         CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, CGSizeZero, 5.0,
-                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.45f].CGColor);
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.38f].CGColor);
         [PGNeonTrackBlue() setFill];
         [fillPath fill];
         CGContextRestoreGState(ctx);
 
         CGContextSaveGState(ctx);
         [fillPath addClip];
-        NSArray *hues = @[(id)PGNeonTrackBlue().CGColor,
+        // 末端压到冰蓝（不再接近纯白，之前整条发白、像被闪光灯打过）。
+        NSArray *hues = @[(id)[UIColor colorWithRed:0.043f green:0.275f blue:1.0f alpha:1.0f].CGColor,
                           (id)[UIColor colorWithRed:0.078f green:0.471f blue:1.0f alpha:1.0f].CGColor,
-                          (id)PGNeonTrackCyan().CGColor,
+                          (id)[UIColor colorWithRed:0.133f green:0.776f blue:0.933f alpha:1.0f].CGColor,
                           (id)[UIColor colorWithRed:0.498f green:0.914f blue:1.0f alpha:1.0f].CGColor];
-        CGFloat hueLocs[4] = {0.0, 0.45, 0.82, 1.0};
+        CGFloat hueLocs[4] = {0.0, 0.52, 0.90, 1.0};
         CGGradientRef hueGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)hues, hueLocs);
         CGContextDrawLinearGradient(ctx, hueGradient, CGPointMake(0.0, 0.0), CGPointMake(endX, 0.0), 0);
         CGGradientRelease(hueGradient);
 
-        NSArray *sheen = @[(id)[UIColor colorWithWhite:1.0 alpha:0.20].CGColor,
+        // 玻璃高光：上亮下暗，让填充段和未播放段看起来是同一根管子里的东西。
+        NSArray *sheen = @[(id)[UIColor colorWithWhite:1.0 alpha:0.26].CGColor,
                            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-                           (id)[UIColor colorWithWhite:0.0 alpha:0.14].CGColor];
-        CGFloat sheenLocs[3] = {0.0, 0.52, 1.0};
+                           (id)[UIColor colorWithWhite:0.0 alpha:0.16].CGColor];
+        CGFloat sheenLocs[3] = {0.0, 0.50, 1.0};
         CGGradientRef sheenGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)sheen, sheenLocs);
         CGContextDrawLinearGradient(ctx, sheenGradient,
                                     CGPointMake(0.0, CGRectGetMinY(track)),
                                     CGPointMake(0.0, CGRectGetMaxY(track)), 0);
         CGGradientRelease(sheenGradient);
         CGContextRestoreGState(ctx);
+
+        // 内描边留在 clip 外面画，否则一半会被裁掉、显得毛糙。
+        [[UIColor colorWithWhite:1.0 alpha:0.24] setStroke];
+        fillPath.lineWidth = 0.7;
+        [fillPath stroke];
     }
     CGColorSpaceRelease(space);
 }
@@ -161,7 +168,7 @@ static const CGFloat PGNeonTrackHeight = 11.0;
 /// 白色发光圆点把手（略微带冷色内渐变，和玻璃轨道配套）。
 static UIImage *PGNeonThumbImage(void) {
     CGFloat size = 26.0;
-    CGFloat diameter = 18.0;
+    CGFloat diameter = 16.0;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.opaque = NO;
     format.scale = 3.0;
@@ -171,8 +178,8 @@ static UIImage *PGNeonThumbImage(void) {
         CGContextRef ctx = context.CGContext;
         CGRect dot = CGRectMake((size - diameter) * 0.5, (size - diameter) * 0.5, diameter, diameter);
         CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, CGSizeZero, 5.0,
-                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.90f].CGColor);
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.75f].CGColor);
         [[UIColor whiteColor] setFill];
         [[UIBezierPath bezierPathWithOvalInRect:dot] fill];
         CGContextRestoreGState(ctx);
@@ -418,7 +425,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [header addSubview:title];
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-110 · 作者 Ntonia";
+    subtitle.text = @"版本 1.1-111 · 作者 Ntonia";
     subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     subtitle.textColor = PGNeonFaint();
     subtitle.frame = CGRectMake(76.0, 57.0, width - 94.0, 16.0);

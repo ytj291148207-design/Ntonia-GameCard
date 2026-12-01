@@ -647,7 +647,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         // Reserve enough space for the status row, album row, controls, and the
         // separate progress/time footer even when the height slider is minimized.
         CGFloat compactStatus = [self statusRowHeightForCompact:YES scale:scale];
-        CGFloat minimumPlayerHeight = (3.0 + compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 6.0 + 22.0 + 8.0) * scale;
+        CGFloat minimumPlayerHeight = (3.0 + compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 6.0 + 22.0 + 14.0) * scale;
         CGFloat maximum = 700.0 * scale + delta * 2.0;
         CGFloat landscapeFloor = MAX(160.0, minimumPlayerHeight);
         if (landscape) return MIN(maximum, MAX(landscapeFloor, 198.0 * vertical * scale + delta * 2.0));
@@ -655,7 +655,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         return MIN(maximum, MAX(landscapeFloor, controlContentHeight));
     }
     CGFloat nonCompactStatus = [self statusRowHeightForCompact:NO scale:scale];
-    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 5.0 + 52.0 + 5.0 + 22.0 + 8.0) * scale;
+    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 5.0 + 52.0 + 5.0 + 22.0 + 14.0) * scale;
     CGFloat requestedHeight = (112.0 + 64.0 * self.cardHeightScale) * scale + delta;
     return MAX(nonCompactMinimum, requestedHeight);
 }
@@ -905,8 +905,18 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         // whatever remains so no card-height setting can make rows overlap.
         CGFloat albumY = statusY + statusH + 4.0 * scale;
         BOOL expandedLayout = self.isExpanded || self.interactiveExpansion;
-        CGFloat footerReserve = expandedLayout ? (6.0 + 46.0 + 6.0 + 22.0 + 8.0) * scale : 8.0 * scale;
-        CGFloat art = MAX(0.0, MIN(64.0 * scale, height - albumY - footerReserve));
+        // 底部锚定：进度条与按钮行从卡片下沿往上排，封面只吃剩下的高度。
+        // 旧写法是自上而下累加（封面 → 按钮 → 进度条），卡片一矮进度条就整个
+        // 掉到卡片外面，被下方 8pt 处的快速调节面板盖住半截（真机上 0:00 只剩一半）。
+        CGFloat buttonSize = 46.0 * scale;
+        CGFloat buttonGap = 36.0 * scale;
+        CGFloat sliderH = 22.0 * scale;
+        // 底部留 14pt：进度条自身带 5pt 辉光，贴到圆角边缘会被裁掉一圈。
+        CGFloat bottomPad = 14.0 * scale;
+        CGFloat progressY = MAX(albumY + 6.0 * scale, height - bottomPad - sliderH);
+        CGFloat controlsY = MAX(albumY, progressY - 6.0 * scale - buttonSize);
+        CGFloat artMax = expandedLayout ? (controlsY - 6.0 * scale - albumY) : (height - albumY - 8.0 * scale);
+        CGFloat art = MAX(0.0, MIN(64.0 * scale, artMax));
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
         CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
         CGFloat albumGroupW = art + 10.0 * scale + albumTextW;
@@ -941,13 +951,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.artistLabel.hidden = NO;
 
         CGFloat expansion = [self expansionProgress];
-        CGFloat buttonSize = 46.0 * scale;
-        CGFloat buttonGap = 36.0 * scale;
         CGFloat controlsW = buttonSize * 3.0 + buttonGap * 2.0;
         CGFloat controlsX = (width - controlsW) * 0.5;
-        CGFloat controlsY = albumY + art + 6.0 * scale;
-        CGFloat progressY = controlsY + buttonSize + 6.0 * scale;
-        CGFloat sliderH = 22.0 * scale;
 
         self.progressSlider.hidden = !expandedLayout;
         self.elapsedLabel.hidden = !expandedLayout;
@@ -1032,7 +1037,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat buttonSize = 52.0 * scale;
         CGFloat gap = 34.0 * scale;
         CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
-        CGFloat controlsY = MAX(0.0, height - (buttonSize + 6.0 + 22.0 + 8.0) * scale);
+        // 底部同样留 14pt（进度条自带辉光，贴边会被圆角裁掉一圈）。
+        CGFloat controlsY = MAX(0.0, height - (buttonSize + 6.0 + 22.0 + 14.0) * scale);
         CGFloat startX = MAX(pad, (width - controlsWidth) / 2.0);
         self.previousButton.frame = CGRectMake(startX, controlsY, buttonSize, buttonSize);
         self.playPauseButton.frame = CGRectMake(startX + buttonSize + gap, controlsY, buttonSize, buttonSize);
@@ -1486,15 +1492,26 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     CGFloat maxHeight = MAX(90.0, visualHeight - cardSize.height - 16.0);
     height = MIN(height, maxHeight);
 
-    CGFloat gap = 8.0;
+    // 卡片在宿主里的实际包围盒（带缩放/旋转时 bounds 不准）。
+    CGRect cardBox = [host convertRect:self.bounds fromView:self];
+    CGFloat gap = 12.0;
+    // 面板顶 = 卡片底 + gap，两者绝不重叠。之前只限制了"不超出宿主底部"，
+    // 面板一高就被往上顶，直接压住卡片最下面那行进度条/秒数。
+    CGFloat hostH = CGRectGetHeight(host.bounds);
+    if (hostH > 2.0) {
+        CGFloat below = hostH - CGRectGetMaxY(cardBox) - gap - 8.0;
+        if (below > 90.0) height = MIN(height, below);
+    }
+
     CGPoint center = [host convertPoint:CGPointMake(CGRectGetMidX(self.bounds),
                                                     CGRectGetMaxY(self.bounds) + gap + height * 0.5)
                                fromView:self];
-    // 宿主没有被旋转时（横屏 window 本身就是横的），还能再做一次边界收敛。
+    // 宿主没有被旋转时（横屏 window 本身就是横的），还能再做一次边界收敛；
+    // 收敛时也不许越过卡片下沿。
     if (CGAffineTransformIsIdentity(host.transform) && CGAffineTransformIsIdentity(self.transform)) {
-        CGFloat hostH = CGRectGetHeight(host.bounds);
-        if (CGRectGetHeight(host.bounds) > 2.0 && center.y + height * 0.5 > hostH - 8.0) {
-            center.y = MAX(8.0 + height * 0.5, hostH - 8.0 - height * 0.5);
+        if (hostH > 2.0 && center.y + height * 0.5 > hostH - 8.0) {
+            CGFloat lowestTop = MAX(8.0, CGRectGetMaxY(cardBox) + gap);
+            center.y = MAX(lowestTop + height * 0.5, hostH - 8.0 - height * 0.5);
         }
     }
     panel.transform = self.transform;
