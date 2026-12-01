@@ -8,7 +8,6 @@
 extern void PGDebugLog(NSString *format, ...);
 
 static const CGFloat PGGlowTrackHeight = 1.4;
-static const CGFloat PGGlowThumbSize = 13.0;
 
 #pragma mark - GPU 流体着色器
 
