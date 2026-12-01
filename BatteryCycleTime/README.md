@@ -1,4 +1,4 @@
-# 电池周期亮屏统计（0.2.2）
+# 电池周期-屏幕使用情况统计（0.2.2）
 
 > 拔掉充电器之后，手机到底亮屏了多久、熄屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
@@ -58,10 +58,15 @@
 
 | 包 | 适用 |
 |---|---|
-| `BatteryCycleTime_0.2.2-3_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
-| `BatteryCycleTime_0.2.2-3_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
+| `BatteryCycleTime_0.2.2-4_roothide.deb`（`iphoneos-arm64e`） | Dopamine RootHide |
+| `BatteryCycleTime_0.2.2-4_rootless.deb`（`iphoneos-arm64`） | Dopamine rootless / 其他 rootless 越狱 |
 
-装完 Respring，进「设置 → 电池周期统计」。两个包均为 `arm64 + arm64e` 通用二进制。
+装完 Respring，进「设置 → 电池周期-屏幕使用情况统计」。两个包均为 `arm64 + arm64e` 通用二进制。
+
+## 0.2.2-4 更新
+
+- 插件名称改为「电池周期-屏幕使用情况统计」：设置列表入口、页面标题、Sileo 包名三处同步；
+- 其余逻辑与 0.2.2-3 完全一致。
 
 ## 0.2.2-3 更新
 
@@ -105,7 +110,7 @@
 ```bash
 export THEOS=~/theos
 make package THEOS_PACKAGE_SCHEME=rootless
-./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2-3+roothide.deb
+./build-roothide.sh packages/*.deb packages/BatteryCycleTime_0.2.2-4+roothide.deb
 ```
 
 GitHub Actions 会在 `battery-cycle-time` 分支收到 `BatteryCycleTime/**` 变更时自动构建两个包。

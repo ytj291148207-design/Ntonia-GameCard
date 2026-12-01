@@ -58,7 +58,7 @@ static NSDictionary *BCReadState(void) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"电池周期统计";
+    self.title = @"电池周期-屏幕使用情况统计";
     [self refreshValues];
 }
 - (void)viewDidAppear:(BOOL)animated {
