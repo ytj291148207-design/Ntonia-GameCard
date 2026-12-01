@@ -5,14 +5,6 @@
 #import <dlfcn.h>
 #import <math.h>
 
-static BOOL PGDeckVibrationEnabled(void) {
-    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("VibrationFeedback"),
-                                                        CFSTR("com.netskao.perfectgrabber"));
-    BOOL enabled = value ? [(__bridge id)value boolValue] : YES;
-    if (value) CFRelease(value);
-    return enabled;
-}
-
 extern void PGDebugLog(NSString *format, ...);
 
 static id PGSharedInstance(NSString *className) {
@@ -419,7 +411,8 @@ static void PGSetBacklightLevel(float level) {
 
 - (void)sliderTouchedDown:(UISlider *)slider {
     self.userDragging = YES;
-    self.hapticsEnabled = PGDeckVibrationEnabled();
+    // 设置页的震动开关已移除：震动统一常开，和卡片滑块保持一致。
+    self.hapticsEnabled = YES;
     self.lastHapticStep = (NSInteger)lround(slider.value * 100.0);
     if (self.hapticsEnabled) [self.haptics prepare];
     if (self.onInteract) self.onInteract(YES);
