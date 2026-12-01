@@ -340,3 +340,17 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **插件介绍改为使用说明**：`control` 的 Description 与设置页分组 footer 都换成完整使用说明（呼出/展开/跳转/长按切换/快速调节/自定义）。
 
 <!-- build retry 1.1-100 -->
+
+## 1.1-101（2026-12-01）读秒整体重做
+
+**根因**：旧实现把「是否在播 / 进度该不该走 / 能不能回退」塞进 `elapsed` getter，用 `advancingUntil`、`stationarySampleCount`、手动 override 等一堆启发式互相打架；同时完全没用 MediaRemote 的 `kMRMediaRemoteNowPlayingInfoTimestamp`，而 `ElapsedTime` 是 App 推送那一刻的值，直接当"现在"用，秒数必然永远落后推送间隔，表现为时快时慢、暂停后不走、跳一下再停。另外关闭卡片时移除了通知观察者，但"只注册一次"的标记导致重新打开后不再挂载，只剩 1 秒轮询兜底。
+
+**重做方案（时钟模型）**：
+- `当前秒数 = clockBase + (CACurrentMediaTime() - clockStamp) × clockRate`。getter 变成纯函数，不再有任何判断分支；`isPlaying` 直接由 `clockRate > 0` 决定，"在播"和"秒数在走"从此不可能不一致。
+- **时间戳补偿**：用 `Timestamp` 把采样值补到"此刻"（`elapsed + age × rate`），彻底消除推送间隔带来的固定滞后。
+- **校准只向前**：采样比本地钟快 → 向前对齐；比本地钟慢 1 秒以内 → 忽略（单调钟比滞后样本准）；回退 1–2 秒需连续两次一致才认；超过 2 秒的大跳（拖动/换歌/长时间无采样）直接重锚。
+- **换挡定格**：播放↔暂停、倍速变化时先把当前秒数定格再改速率，绝不重复计时或倒算。
+- **按键即时生效**：点播放/暂停立刻改速率并定格，2.5 秒宽限内以按键为准；宽限之后，只要时间轴确实在前进就继续按在播处理，不再被字典里缓存的 `PlaybackRate=0` 冻住。
+- **拖动保护窗口**：拖动后 3 秒内等 MediaRemote 追上目标位置，避免松手瞬间被旧样本拉回去。
+- **观察者每次挂载**：MR 通知注册只做一次，观察者跟随每次监听，重新打开卡片也能即时收到暂停/切歌推送。
+- UI 侧进度刷新 0.1s → 0.05s，且文本不变时不再重复赋值。

@@ -1747,10 +1747,13 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     if (!self.isExpanded || self.isSeeking) return;
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     if (nowPlaying.duration <= 0.0) return;
+    // 秒数完全由 PGNowPlaying 的时钟给出（单调钟 + 倍速），这里只负责画。
     double elapsed = MIN(nowPlaying.duration, MAX(0.0, nowPlaying.elapsed));
     [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
-    self.elapsedLabel.text = [self formattedTime:elapsed];
-    self.durationLabel.text = [self formattedTime:nowPlaying.duration];
+    NSString *elapsedText = [self formattedTime:elapsed];
+    if (![self.elapsedLabel.text isEqualToString:elapsedText]) self.elapsedLabel.text = elapsedText;
+    NSString *durationText = [self formattedTime:nowPlaying.duration];
+    if (![self.durationLabel.text isEqualToString:durationText]) self.durationLabel.text = durationText;
 }
 
 - (void)startUpdating {
@@ -1760,7 +1763,9 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     [self updateSheenAnimation];
     [self updateContents];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(updateContents) userInfo:nil repeats:YES];
-    self.progressTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(refreshProgressOnly) userInfo:nil repeats:YES];
+    // 50ms 一次：秒数边界最多晚 50ms 出现，肉眼看是准点跳的；进度条也跟着走得匀。
+    self.progressTimer = [NSTimer timerWithTimeInterval:0.05 target:self selector:@selector(refreshProgressOnly) userInfo:nil repeats:YES];
+    self.progressTimer.tolerance = 0.01;
     [[NSRunLoop mainRunLoop] addTimer:self.progressTimer forMode:NSRunLoopCommonModes];
 }
 
