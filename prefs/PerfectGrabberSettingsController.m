@@ -14,11 +14,16 @@ static CFStringRef const PGChanged = CFSTR("com.netskao.perfectgrabber.settingsc
 static BOOL PGSliderUsesPercentUnits(NSString *key) {
     return [@[@"CardHeightScale", @"FontWeight", @"CardOpacity", @"CardBlur"] containsObject:key];
 }
+static BOOL PGSliderUsesIntegerUnits(NSString *key) {
+    return [@[@"CardWidth", @"CardHeightScale", @"FontSize", @"FontWeight", @"CardOpacity", @"CardBlur", @"CardCornerRadius"] containsObject:key];
+}
 static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
 static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
 static const void *PGSliderHapticsKey = &PGSliderHapticsKey;
 static const void *PGSliderGeneratorKey = &PGSliderGeneratorKey;
 static const void *PGSliderConfiguredKey = &PGSliderConfiguredKey;
+static const void *PGSliderValueLabelKey = &PGSliderValueLabelKey;
+static const void *PGSliderCellKey = &PGSliderCellKey;
 static id PGReadValue(NSString *key, id fallback) {
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)PGDomain);
@@ -27,6 +32,7 @@ static id PGReadValue(NSString *key, id fallback) {
 
 static id PGSliderReadValue(NSString *key, id fallback) {
     id value = PGReadValue(key, nil);
+    // Specifier defaults/min/max are already expressed in the slider's integer UI units.
     if (!value) return fallback;
     if (PGSliderUsesPercentUnits(key) && [value respondsToSelector:@selector(doubleValue)]) {
         return @([value doubleValue] * 100.0);
@@ -67,6 +73,8 @@ static void PGWriteValue(NSString *key, id value) {
 @interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate>
 @property (nonatomic, copy) NSString *activeColorKey;
 - (UISlider *)pgFindSliderInView:(UIView *)view;
+- (UILabel *)pgFindNumericLabelInView:(UIView *)view excluding:(UILabel *)excluded;
+- (void)pgUpdateSliderValueLabel:(UISlider *)slider;
 - (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier;
 - (void)pgSliderTouchDown:(UISlider *)slider;
 - (void)pgSliderChanged:(UISlider *)slider;
@@ -167,6 +175,27 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [self pgRefreshDynamicTitles];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    NSArray *loaded = [super specifiers];
+    if (loaded.count == 0) {
+        NSMutableArray *fromPlist = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        if (fromPlist.count) {
+            [self setSpecifiers:fromPlist];
+            PGAppendSettingsLog(@"viewWillAppear: Root.plist specifiers restored");
+        } else {
+            NSMutableArray *fallback = [self pgBuildSpecifiers];
+            if (fallback.count) [self setSpecifiers:fallback];
+        }
+    }
+    [self pgWireButtonActions];
+    [self pgRefreshDynamicTitles];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UITableView *table = self.table ?: self.tableView;
+        if (self.view.window && table) [table reloadData];
+    });
+}
+
 /// 兜底：Root.plist 里按钮只写了 `action` 字符串，部分系统的 Preferences 不会把它
 /// 转成 buttonAction（点了没反应／标题不变）。这里逐个补上 selector。
 - (void)pgWireButtonActions {
@@ -215,11 +244,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 - (void)pgReloadSpecifiers {
     [self pgRefreshDynamicTitles];
-    // 只用 reloadData 重绘：-reloadSpecifiers 会重建/清空 specifier 数组，
-    // 而我们的数组是 viewDidLoad 里显式加载的，清掉之后不会再加载 → 整页空白。
     UITableView *table = self.table ?: self.tableView;
     if (!table) {
-        [self reloadSpecifiers];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UITableView *later = self.table ?: self.tableView;
+            if (self.view.window && later) [later reloadData];
+        });
         return;
     }
     [table reloadData];
@@ -248,6 +278,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
+    [items addObject:[self preferenceNamed:@"滑动触觉反馈" key:@"VibrationFeedback" defaultValue:@YES cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
@@ -259,8 +290,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@160.0}
     ];
     for (NSDictionary *option in sliderOptions) {
-        // 标题用 group header，稳定显示在每个滑块左上角（PSSliderCell 自带 label 在部分系统上不渲染）。
-        [items addObject:[self boldGroupNamed:option[@"title"]]];
         [items addObject:[self sliderSpecifierWithTitle:option[@"title"]
                                                     key:option[@"key"]
                                                 default:option[@"value"]
@@ -272,7 +301,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
     [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
 
-    [items addObject:[self boldGroupNamed:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
@@ -288,8 +316,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // "cellClass 是自定义类、cellType 却是 PSSliderCell" 的混合路径，
     // PSListController 会向 cell 发它没实现的滑块方法 → unrecognized selector 闪退。
     // 设置页这里只求稳定，胶囊外观放在卡片里的快速调节面板。
-    (void)title;
-    PSSpecifier *slider = [self preferenceNamed:@"" key:key defaultValue:value cell:PSSliderCell];
+    PSSpecifier *slider = [self preferenceNamed:title key:key defaultValue:value cell:PSSliderCell];
     [slider setProperty:minimum forKey:PGPSControlMinimumKey];
     [slider setProperty:maximum forKey:PGPSControlMaximumKey];
     return slider;
@@ -348,7 +375,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (BOOL)vibrationEnabled {
-    return [PGReadValue(@"VibrationFeedback", @YES) boolValue];
+    id value = PGReadValue(@"VibrationFeedback", nil);
+    return value ? [value boolValue] : YES;
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -366,6 +394,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 于是自绘的名称标签就正好压在轨道上（用户看到的重合）。
     UISlider *slider = [self pgFindSliderInView:cell.contentView];
     if (slider) {
+        objc_setAssociatedObject(slider, PGSliderCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self pgConfigureSlider:slider specifier:cellSpecifier];
         [self pgDecorateSliderCell:cell specifier:cellSpecifier];
         return;
@@ -388,12 +417,54 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 /// 在视图树里递归找 UISlider（PSSliderCell 内部层级各系统都不一样）。
 - (UISlider *)pgFindSliderInView:(UIView *)view {
     if (!view) return nil;
+    if ([view isKindOfClass:UISlider.class]) return (UISlider *)view;
     for (UIView *subview in view.subviews) {
         if ([subview isKindOfClass:UISlider.class]) return (UISlider *)subview;
         UISlider *found = [self pgFindSliderInView:subview];
         if (found) return found;
     }
     return nil;
+}
+
+- (UILabel *)pgFindNumericLabelInView:(UIView *)view excluding:(UILabel *)excluded {
+    if (!view) return nil;
+    UILabel *best = nil;
+    for (UIView *subview in view.subviews) {
+        if ([subview isKindOfClass:UILabel.class] && subview != excluded && subview.tag != 0x9E72 && !subview.hidden) {
+            UILabel *label = (UILabel *)subview;
+            NSString *text = label.text ?: @"";
+            BOOL numeric = text.length > 0;
+            for (NSUInteger i = 0; i < text.length; i++) {
+                unichar c = [text characterAtIndex:i];
+                if (!((c >= '0' && c <= '9') || c == '.' || c == '%' || c == '-' || c == '+')) {
+                    numeric = NO; break;
+                }
+            }
+            if (numeric && (!best || CGRectGetMaxX([view convertRect:label.frame fromView:label.superview]) >
+                                      CGRectGetMaxX([view convertRect:best.frame fromView:best.superview]))) best = label;
+        }
+        UILabel *nested = [self pgFindNumericLabelInView:subview excluding:excluded];
+        if (nested && (!best || CGRectGetMaxX([view convertRect:nested.frame fromView:nested.superview]) >
+                                 CGRectGetMaxX([view convertRect:best.frame fromView:best.superview]))) best = nested;
+    }
+    return best;
+}
+
+- (void)pgUpdateSliderValueLabel:(UISlider *)slider {
+    UILabel *label = objc_getAssociatedObject(slider, PGSliderValueLabelKey);
+    UITableViewCell *cell = objc_getAssociatedObject(slider, PGSliderCellKey);
+    if (!label || !cell) return;
+    label.text = [NSString stringWithFormat:@"%.0f", (double)slider.value];
+    label.numberOfLines = 1;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.75;
+    label.textAlignment = NSTextAlignmentRight;
+    label.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
+    CGRect sliderRect = [slider convertRect:slider.bounds toView:cell.contentView];
+    CGFloat valueWidth = 46.0;
+    CGRect target = CGRectMake(MAX(0.0, CGRectGetWidth(cell.contentView.bounds) - valueWidth - 16.0),
+                               CGRectGetMidY(sliderRect) - 9.0, valueWidth, 18.0);
+    label.frame = [label.superview convertRect:target fromView:cell.contentView];
 }
 
 - (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier {
@@ -406,9 +477,11 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         slider.maximumValue = (float)maximum;
         slider.minimumValue = (float)minimum;
     }
-    double current = [PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]) doubleValue];
-    current = MIN(maximum, MAX(minimum, isfinite(current) ? current : minimum));
-    [slider setValue:(float)current animated:NO];
+    double value = [PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]) doubleValue];
+    value = MIN(maximum, MAX(minimum, isfinite(value) ? value : minimum));
+    if (PGSliderUsesIntegerUnits(key)) value = round(value);
+    [slider setValue:(float)value animated:NO];
+    [self pgUpdateSliderValueLabel:slider];
     if (![objc_getAssociatedObject(slider, PGSliderConfiguredKey) boolValue]) {
         [slider addTarget:self action:@selector(pgSliderTouchDown:) forControlEvents:UIControlEventTouchDown];
         [slider addTarget:self action:@selector(pgSliderChanged:) forControlEvents:UIControlEventValueChanged];
@@ -422,7 +495,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     BOOL enabled = [self vibrationEnabled];
     objc_setAssociatedObject(slider, PGSliderHapticsKey, @(enabled), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (enabled) {
-        UISelectionFeedbackGenerator *generator = [UISelectionFeedbackGenerator new];
+        UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [generator prepare];
         objc_setAssociatedObject(slider, PGSliderGeneratorKey, generator, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -432,17 +505,18 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     PSSpecifier *specifier = objc_getAssociatedObject(slider, PGSliderSpecifierKey);
     if (!specifier) return;
     NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
-    double value = slider.minimumValue + round((slider.value - slider.minimumValue));
+    double value = PGSliderUsesIntegerUnits(key) ? round(slider.value) : slider.value;
     value = MIN(slider.maximumValue, MAX(slider.minimumValue, value));
     [slider setValue:(float)value animated:NO];
     double stored = PGSliderUsesPercentUnits(key) ? value / 100.0 : value;
     PGWriteValue(key, @(stored));
+    [self pgUpdateSliderValueLabel:slider];
 
     NSInteger index = (NSInteger)lround(value - slider.minimumValue);
     NSInteger previous = [objc_getAssociatedObject(slider, PGSliderLastStepKey) integerValue];
     if ([objc_getAssociatedObject(slider, PGSliderHapticsKey) boolValue] && index != previous) {
-        UISelectionFeedbackGenerator *generator = objc_getAssociatedObject(slider, PGSliderGeneratorKey);
-        [generator selectionChanged];
+        UIImpactFeedbackGenerator *generator = objc_getAssociatedObject(slider, PGSliderGeneratorKey);
+        [generator impactOccurred];
         [generator prepare];
     }
     objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -488,21 +562,53 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         if (!strongCell || !label) return;
         CGFloat rowHeight = CGRectGetHeight(strongCell.contentView.bounds);
         if (rowHeight < 20.0) rowHeight = CGRectGetHeight(strongCell.bounds);
-        if (rowHeight < 20.0) rowHeight = 76.0;
+        if (rowHeight < 20.0) rowHeight = 46.0;
 
-        label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-        CGFloat labelTop = 7.0;
-        CGFloat labelHeight = 18.0;
-        label.frame = CGRectMake(16.0, labelTop, MAX(40.0, CGRectGetWidth(strongCell.contentView.bounds) - 32.0), labelHeight);
-
-        // 名称独立占上行，系统 UISlider 容器整体下移到下一行，留出明确的垂直间隔。
-        CGFloat labelBottom = labelTop + labelHeight;
-        CGFloat sliderCenter = labelBottom + MAX(20.0, (rowHeight - labelBottom) * 0.5);
-        CGFloat dy = MAX(0.0, MIN(rowHeight - 20.0, sliderCenter - rowHeight * 0.5));
-        for (UIView *subview in strongCell.contentView.subviews) {
-            if (subview.tag == 0x9E71) continue;
-            subview.transform = CGAffineTransformMakeTranslation(0.0, dy);
+        UILabel *systemValueLabel = [self pgFindNumericLabelInView:strongCell.contentView excluding:label];
+        if (systemValueLabel) systemValueLabel.hidden = YES;
+        UILabel *valueLabel = [strongCell.contentView viewWithTag:0x9E72];
+        if (!valueLabel) {
+            valueLabel = [UILabel new];
+            valueLabel.tag = 0x9E72;
+            valueLabel.numberOfLines = 1;
+            [strongCell.contentView addSubview:valueLabel];
         }
+        UISlider *numericSlider = [self pgFindSliderInView:strongCell.contentView];
+        if (numericSlider) {
+            objc_setAssociatedObject(numericSlider, PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(numericSlider, PGSliderCellKey, strongCell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+        CGFloat labelTop = 1.0;
+        CGFloat labelHeight = 13.0;
+        CGFloat width = CGRectGetWidth(strongCell.contentView.bounds);
+        CGFloat valueWidth = 46.0;
+        label.frame = CGRectMake(16.0, labelTop, MAX(40.0, width - valueWidth - 32.0), labelHeight);
+
+        // 一行名称、一行滑杆；数值放在滑杆右端并与轨道中心对齐。
+        CGFloat sliderCenter = MIN(rowHeight - 10.0, labelTop + labelHeight + 15.0);
+        CGFloat verticalScale = 0.70;
+        CGFloat translateY = sliderCenter - rowHeight * 0.5;
+        for (UIView *subview in strongCell.contentView.subviews) {
+            if (subview.tag == 0x9E71 || subview.tag == 0x9E72) continue;
+            subview.transform = CGAffineTransformIdentity;
+            if (subview == numericSlider || [self pgFindSliderInView:subview] == numericSlider) {
+                subview.transform = CGAffineTransformMake(1.0, 0.0, 0.0, verticalScale, 0.0, translateY);
+            }
+        }
+        if (valueLabel) {
+            // Exclude the value label from the slider-container translation; it gets
+            // its own frame below so its baseline stays on the track center.
+            CGFloat valueY = sliderCenter - 8.0;
+            if (numericSlider) valueLabel.text = [NSString stringWithFormat:@"%.0f", (double)numericSlider.value];
+            valueLabel.frame = CGRectMake(width - valueWidth - 16.0, valueY, valueWidth, 16.0);
+            valueLabel.textAlignment = NSTextAlignmentRight;
+            valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
+            valueLabel.adjustsFontSizeToFitWidth = YES;
+            valueLabel.minimumScaleFactor = 0.75;
+            objc_setAssociatedObject([self pgFindSliderInView:strongCell.contentView], PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [self pgUpdateSliderValueLabel:numericSlider];
     };
     layout();
     dispatch_async(dispatch_get_main_queue(), layout);

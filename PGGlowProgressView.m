@@ -7,7 +7,7 @@
 
 extern void PGDebugLog(NSString *format, ...);
 
-static const CGFloat PGGlowTrackHeight = 5.0;
+static const CGFloat PGGlowTrackHeight = 1.4;
 static const CGFloat PGGlowThumbSize = 13.0;
 
 #pragma mark - GPU 流体着色器
@@ -56,42 +56,37 @@ static NSString *const PGFluidShaderSource =
     "    float w = max(u.size.x, 1.0f);\n"
     "    float h = max(u.size.y, 1.0f);\n"
     "    float2 p = float2(in.uv.x * w, (1.0f - in.uv.y) * h);\n"
-    "    float trackH = min(h * 0.44f, 7.0f);\n"
+    "    // Hairline rail and a short comet trail matching the supplied reference.\n"
+    "    float trackH = min(h * 0.20f, 1.25f);\n"
     "    float trackY = h * 0.5f;\n"
-    "    float radius = trackH * 0.5f;\n"
-    "    float2 halfSize = float2(w * 0.5f, trackH * 0.5f);\n"
-    "    float2 d = abs(p - float2(w * 0.5f, trackY)) - (halfSize - radius);\n"
-    "    float sd = length(max(d, 0.0f)) + min(max(d.x, d.y), 0.0f) - radius;\n"
-    "    float trackMask = 1.0f - smoothstep(-0.6f, 0.6f, sd);\n"
-    "    // 两层低频噪声做平流：速度慢、方向一致，看起来像液体在慢慢涌，\n"
-    "    // 之前的高频 + 大速度会让填充区闪烁、碎裂，不像流体。\n"
-    "    float n1 = pgFbm(float2(p.x * 0.020f - u.time * 0.34f, (p.y - trackY) * 0.42f + u.time * 0.07f));\n"
-    "    float n2 = pgFbm(float2(p.x * 0.048f - u.time * 0.62f, (p.y - trackY) * 0.85f - u.time * 0.13f));\n"
-    "    float flow = smoothstep(0.16f, 0.92f, n1 * 0.66f + n2 * 0.46f);\n"
-    "    // 柔和的流动高光：慢速正弦 × 平滑窗口，不再用 pow(...,3) 那种硬带状。\n"
-    "    float band = 0.5f + 0.5f * sin(p.x * 0.030f - u.time * 1.55f + flow * 4.2f);\n"
-    "    band = smoothstep(0.34f, 1.0f, band);\n"
-    "    float3 deep = u.deepColor.rgb;\n"
-    "    float3 aqua = u.aquaColor.rgb;\n"
-    "    float3 white = float3(1.0f);\n"
-    "    float3 fill = mix(deep, aqua, flow);\n"
-    "    fill = mix(fill, white, band * 0.20f);\n"
+    "    float dy = abs(p.y - trackY);\n"
+    "    float trackMask = 1.0f - smoothstep(trackH * 0.35f, trackH * 0.85f, dy);\n"
     "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
-    "    float edge = progress * w + (flow - 0.5f) * 1.8f;\n"
-    "    float fillMask = (1.0f - smoothstep(edge - 1.6f, edge + 1.6f, p.x)) * step(0.0005f, progress);\n"
-    "    float3 color = float3(0.92f) * 0.20f;\n"
-    "    float alpha = 0.20f * trackMask;\n"
-    "    float fa = fillMask * trackMask;\n"
-    "    color = mix(color, fill, fa);\n"
-    "    alpha = mix(alpha, 1.0f, fa);\n"
-    "    color += white * band * fa * 0.16f;\n"
-    "    // 把手：半透明玻璃圆点（不遮住底下的流体），边缘柔和过渡。\n"
-    "    float knobR = min(h * 0.40f, trackH * 1.95f);\n"
-    "    float2 knobP = float2(clamp(progress * w, knobR, max(knobR, w - knobR)), trackY);\n"
-    "    float knobD = length(p - knobP) - knobR;\n"
-    "    float knob = (1.0f - smoothstep(-1.7f, 1.5f, knobD)) * step(0.0005f, progress);\n"
-    "    color = mix(color, white, knob * 0.66f);\n"
-    "    alpha = mix(alpha, 0.58f, knob);\n"
+    "    float edgePad = min(4.5f, w * 0.5f);\n"
+    "    float headX = clamp(progress * w, edgePad, max(edgePad, w - edgePad));\n"
+    "    float dx = p.x - headX;\n"
+    "    float tailLength = clamp(w * 0.28f, 38.0f, 112.0f);\n"
+    "    float trail = (1.0f - smoothstep(0.0f, tailLength, -dx)) * step(dx, 0.0f) * step(0.0005f, progress);\n"
+    "    float tailFade = pow(max(0.0f, 1.0f - (-dx / tailLength)), 1.65f);\n"
+    "    float3 railColor = float3(0.36f, 0.39f, 0.40f);\n"
+    "    float3 trailColor = mix(float3(0.12f, 0.66f, 0.70f), float3(1.0f, 0.34f, 0.20f), tailFade);\n"
+    "    float trailAlpha = trail * (0.22f + 0.72f * tailFade) * trackMask;\n"
+    "    float2 q = p - float2(headX, trackY);\n"
+    "    float radius2 = dot(q, q);\n"
+    "    float glow = exp(-radius2 / 15.0f) * step(0.0005f, progress);\n"
+    "    float crossX = exp(-abs(q.x) * 2.1f) * exp(-abs(q.y) * 0.42f);\n"
+    "    float crossY = exp(-abs(q.y) * 2.1f) * exp(-abs(q.x) * 0.42f);\n"
+    "    float diagonal = exp(-abs(q.x - q.y) * 1.65f) * exp(-abs(q.x + q.y) * 1.65f);\n"
+    "    float star = max(max(crossX, crossY) * 0.70f, diagonal * 0.50f) * step(0.0005f, progress);\n"
+    "    float core = (1.0f - smoothstep(0.30f, 1.10f, length(q))) * step(0.0005f, progress);\n"
+    "    float3 color = railColor * trackMask;\n"
+    "    color = mix(color, trailColor, trailAlpha);\n"
+    "    color += float3(1.0f, 0.38f, 0.20f) * glow * 0.62f;\n"
+    "    color = mix(color, float3(1.0f), max(star * 0.88f, core));\n"
+    "    float alpha = max(trackMask * 0.48f, trailAlpha);\n"
+    "    alpha = max(alpha, glow * 0.54f);\n"
+    "    alpha = max(alpha, star * 0.72f);\n"
+    "    alpha = max(alpha, core);\n"
     "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
     "    return float4(clamp(color, 0.0f, 1.0f) * alpha, alpha);\n"
     "}\n";
@@ -300,21 +295,21 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 
     // —— CA 版本：Metal 还没就绪（或不可用）时顶上，保证进度条永远有动效。
     _trackContainer = [CALayer layer];
-    _trackContainer.masksToBounds = YES;
+    _trackContainer.masksToBounds = NO;
     [self.layer addSublayer:_trackContainer];
 
     _trackLayer = [CAGradientLayer layer];
-    _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.16].CGColor,
-                           (id)[UIColor colorWithWhite:1.0 alpha:0.26].CGColor];
+    _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.06].CGColor,
+                           (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor];
     _trackLayer.startPoint = CGPointMake(0.0, 0.5);
     _trackLayer.endPoint = CGPointMake(1.0, 0.5);
     [_trackContainer addSublayer:_trackLayer];
 
     _fillLayer = [CAGradientLayer layer];
-    _fillLayer.colors = @[(id)[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:0.92].CGColor,
-                          (id)[UIColor colorWithRed:0.42 green:0.90 blue:1.0 alpha:1.0].CGColor,
-                          (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
-    _fillLayer.locations = @[@0.0, @0.62, @1.0];
+    _fillLayer.colors = @[(id)[UIColor colorWithRed:0.08 green:0.32 blue:0.36 alpha:0.18].CGColor,
+                          (id)[UIColor colorWithRed:0.15 green:0.58 blue:0.60 alpha:0.62].CGColor,
+                          (id)[UIColor colorWithRed:1.0 green:0.40 blue:0.23 alpha:0.95].CGColor];
+    _fillLayer.locations = @[@0.0, @0.70, @1.0];
     _fillLayer.startPoint = CGPointMake(0.0, 0.5);
     _fillLayer.endPoint = CGPointMake(1.0, 0.5);
     _fillMask = [CALayer layer];
@@ -345,10 +340,26 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _sparkLayer.mask = _sparkMask;
     [_trackContainer addSublayer:_sparkLayer];
 
-    // 把手：半透明白色圆点（能透出底下的流体），不带任何外发光/投影。
+    // Four-point white sparkle at the timeline head, backed by a warm soft glow.
     _thumbLayer = [CALayer layer];
-    _thumbLayer.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.62].CGColor;
-    _thumbLayer.shadowOpacity = 0.0;
+    _thumbLayer.backgroundColor = UIColor.clearColor.CGColor;
+    _thumbLayer.shadowColor = [UIColor colorWithRed:1.0 green:0.34 blue:0.19 alpha:1.0].CGColor;
+    _thumbLayer.shadowRadius = 5.0;
+    _thumbLayer.shadowOpacity = 0.9;
+    CAShapeLayer *star = [CAShapeLayer layer];
+    UIBezierPath *starPath = [UIBezierPath bezierPath];
+    [starPath moveToPoint:CGPointMake(6.5, 0.0)];
+    [starPath addCurveToPoint:CGPointMake(9.0, 6.5) controlPoint1:CGPointMake(7.6, 3.0) controlPoint2:CGPointMake(8.2, 5.2)];
+    [starPath addCurveToPoint:CGPointMake(6.5, 13.0) controlPoint1:CGPointMake(8.2, 7.8) controlPoint2:CGPointMake(7.6, 10.0)];
+    [starPath addCurveToPoint:CGPointMake(4.0, 6.5) controlPoint1:CGPointMake(5.4, 10.0) controlPoint2:CGPointMake(4.8, 7.8)];
+    [starPath addCurveToPoint:CGPointMake(6.5, 0.0) controlPoint1:CGPointMake(4.8, 5.2) controlPoint2:CGPointMake(5.4, 3.0)];
+    star.path = starPath.CGPath;
+    star.fillColor = UIColor.whiteColor.CGColor;
+    star.shadowColor = [UIColor colorWithRed:1.0 green:0.36 blue:0.20 alpha:1.0].CGColor;
+    star.shadowRadius = 3.5;
+    star.shadowOpacity = 1.0;
+    star.shadowOffset = CGSizeZero;
+    [_thumbLayer addSublayer:star];
     [self.layer addSublayer:_thumbLayer];
 
     [self reloadFluidColorFromPreferences];
@@ -368,15 +379,15 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 - (void)setFluidColor:(UIColor *)color {
     _hasCustomColor = (color != nil);
     _fluidColor = color ?: [UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0];
-    UIColor *deep = PGScaleColor(_fluidColor, 0.82);
-    UIColor *aqua = PGLightenColor(_fluidColor, 0.42);
+    UIColor *deep = PGScaleColor(_fluidColor, 0.62);
+    UIColor *aqua = PGLightenColor(_fluidColor, 0.18);
     [[PGFluidRenderer sharedRenderer] setFluidDeepColor:deep aquaColor:aqua];
 
     // CA 回退版本的填充同样跟着走（GPU 未就绪/不可用时看的也是这个颜色）。
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor,
-                          (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
+                          (id)[UIColor colorWithRed:1.0 green:0.40 blue:0.23 alpha:1.0].CGColor];
     [CATransaction commit];
     // 用户选的颜色优先，关掉自动变色动画，避免把自定义色洗掉。
     [_fillLayer removeAnimationForKey:@"pg.hueShift"];
@@ -514,29 +525,32 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    CGFloat trackY = floor((height - PGGlowTrackHeight) * 0.5);
-    _trackContainer.frame = CGRectMake(0.0, trackY, width, PGGlowTrackHeight);
-    _trackContainer.cornerRadius = PGGlowTrackHeight * 0.5;
+    CGFloat trackHeight = MIN(1.2, MAX(0.8, height * 0.10));
+    CGFloat trackY = floor((height - trackHeight) * 0.5);
+    _trackContainer.frame = CGRectMake(0.0, trackY - 5.0, width, trackHeight + 10.0);
+    _trackContainer.cornerRadius = (trackHeight + 10.0) * 0.5;
+    _trackLayer.frame = CGRectMake(0.0, 5.0, width, trackHeight);
+    _trackLayer.cornerRadius = trackHeight * 0.5;
 
-    _trackLayer.frame = _trackContainer.bounds;
-    _trackLayer.cornerRadius = PGGlowTrackHeight * 0.5;
-
-    _fillLayer.frame = _trackContainer.bounds;
     CGFloat filled = MAX(0.0, width * _progress);
-    _fillMask.frame = CGRectMake(0.0, 0.0, filled, PGGlowTrackHeight);
+    CGFloat tailLength = MIN(width, MAX(24.0, width * 0.22));
+    CGFloat tailStart = MAX(0.0, filled - tailLength);
+    CGFloat tailWidth = MAX(0.0, filled - tailStart);
+    _fillLayer.frame = CGRectMake(tailStart, 5.0, tailWidth, trackHeight);
+    _fillMask.frame = CGRectMake(0.0, 0.0, tailWidth, trackHeight);
 
-    const CGFloat sheenWidth = MAX(44.0, width * 0.34);
-    _sheenLayer.frame = CGRectMake(0.0, -2.0, sheenWidth, PGGlowTrackHeight + 4.0);
+    // Keep the old shimmer layers inert; the comet head follows actual playback progress.
+    _sheenLayer.frame = CGRectZero;
+    _sparkLayer.frame = CGRectZero;
+    _sparkMask.frame = CGRectZero;
 
-    const CGFloat sparkWidth = MAX(18.0, width * 0.10);
-    _sparkLayer.frame = CGRectMake(0.0, 0.0, sparkWidth, PGGlowTrackHeight);
-    _sparkMask.frame = CGRectMake(0.0, 0.0, filled, PGGlowTrackHeight);
-
-    CGFloat thumbY = (height - PGGlowThumbSize) * 0.5;
-    CGFloat thumbX = MIN(MAX(0.0, filled - PGGlowThumbSize * 0.5), width - PGGlowThumbSize);
-    _thumbLayer.frame = CGRectMake(thumbX, thumbY, PGGlowThumbSize, PGGlowThumbSize);
-    _thumbLayer.cornerRadius = PGGlowThumbSize * 0.5;
+    CGFloat headSize = 13.0;
+    CGFloat headX = MIN(MAX(0.0, filled - headSize * 0.5), MAX(0.0, width - headSize));
+    _thumbLayer.frame = CGRectMake(headX, (height - headSize) * 0.5, headSize, headSize);
+    _thumbLayer.shadowOpacity = _progress > 0.0001 ? 0.9 : 0.0;
     _thumbLayer.hidden = _progress <= 0.0001;
+    CAShapeLayer *star = (CAShapeLayer *)_thumbLayer.sublayers.firstObject;
+    star.frame = _thumbLayer.bounds;
 
     [CATransaction commit];
 
@@ -544,49 +558,26 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 }
 
 - (void)updateSheenAnimationWithWidth:(CGFloat)width sheenWidth:(CGFloat)sheenWidth {
-    if (_usingFluid) return;
-    if (_sheenRunning && [_sheenLayer animationForKey:@"pg.sheen"]) return;
-    if (width <= 1.0) return;
-    CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    slide.fromValue = @(-sheenWidth * 0.5);
-    slide.toValue = @(width + sheenWidth * 0.5);
-    slide.duration = 2.6;
-    slide.repeatCount = HUGE_VALF;
-    slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-    [_sheenLayer addAnimation:slide forKey:@"pg.sheen"];
-
-    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    pulse.fromValue = @0.55;
-    pulse.toValue = @1.0;
-    pulse.duration = 1.3;
-    pulse.autoreverses = YES;
-    pulse.repeatCount = HUGE_VALF;
-    pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [_sheenLayer addAnimation:pulse forKey:@"pg.pulse"];
-
-    CABasicAnimation *spark = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    spark.fromValue = @(-sheenWidth * 0.3);
-    spark.toValue = @(width + sheenWidth * 0.3);
-    spark.duration = 1.55;
-    spark.repeatCount = HUGE_VALF;
-    spark.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [_sparkLayer addAnimation:spark forKey:@"pg.spark"];
-
-    if (!_hasCustomColor && ![_fillLayer animationForKey:@"pg.hueShift"]) {
-        NSArray *paletteA = @[(id)[UIColor colorWithWhite:1.0 alpha:0.92].CGColor,
-                              (id)[UIColor colorWithRed:0.62 green:0.93 blue:1.0 alpha:1.0].CGColor,
-                              (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
-        NSArray *paletteB = @[(id)[UIColor colorWithRed:0.70 green:0.86 blue:1.0 alpha:0.95].CGColor,
-                              (id)[UIColor colorWithRed:0.86 green:0.72 blue:1.0 alpha:1.0].CGColor,
-                              (id)[UIColor colorWithRed:0.62 green:0.96 blue:0.95 alpha:0.98].CGColor];
-        CAKeyframeAnimation *shift = [CAKeyframeAnimation animationWithKeyPath:@"colors"];
-        shift.values = @[paletteA, paletteB, paletteA];
-        shift.duration = 5.6;
-        shift.repeatCount = HUGE_VALF;
-        shift.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [_fillLayer addAnimation:shift forKey:@"pg.hueShift"];
-    }
-    _sheenRunning = YES;
+    (void)sheenWidth;
+    if (_usingFluid || width <= 1.0) return;
+    // CPU fallback keeps the same progress-locked comet rather than sweeping
+    // an unrelated sparkle across the entire track.
+    CGFloat centerX = width * _progress;
+    CGFloat glowWidth = MIN(44.0, MAX(24.0, width * 0.08));
+    _sparkLayer.colors = @[(id)[UIColor colorWithRed:0.15 green:0.74 blue:0.77 alpha:0.0].CGColor,
+                           (id)[UIColor colorWithRed:1.0 green:0.42 blue:0.24 alpha:0.80].CGColor,
+                           (id)[UIColor colorWithRed:1.0 green:0.94 blue:0.84 alpha:0.98].CGColor,
+                           (id)[UIColor colorWithRed:1.0 green:0.42 blue:0.24 alpha:0.0].CGColor];
+    _sparkLayer.locations = @[@0.0, @0.44, @0.52, @1.0];
+    _sparkLayer.frame = CGRectMake(centerX - glowWidth * 0.5, 5.0, glowWidth, PGGlowTrackHeight);
+    _sparkLayer.mask = nil;
+    _sparkLayer.shadowColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.18 alpha:1.0].CGColor;
+    _sparkLayer.shadowRadius = 4.0;
+    _sparkLayer.shadowOpacity = _progress > 0.0001 ? 0.9 : 0.0;
+    [_sparkLayer removeAllAnimations];
+    [_sheenLayer removeAllAnimations];
+    [_fillLayer removeAnimationForKey:@"pg.hueShift"];
+    _sheenRunning = NO;
 }
 
 #pragma mark - Touches

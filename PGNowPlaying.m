@@ -130,6 +130,18 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 @property (nonatomic, assign) NSTimeInterval lastPlayingTime;
 /// 连续多少次采样完全没有任何"在播"信号（MR 播放态 / 速率 / 进度前进）。
 @property (nonatomic, assign) NSInteger silentSampleCount;
+@property (nonatomic, assign) NSInteger stationarySampleCount;
+@property (nonatomic, assign) BOOL hasManualPlaybackOverride;
+@property (nonatomic, assign) BOOL manualPlaybackOverride;
+@property (nonatomic, assign) NSTimeInterval manualOverrideStartedAt;
+@property (nonatomic, assign) NSInteger manualOverrideEvidenceCount;
+@property (nonatomic, assign) NSTimeInterval lastManualOverrideEvidenceTime;
+@property (nonatomic, assign) NSTimeInterval lastElapsedAdvanceTime;
+@property (nonatomic, assign) double externalRegressionCandidate;
+@property (nonatomic, assign) NSUInteger infoRequestSerial;
+@property (nonatomic, assign) NSUInteger lastAppliedInfoSerial;
+@property (nonatomic, assign) NSUInteger playingRequestSerial;
+@property (nonatomic, assign) NSUInteger lastAppliedPlayingSerial;
 /// 诊断用：最近一次取到的原始信息，只在状态变化时打日志。
 @property (nonatomic, assign) double lastRate;
 /// "字典里没有标题"的键清单只打一次，别刷屏。
@@ -140,20 +152,16 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 
 - (double)elapsed {
     if (!self.monitoring || self.elapsedSampleTime <= 0.0) return _elapsed;
-    // 只有"确实停了"才冻结进度。
-    // 旧实现里 rate 一读到 0 就直接返回快照值，但不少 App（例如后台放歌的音乐 App）
-    // 根本不上报 PlaybackRate，于是进度条看起来完全卡死、只在 1.5s 轮询时跳一下。
-    double rate = (self.hasPlaybackRate && self.lastRate > 0.01) ? self.lastRate : 1.0;
+    // An explicit pause (from either the control or a zero MR rate) freezes the
+    // interpolation immediately; stale isPlaying notifications cannot advance it.
+    if (self.hasManualPlaybackOverride && !self.manualPlaybackOverride) return _elapsed;
+    BOOL commandedPlay = self.hasManualPlaybackOverride && self.manualPlaybackOverride;
+    if (self.hasPlaybackRate && self.lastRate <= 0.01 && !commandedPlay) return _elapsed;
     NSTimeInterval now = CACurrentMediaTime();
-    // 有曲目 + 有总时长、且最近几次采样还有信号 = 按在播处理；
-    // 这样即使某个 App 三路信号都给 NO，进度条也不会完全卡死。
-    BOOL optimistic = self.title.length > 0 && self.duration > 0.0 && self.silentSampleCount < 3;
-    BOOL recentlyPlaying = self.isPlaying || optimistic ||
-                           (self.lastPlayingTime > 0.0 && now - self.lastPlayingTime < 2.5);
-    if (!recentlyPlaying) return _elapsed;
+    if (!self.hasPlaybackRate && (!self.isPlaying || self.stationarySampleCount >= 1) && !commandedPlay) return _elapsed;
+    double rate = (self.hasPlaybackRate && self.lastRate > 0.01) ? self.lastRate : 1.0;
     double value = self.elapsedAnchor + MAX(0.0, now - self.elapsedSampleTime) * rate;
     if (self.duration > 0.0) value = MIN(self.duration, value);
-    // 进度只前进不后退（换歌/seek 会重置锚点，不受这里影响）。
     return MAX(_elapsed, value);
 }
 
@@ -259,22 +267,32 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 
 - (void)fetchInfo {
     if (!PGMRGetInfo) return;
+    NSUInteger requestSerial = ++self.infoRequestSerial;
     __weak typeof(self) weakSelf = self;
     PGMRGetInfo(self.queue, ^(CFDictionaryRef information) {
         NSDictionary *dictionary = information ? [(__bridge NSDictionary *)information copy] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf applyInformation:dictionary];
+            PGNowPlaying *strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.monitoring || requestSerial < strongSelf.lastAppliedInfoSerial) return;
+            strongSelf.lastAppliedInfoSerial = requestSerial;
+            [strongSelf applyInformation:dictionary];
         });
     });
 }
 
 - (void)fetchIsPlaying {
     if (!PGMRGetIsPlaying) return;
+    NSUInteger requestSerial = ++self.playingRequestSerial;
     __weak typeof(self) weakSelf = self;
     PGMRGetIsPlaying(self.queue, ^(Boolean isPlaying) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            weakSelf.mrIsPlaying = isPlaying ? YES : NO;
-            [weakSelf recomputePlaying];
+            PGNowPlaying *strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.monitoring || requestSerial < strongSelf.lastAppliedPlayingSerial) return;
+            strongSelf.lastAppliedPlayingSerial = requestSerial;
+            if (!strongSelf.hasManualPlaybackOverride) {
+                strongSelf.mrIsPlaying = isPlaying ? YES : NO;
+                [strongSelf recomputePlaying];
+            }
         });
     });
 }
@@ -319,9 +337,13 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         self.ratePositive = NO;
         self.elapsedAdvancing = NO;
         self.hasElapsedSample = NO;
-        self.elapsed = 0.0;
-        self.elapsedAnchor = 0.0;
-        self.lastPlayingTime = 0.0;
+        self.stationarySampleCount = 0;
+        self.lastElapsedAdvanceTime = 0.0;
+        if (!self.hasManualPlaybackOverride) {
+            self.elapsed = 0.0;
+            self.elapsedAnchor = 0.0;
+            self.lastPlayingTime = 0.0;
+        }
         self.elapsedSampleTime = CACurrentMediaTime();
         self.duration = 0.0;
         self.artworkData = nil;
@@ -353,6 +375,11 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     BOOL timelineChanged = timelineKey.length && self.elapsedTrackKey.length && ![self.elapsedTrackKey isEqualToString:timelineKey];
     if (timelineChanged) {
         self.hasElapsedSample = NO;
+        self.stationarySampleCount = 0;
+        self.lastElapsedAdvanceTime = 0.0;
+        self.externalRegressionCandidate = 0.0;
+        self.hasManualPlaybackOverride = NO;
+        self.manualOverrideEvidenceCount = 0;
         self.pendingSeekDeadline = 0.0;
         self.lastPlayingTime = 0.0;
         self.elapsed = 0.0;
@@ -373,49 +400,107 @@ static NSString *PGBundleIdentifierForPID(int pid) {
         self.ratePositive = NO;
     }
 
-    // 信号三：播放进度在自己往前走。暂停时进度是冻住的，这一路顺带能识破
-    // "速率没上报"的 App（部分音乐 App 只在开始/结束时给一次速率）。
     id elapsed = dictionary[@"kMRMediaRemoteNowPlayingInfoElapsedTime"];
     if ([elapsed respondsToSelector:@selector(doubleValue)]) {
-        double value = [elapsed doubleValue];
+        double rawValue = [elapsed doubleValue];
         NSTimeInterval sampleTime = CACurrentMediaTime();
-        if (self.hasElapsedSample) {
-            self.elapsedAdvancing = value > self.lastElapsed + 0.05;
+        double previousSample = self.lastElapsed;
+        BOOL hadPreviousSample = self.hasElapsedSample;
+        BOOL advanced = hadPreviousSample && rawValue > previousSample + 0.20;
+        BOOL regressed = hadPreviousSample && rawValue < previousSample - 0.35;
+        self.elapsedAdvancing = advanced;
+        if (advanced) {
+            self.stationarySampleCount = 0;
+            self.lastElapsedAdvanceTime = sampleTime;
+        } else if (hadPreviousSample && sampleTime - self.elapsedSampleTime >= 0.55) {
+            self.stationarySampleCount += 1;
+        }
+        self.hasElapsedSample = YES;
+
+        BOOL explicitPaused = self.hasPlaybackRate && self.lastRate <= 0.01;
+        BOOL resumeEvidence = advanced && (self.hasPlaybackRate ? self.ratePositive : YES);
+        if (self.hasManualPlaybackOverride) {
+            if (!self.manualPlaybackOverride) {
+                // A pause command stays authoritative despite stale MR=playing samples.
+                // Release only after playback rate plus MR (or no-rate elapsed movement)
+                // confirms a real resume on distinct post-command samples.
+                if (resumeEvidence && sampleTime > self.manualOverrideStartedAt + 0.25 &&
+                    sampleTime - self.lastManualOverrideEvidenceTime >= 0.35) {
+                    self.manualOverrideEvidenceCount += 1;
+                    self.lastManualOverrideEvidenceTime = sampleTime;
+                } else if (!self.mrIsPlaying && !advanced) {
+                    self.manualOverrideEvidenceCount = 0;
+                    self.lastManualOverrideEvidenceTime = 0.0;
+                }
+                if (self.manualOverrideEvidenceCount >= 2) {
+                    self.hasManualPlaybackOverride = NO;
+                    self.manualOverrideEvidenceCount = 0;
+                    PGDebugLog(@"NowPlaying: 暂停后收到连续播放证据，解除暂停锁定");
+                } else {
+                    self.mrIsPlaying = NO;
+                    self.ratePositive = NO;
+                    self.playing = NO;
+                }
+            } else {
+                // A Play override is temporary: confirm it from fresh MR evidence,
+                // otherwise return to the sampled state after a short acknowledgement window.
+                if ((self.ratePositive && self.mrIsPlaying) || (advanced && self.mrIsPlaying) ||
+                    sampleTime - self.manualOverrideStartedAt > 3.0) {
+                    self.hasManualPlaybackOverride = NO;
+                    self.manualOverrideEvidenceCount = 0;
+                } else {
+                    self.playing = YES;
+                }
+            }
+        }
+
+        BOOL playingSignal;
+        if (self.hasManualPlaybackOverride) {
+            playingSignal = self.manualPlaybackOverride;
+        } else if (self.hasPlaybackRate) {
+            playingSignal = self.ratePositive;
         } else {
-            self.elapsedAdvancing = NO;
-            self.hasElapsedSample = YES;
+            // Apps that omit PlaybackRate remain supported, but a stationary timeline
+            // plus stale MR=playing is treated as paused after two real samples.
+            playingSignal = self.stationarySampleCount < 2 && (self.mrIsPlaying || advanced || wasPlaying);
         }
-        BOOL anySignal = self.mrIsPlaying || (self.hasPlaybackRate && self.ratePositive) || self.elapsedAdvancing;
-        self.silentSampleCount = anySignal ? 0 : (self.silentSampleCount + 1);
-        BOOL playingSignal = self.hasPlaybackRate ? self.ratePositive : (wasPlaying || self.mrIsPlaying || self.elapsedAdvancing);
-        double rawValue = value;
-        double rate = self.hasPlaybackRate ? MAX(0.0, self.lastRate) : 1.0;
-        double predicted = self.elapsedAnchor;
-        if (playingSignal && self.elapsedSampleTime > 0.0) {
-            predicted += MAX(0.0, sampleTime - self.elapsedSampleTime) * rate;
-        }
+        self.silentSampleCount = playingSignal ? 0 : self.silentSampleCount + 1;
+
+        double accepted = rawValue;
         if (self.pendingSeekDeadline > sampleTime) {
-            if (fabs(rawValue - self.pendingSeekTarget) <= 2.0) {
+            if (fabs(rawValue - self.pendingSeekTarget) <= 1.25) {
                 self.pendingSeekDeadline = 0.0;
             } else {
-                // Ignore queued pre-seek samples; the user's target is authoritative.
-                value = self.pendingSeekTarget;
+                accepted = self.pendingSeekTarget;
             }
-        } else if (!timelineChanged && playingSignal && self.hasElapsedSample && value < predicted) {
-            // Same-track MediaRemote callbacks can arrive out of order by several
-            // seconds. Keep playback monotonic; our seek method rebases explicitly.
-            BOOL naturalRestart = self.duration > 0.0 && predicted >= self.duration - 1.5 && rawValue <= 1.5;
-            if (!naturalRestart) value = predicted;
+        } else if (!timelineChanged && hadPreviousSample && (regressed || rawValue < self.elapsed - 0.35)) {
+            // Older callbacks can arrive after newer ones. Accept a natural
+            // end-of-track restart, otherwise require two matching regressed samples
+            // before honoring an external backward seek.
+            BOOL naturalRestart = self.duration > 0.0 && self.elapsed >= self.duration - 1.5 && rawValue <= 1.5;
+            BOOL pendingExternalSeek = self.externalRegressionCandidate > 0.0 &&
+                                      fabs(rawValue - self.externalRegressionCandidate) <= 0.45;
+            if (naturalRestart || pendingExternalSeek) {
+                accepted = rawValue;
+                self.externalRegressionCandidate = 0.0;
+            } else {
+                self.externalRegressionCandidate = rawValue;
+                accepted = self.elapsed;
+            }
         }
+        if (timelineChanged) accepted = rawValue;
+        if (explicitPaused || (self.hasManualPlaybackOverride && !self.manualPlaybackOverride)) accepted = self.elapsed;
+        // Keep the raw callback cursor separate from the clamped presentation value
+        // so duplicate stale frames cannot count as resumed playback evidence.
         self.lastElapsed = rawValue;
-        self.elapsed = value;
-        self.elapsedAnchor = value;
+        self.elapsed = accepted;
+        self.elapsedAnchor = accepted;
         self.elapsedSampleTime = sampleTime;
     } else {
-        // Some MediaRemote replies omit elapsed time transiently. Preserve the
-        // last timeline anchor; resetting to zero here produced visible jumps.
+        // Missing elapsed dictionaries do not erase a valid timeline or fake play.
         self.elapsedAdvancing = NO;
-        self.hasElapsedSample = NO;
+        if (self.hasPlaybackRate && self.lastRate <= 0.01) self.stationarySampleCount += 1;
+        self.elapsedSampleTime = CACurrentMediaTime();
     }
 
     // 进度条要用的总时长与封面。这两个不进签名（否则每秒都在回调），
@@ -438,7 +523,14 @@ static NSString *PGBundleIdentifierForPID(int pid) {
 /// 三路信号取或。只信 MRMediaRemoteGetNowPlayingApplicationIsPlaying 会漏：
 /// 在某些 App（尤其是后台播放）上它稳定返回 NO，歌名就永远出不来。
 - (void)recomputePlaying {
-    _playing = self.mrIsPlaying || self.ratePositive || self.elapsedAdvancing;
+    if (self.hasManualPlaybackOverride) {
+        _playing = self.manualPlaybackOverride;
+    } else if (self.hasPlaybackRate) {
+        // PlaybackRate is the strongest signal: rate 0 must override stale MR=playing.
+        _playing = self.ratePositive;
+    } else {
+        _playing = (self.stationarySampleCount < 2) && (self.mrIsPlaying || self.elapsedAdvancing);
+    }
     if (_playing) self.lastPlayingTime = CACurrentMediaTime();
     [self notifyIfChanged];
 }
@@ -478,7 +570,6 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     double target = MAX(0.0, MIN(seconds, self.duration));
     self.elapsed = target;
     self.elapsedAnchor = target;
-    self.elapsed = target;
     self.lastElapsed = target;
     self.hasElapsedSample = YES;
     self.pendingSeekTarget = target;
@@ -488,7 +579,35 @@ static NSString *PGBundleIdentifierForPID(int pid) {
     [self refresh];
 }
 
+- (void)applyManualPlaybackOverride:(BOOL)playing {
+    self.hasManualPlaybackOverride = YES;
+    self.manualPlaybackOverride = playing;
+    self.playing = playing;
+    self.manualOverrideStartedAt = CACurrentMediaTime();
+    self.manualOverrideEvidenceCount = 0;
+    self.lastManualOverrideEvidenceTime = 0.0;
+    if (!playing) {
+        self.playing = NO;
+        self.mrIsPlaying = NO;
+        self.ratePositive = NO;
+        self.hasPlaybackRate = YES;
+        self.lastRate = 0.0;
+        self.elapsedAdvancing = NO;
+        self.stationarySampleCount = 2;
+        self.lastPlayingTime = 0.0;
+        self.elapsedAnchor = self.elapsed;
+        self.elapsedSampleTime = CACurrentMediaTime();
+    }
+    [self notifyIfChanged];
+}
+
 - (void)sendCommand:(PGMediaCommand)command {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self sendCommand:command]; });
+        return;
+    }
+    if (command == PGMediaCommandPause) [self applyManualPlaybackOverride:NO];
+    else if (command == PGMediaCommandPlay) [self applyManualPlaybackOverride:YES];
     PGLoadMediaRemote();
     if (!PGMRSendCommand) {
         PGDebugLog(@"MediaRemote: 无法发送命令 %ld（符号缺失）", (long)command);

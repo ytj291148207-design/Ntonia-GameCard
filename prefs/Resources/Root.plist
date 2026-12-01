@@ -12,7 +12,9 @@
 			<key>label</key>
 			<string>Ntonia-游戏便捷信息卡片</string>
 			<key>footerText</key>
-			<string>下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度 / 音量）之间切换，双指长按在卡片下方弹出快速调节面板。</string>
+			<string>游戏中下拉呼出；展开播放，长按切换控制；回桌面自动收起。</string>
+			<key>height</key>
+			<integer>16</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -27,12 +29,24 @@
 			<false/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>height</key>
+			<integer>38</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
+			<string>PSSwitchCell</string>
 			<key>label</key>
-			<string>卡片尺寸</string>
+			<string>滑动触觉反馈</string>
+			<key>key</key>
+			<string>VibrationFeedback</string>
+			<key>defaults</key>
+			<string>com.netskao.perfectgrabber</string>
+			<key>default</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>height</key>
+			<integer>36</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -52,7 +66,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -80,7 +94,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -89,12 +103,6 @@
 			<string>readPreferenceValue:</string>
 			<key>set</key>
 			<string>setPreferenceValue:specifier:</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>文字</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -114,7 +122,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -142,7 +150,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -151,12 +159,6 @@
 			<string>readPreferenceValue:</string>
 			<key>set</key>
 			<string>setPreferenceValue:specifier:</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>外观</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -176,7 +178,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -204,7 +206,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -232,7 +234,7 @@
 			<key>showValue</key>
 			<true/>
 			<key>height</key>
-			<integer>76</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
@@ -244,17 +246,13 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>样式与位置</string>
-		</dict>
-		<dict>
-			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>圆角模式 · 全圆角（点击切换）</string>
 			<key>action</key>
 			<string>cycleCornerStyle</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -263,6 +261,8 @@
 			<string>卡片背景颜色（点击选择）</string>
 			<key>action</key>
 			<string>chooseBackgroundColor</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -271,6 +271,8 @@
 			<string>进度条颜色（点击选择）</string>
 			<key>action</key>
 			<string>chooseProgressColor</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -279,12 +281,8 @@
 			<string>卡片质感 · 毛玻璃（点击切换）</string>
 			<key>action</key>
 			<string>cycleBackgroundMode</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>操作</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -293,6 +291,8 @@
 			<string>恢复默认设置</string>
 			<key>action</key>
 			<string>onResetSettings</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -301,12 +301,8 @@
 			<string>注销桌面</string>
 			<key>action</key>
 			<string>onRespring</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Ntonia-游戏便捷信息卡片 · 顶部单卡播放器</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 	</array>
 </dict>

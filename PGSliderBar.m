@@ -54,7 +54,7 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 @property (nonatomic, strong) UIButton *plusButton;
 @property (nonatomic, strong) UISlider *slider;
 @property (nonatomic, strong) UILabel *valueLabel;
-@property (nonatomic, strong) UISelectionFeedbackGenerator *haptics;
+@property (nonatomic, strong) UIImpactFeedbackGenerator *haptics;
 @property (nonatomic, assign) BOOL didBuild;
 @property (nonatomic, assign) BOOL hapticsEnabled;
 @property (nonatomic, assign) NSInteger lastStepIndex;
@@ -245,8 +245,8 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 
 - (void)sliderTouchDown:(UISlider *)slider {
     self.hapticsEnabled = PGSliderVibrationEnabled();
-    self.lastStepIndex = [self stepIndexForValue:slider.value];
     if (self.hapticsEnabled) [self.haptics prepare];
+    self.lastStepIndex = [self stepIndexForValue:slider.value];
     if (self.onEditingChanged) self.onEditingChanged(YES);
 }
 
@@ -259,7 +259,7 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     [slider setValue:(float)value animated:NO];
     NSInteger step = [self stepIndexForValue:value];
     if (self.hapticsEnabled && step != self.lastStepIndex) {
-        [self.haptics selectionChanged];
+        [self.haptics impactOccurred];
         [self.haptics prepare];
     }
     self.lastStepIndex = step;
@@ -274,7 +274,7 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
     [self setValue:current + (direction < 0.0 ? -step : step)];
     self.hapticsEnabled = PGSliderVibrationEnabled();
     if (self.hapticsEnabled) {
-        [self.haptics selectionChanged];
+        [self.haptics impactOccurred];
         [self.haptics prepare];
     }
     if (self.onValueChanged) self.onValueChanged([self value]);
@@ -283,8 +283,8 @@ static UIImage *PGSliderThumbImage(BOOL highlighted) {
 - (void)stepDown { [self stepBy:-1.0]; }
 - (void)stepUp { [self stepBy:1.0]; }
 
-- (UISelectionFeedbackGenerator *)haptics {
-    if (!_haptics) _haptics = [UISelectionFeedbackGenerator new];
+- (UIImpactFeedbackGenerator *)haptics {
+    if (!_haptics) _haptics = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     return _haptics;
 }
 

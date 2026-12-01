@@ -216,7 +216,7 @@ static void PGSetBacklightLevel(float level) {
 @property (nonatomic, strong) MPVolumeView *volumeHost;
 @property (nonatomic, weak) UISlider *systemVolumeSlider;
 @property (nonatomic, strong) UIColor *textColor;
-@property (nonatomic, strong) UISelectionFeedbackGenerator *haptics;
+@property (nonatomic, strong) UIImpactFeedbackGenerator *haptics;
 @property (nonatomic, assign) NSInteger lastHapticStep;
 @property (nonatomic, assign) BOOL hapticsEnabled;
 @property (nonatomic, assign) CGFloat scaleFactor;
@@ -435,14 +435,14 @@ static void PGSetBacklightLevel(float level) {
     [slider setValue:snapped animated:NO];
     NSInteger step = (NSInteger)lroundf(snapped * 100.0f);
     if (tick && self.hapticsEnabled && step != self.lastHapticStep) {
-        [self.haptics selectionChanged];
+        [self.haptics impactOccurred];
         [self.haptics prepare];
     }
     self.lastHapticStep = step;
 }
 
-- (UISelectionFeedbackGenerator *)haptics {
-    if (!_haptics) _haptics = [UISelectionFeedbackGenerator new];
+- (UIImpactFeedbackGenerator *)haptics {
+    if (!_haptics) _haptics = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     return _haptics;
 }
 

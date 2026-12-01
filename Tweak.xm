@@ -207,6 +207,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
 @property (nonatomic, assign) NSInteger frontmostMissCount;
 @property (nonatomic, assign) BOOL frontmostPending;
 @property (nonatomic, assign) BOOL frontmostStalled;
+@property (nonatomic, assign) NSInteger portraitHomeSampleCount;
 @property (nonatomic, assign) CFTimeInterval overlayStartTime;
 @property (nonatomic, assign) BOOL hideScheduled;
 + (instancetype)shared;
@@ -265,10 +266,22 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     // remain stale during the game-to-home handoff.
     UIWindow *window = self.panelWindow ?: self.overlayWindow;
     if (!self.card || !self.container || !window) return;
-    // 常驻浮层阶段：前台应用一旦变化（回桌面 / 切到别的 App）就关闭卡片，避免冲突。
-    // 查询全部丢到后台队列，主线程只负责应用结果，任何一次卡顿都不会冻住桌面。
-    if (self.isOverlayActive) [self pgScheduleFrontmostCheck];
+    // In the persistent game overlay, count actual portrait/home geometry as a
+    // second independent signal. This catches devices where LSWorkspace keeps
+    // returning the game PID after the Home gesture.
     self.isLandscapeVisible = [self isLandscapeForWindow:window];
+    if (self.isOverlayActive) {
+        [self pgScheduleFrontmostCheck];
+        CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
+        BOOL portraitHomeGeometry = screen.height > screen.width * 1.05;
+        if (portraitHomeGeometry) self.portraitHomeSampleCount += 1;
+        else self.portraitHomeSampleCount = 0;
+        if (self.portraitHomeSampleCount >= 2) {
+            PGDebugLog(@"[PG] persistent overlay observed portrait home geometry; recycling card");
+            [self requestHide];
+            return;
+        }
+    }
     if (!self.isLandscapeVisible) {
         self.card.hidden = YES;
         self.container.hidden = YES;
@@ -829,6 +842,7 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.overlayWindow.cardContainer = self.container;
     self.frontmostApp = nil;
     self.frontmostMissCount = 0;
+    self.portraitHomeSampleCount = 0;
     self.overlayStartTime = CACurrentMediaTime();
     [self.panelParent bringSubviewToFront:self.container];
     [self applyLayoutAnimated:NO];
@@ -899,6 +913,8 @@ static BOOL PGIsTopEdgeGrabber(id grabber) {
     self.frontmostApp = nil;
     self.frontmostMissCount = 0;
     self.frontmostPending = NO;
+    self.frontmostStalled = NO;
+    self.portraitHomeSampleCount = 0;
     self.overlayStartTime = 0.0;
     PGDebugLog(@"[PG] hide embedded card");
 }
