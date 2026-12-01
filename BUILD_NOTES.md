@@ -416,3 +416,5 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **改成自绘轨道** `PGNeonTrackView`：放在滑块容器下面一层，宽度按把手位置实时计算，渐变（蓝 → 亮蓝 → 青 → 冰蓝）一次铺满整段，不再有接缝与错位；去掉了未播放段的青色亮边，改成 5.5% 白 + 顶部细高光 + 0.5pt 淡描边，不再像「空心胶囊」。
 - **真实加粗到 11pt**（原 9pt 被 0.7 压成 6.3pt），把手 18pt；去掉纵向缩放，只做平移，圆点恢复正圆。
 - **图标尺寸修正**：列表里显得大，是因为 `NtoniaPGIcon@3x` 是 138px（=46pt），而列表按图片原始点数显示，于是比别的插件（29pt）大一圈。现在拆成两套：`NtoniaPGIcon` 29/58/87（列表用）、`NtoniaPGIconHeader` 46/92/138（页头用），并重新按 70% 卡片占比、居中裁切生成。
+
+<!-- retrigger 1.1-110 build -->
