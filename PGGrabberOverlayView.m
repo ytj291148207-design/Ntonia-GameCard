@@ -911,8 +911,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat buttonSize = 46.0 * scale;
         CGFloat buttonGap = 36.0 * scale;
         CGFloat sliderH = 22.0 * scale;
-        // 底部留 14pt：进度条自身带 5pt 辉光，贴到圆角边缘会被裁掉一圈。
-        CGFloat bottomPad = 14.0 * scale;
+        // 底部留 18pt：进度条自身带 5pt 辉光，贴到圆角边缘会被裁掉一圈；
+        // 14pt 时时间文字底边正好擦着胶囊弧线，真机上看着像被切掉半截。
+        CGFloat bottomPad = 18.0 * scale;
         CGFloat progressY = MAX(albumY + 6.0 * scale, height - bottomPad - sliderH);
         CGFloat controlsY = MAX(albumY, progressY - 6.0 * scale - buttonSize);
         CGFloat artMax = expandedLayout ? (controlsY - 6.0 * scale - albumY) : (height - albumY - 8.0 * scale);
@@ -963,7 +964,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         if (expandedLayout) {
             // Transport controls first; seek rail and time row stay strictly below.
             // 居中进度条，时间秒数分列左右两侧： 0:42 ▬▬▬▬ 3:58
-            CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius);
+            // PGFrameInset 只保证"不越界"：算出来的内缩刚好让时间文字底边擦着
+            // 弧线，视觉上仍像被圆角切了一刀。这里再加 6pt 呼吸位。
+            CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius) + 6.0 * scale;
             CGFloat rowW = MAX(0.0, width - progressInset * 2.0);
             CGFloat timeW = MIN(46.0 * scale, MAX(32.0 * scale, rowW * 0.14));
             CGFloat timeGap = 6.0 * scale;
@@ -1075,7 +1078,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat controlsY = CGRectGetMaxY(self.previousButton.frame);
         CGFloat sliderY = controlsY + 6.0 * scale;
         CGFloat sliderH = 22.0 * scale;
-        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + sliderH, height, radius);
+        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + sliderH, height, radius) + 6.0 * scale;
         CGFloat rowX = sidePad + sliderInset;
         CGFloat rowW = MAX(40.0, width - rowX * 2.0);
         CGFloat timeW = MIN(50.0 * scale, MAX(34.0 * scale, rowW * 0.12));
@@ -1494,7 +1497,9 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 
     // 卡片在宿主里的实际包围盒（带缩放/旋转时 bounds 不准）。
     CGRect cardBox = [host convertRect:self.bounds fromView:self];
-    CGFloat gap = 12.0;
+    // 12pt 在真机上看着几乎贴在一起（卡片底部还有 1pt 描边和辉光），
+    // 进度条又正好在卡片最下面一行，观感就是"被面板压住了"。拉到 20pt。
+    CGFloat gap = 20.0;
     // 面板顶 = 卡片底 + gap，两者绝不重叠。之前只限制了"不超出宿主底部"，
     // 面板一高就被往上顶，直接压住卡片最下面那行进度条/秒数。
     CGFloat hostH = CGRectGetHeight(host.bounds);

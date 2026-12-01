@@ -427,7 +427,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [header addSubview:title];
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-112 · 作者 Ntonia";
+    subtitle.text = @"版本 1.1-113 · 作者 Ntonia";
     subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     subtitle.textColor = PGNeonFaint();
     subtitle.textAlignment = NSTextAlignmentCenter;

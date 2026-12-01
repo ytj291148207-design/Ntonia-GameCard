@@ -66,8 +66,6 @@
 			<real>240.0</real>
 			<key>max</key>
 			<real>900.0</real>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
@@ -94,8 +92,6 @@
 			<integer>20</integer>
 			<key>max</key>
 			<integer>100</integer>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
@@ -122,8 +118,6 @@
 			<real>9.0</real>
 			<key>max</key>
 			<real>50.0</real>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
@@ -150,8 +144,6 @@
 			<integer>0</integer>
 			<key>max</key>
 			<integer>100</integer>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
@@ -178,8 +170,6 @@
 			<integer>5</integer>
 			<key>max</key>
 			<integer>100</integer>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
@@ -206,8 +196,6 @@
 			<integer>0</integer>
 			<key>max</key>
 			<integer>100</integer>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
@@ -234,8 +222,6 @@
 			<real>0.0</real>
 			<key>max</key>
 			<real>160.0</real>
-			<key>showValue</key>
-			<true/>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>
