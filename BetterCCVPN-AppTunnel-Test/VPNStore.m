@@ -212,9 +212,20 @@
         }
         if (!target) {
             for (BCVPNEntry *entry in entries) {
-                if (!entry.connected) continue;
-                if (entry.grade == 2 || entry.active) { target = entry; break; }
+                if (!entry.connected || entry.grade == 2) continue;
+                if (entry.active) { target = entry; break; }
             }
+        }
+        if (!target) {
+            BCVPNEntry *onlyAppTunnel = nil;
+            NSUInteger connectedAppTunnels = 0;
+            for (BCVPNEntry *entry in entries) {
+                if (entry.grade == 2 && entry.connected) {
+                    onlyAppTunnel = entry;
+                    connectedAppTunnels++;
+                }
+            }
+            if (connectedAppTunnels == 1) target = onlyAppTunnel;
         }
         if (target) [self bcv_setEntry:target connected:NO];
         return;
