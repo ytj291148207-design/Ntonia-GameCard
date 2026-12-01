@@ -554,7 +554,7 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 
     [CATransaction commit];
 
-    [self updateSheenAnimationWithWidth:width sheenWidth:sheenWidth];
+    [self updateSheenAnimationWithWidth:width sheenWidth:0.0];
 }
 
 - (void)updateSheenAnimationWithWidth:(CGFloat)width sheenWidth:(CGFloat)sheenWidth {
