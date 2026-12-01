@@ -1,11 +1,15 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <math.h>
+#import <sqlite3.h>
 #import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
 #import <Preferences/PSTableCell.h>
 
 static NSString * const BCStatePath       = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static NSString * const BCLegacyStatePath = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
+static NSString * const BCPowerLogPath    = @"/var/mobile/Library/BatteryLife/CurrentPowerlog.PLSQL";
 
 static UIColor *BCOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1.0]; }
 static UIColor *BCBlue(void)   { return [UIColor colorWithRed:0.33 green:0.43 blue:0.84 alpha:1.0]; }
@@ -17,6 +21,139 @@ static NSDictionary *BCReadState(void) {
         dict = [NSDictionary dictionaryWithContentsOfFile:BCLegacyStatePath];
     }
     return [dict isKindOfClass:NSDictionary.class] ? dict : @{};
+}
+
+#pragma mark - 应用图标
+
+@interface LSApplicationProxy : NSObject
++ (instancetype)applicationProxyForIdentifier:(NSString *)identifier;
+- (NSData *)iconDataForVariant:(int)variant;
+@end
+
+@interface UIImage (BCPrivateIcon)
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bid format:(int)format scale:(CGFloat)scale;
+@end
+
+static NSCache *BCIconCache(void) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 80;
+    });
+    return cache;
+}
+
+// 优先取 LaunchServices 的图标数据，失败再退回 UIKit 私有方法，最后交给调用方画占位图。
+static UIImage *BCAppIcon(NSString *bid) {
+    if (!bid.length) return nil;
+    UIImage *cached = [BCIconCache() objectForKey:bid];
+    if (cached) return cached;
+
+    UIImage *image = nil;
+    Class proxyClass = NSClassFromString(@"LSApplicationProxy");
+    if (proxyClass && [proxyClass respondsToSelector:@selector(applicationProxyForIdentifier:)]) {
+        id proxy = ((id (*)(id, SEL, id))objc_msgSend)(proxyClass,
+                                                       @selector(applicationProxyForIdentifier:), bid);
+        if ([proxy respondsToSelector:@selector(iconDataForVariant:)]) {
+            NSMethodSignature *sig = [proxy methodSignatureForSelector:@selector(iconDataForVariant:)];
+            if (sig) {
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                inv.target = proxy;
+                inv.selector = @selector(iconDataForVariant:);
+                int variant = 2;   // 60x60 @3x
+                [inv setArgument:&variant atIndex:2];
+                [inv invoke];
+                __unsafe_unretained NSData *data = nil;
+                [inv getReturnValue:&data];
+                if (data.length) image = [UIImage imageWithData:data];
+            }
+        }
+    }
+    if (!image && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
+        image = ((id (*)(id, SEL, id, int, CGFloat))objc_msgSend)([UIImage class],
+                @selector(_applicationIconImageForBundleIdentifier:format:scale:), bid, 2, 3.0);
+    }
+    if (image) [BCIconCache() setObject:image forKey:bid];
+    return image;
+}
+
+#pragma mark - 耗电（PowerLog）
+
+static NSString *BCFirstTable(sqlite3 *db, NSString *pattern) {
+    NSString *sql = [NSString stringWithFormat:
+                     @"SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%@' LIMIT 1", pattern];
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) return nil;
+    NSString *name = nil;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char *text = sqlite3_column_text(stmt, 0);
+        if (text) name = [NSString stringWithUTF8String:(const char *)text];
+    }
+    sqlite3_finalize(stmt);
+    return name;
+}
+
+// 节点名形如 App:com.tencent.xin，取出 bundle id
+static NSString *BCBundleFromNode(NSString *node) {
+    if (![node isKindOfClass:NSString.class]) return nil;
+    for (NSString *prefix in @[@"App:", @"Application:", @"app:"]) {
+        if ([node hasPrefix:prefix]) {
+            NSString *rest = [node substringFromIndex:prefix.length];
+            NSRange colon = [rest rangeOfString:@":"];
+            if (colon.location != NSNotFound) rest = [rest substringToIndex:colon.location];
+            return rest.length ? rest : nil;
+        }
+    }
+    return nil;
+}
+
+// 返回 bundle id -> 占总耗电比例（0~1）。读不到就返回 nil，由界面显示 “—”。
+static NSDictionary *BCReadPowerUsage(NSDate *since) {
+    if (![[NSFileManager defaultManager] isReadableFileAtPath:BCPowerLogPath]) return nil;
+
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(BCPowerLogPath.fileSystemRepresentation, &db,
+                        SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return nil;
+    }
+    sqlite3_busy_timeout(db, 800);
+
+    NSDictionary *map = nil;
+    NSString *energyTable = BCFirstTable(db, @"%RootNodeEnergy%");
+    NSString *nodeTable = BCFirstTable(db, @"%EventNone_Nodes%");
+    if (energyTable && nodeTable) {
+        double start = since ? since.timeIntervalSince1970
+                             : ([NSDate.date timeIntervalSince1970] - 86400.0);
+        NSString *sql = [NSString stringWithFormat:
+            @"SELECT n.name, SUM(e.energy) FROM %@ e LEFT JOIN %@ n ON n.node_id = e.node_id "
+             "WHERE e.timestamp >= ? GROUP BY n.name", energyTable, nodeTable];
+        sqlite3_stmt *stmt = NULL;
+        if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(stmt, 1, start);
+            double total = 0;
+            NSMutableDictionary *sums = [NSMutableDictionary dictionary];
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                double energy = sqlite3_column_double(stmt, 1);
+                if (energy <= 0) continue;
+                total += energy;
+                const unsigned char *text = sqlite3_column_text(stmt, 0);
+                if (!text) continue;
+                NSString *bid = BCBundleFromNode([NSString stringWithUTF8String:(const char *)text]);
+                if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
+            }
+            sqlite3_finalize(stmt);
+
+            if (total > 0 && sums.count > 0) {
+                NSMutableDictionary *result = [NSMutableDictionary dictionary];
+                for (NSString *bid in sums) result[bid] = @([sums[bid] doubleValue] / total);
+                map = result;
+            }
+        }
+    }
+    sqlite3_close(db);
+    return map;
 }
 
 #pragma mark - 顶部双环
@@ -145,11 +282,21 @@ static const NSInteger BCTagIcon  = 9101;
 static const NSInteger BCTagTitle = 9102;
 static const NSInteger BCTagValue = 9103;
 static const NSInteger BCTagDot   = 9104;
+static const NSInteger BCTagAppIcon  = 9201;
+static const NSInteger BCTagAppName  = 9202;
+static const NSInteger BCTagAppValue = 9203;
+static const NSInteger BCTagAppTrack = 9204;
+static const NSInteger BCTagAppFill  = 9205;
 
 @interface BatteryCycleTimeSettingsController : PSListController
 @property(nonatomic,strong) NSTimer *refreshTimer;
 @property(nonatomic,strong) NSDictionary<NSString *, NSDictionary *> *values;
 @property(nonatomic,strong) BCRingsView *ringsView;
+@property(nonatomic,strong) NSArray<NSDictionary *> *appRows;
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *powerMap;
+@property(nonatomic,strong) NSDate *powerStamp;
+@property(nonatomic) BOOL powerLoading;
+@property(nonatomic) BOOL powerMode;   // NO = 使用时间（默认），YES = 耗电百分比
 @end
 
 @implementation BatteryCycleTimeSettingsController
@@ -172,6 +319,36 @@ static const NSInteger BCTagDot   = 9104;
         [spec setProperty:row[0] forKey:@"BatteryCycleKey"];
         [spec setProperty:row[2] forKey:@"BatteryCycleIcon"];
         [items addObject:spec];
+    }
+
+    [self buildAppRows];
+    PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
+    [appGroup setProperty:@"点按任意一行，可在使用时间和耗电百分比之间切换。"
+                   forKey:@"footerText"];
+    [items addObject:appGroup];
+    if (self.appRows.count == 0) {
+        PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有应用使用记录"
+                                                            target:self
+                                                               set:NULL
+                                                               get:NULL
+                                                            detail:Nil
+                                                              cell:PSStaticTextCell
+                                                              edit:Nil];
+        [empty setProperty:@"appEmpty" forKey:@"BatteryCycleKey"];
+        [items addObject:empty];
+    } else {
+        for (NSDictionary *row in self.appRows) {
+            PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[@"name"]
+                                                               target:self
+                                                                  set:NULL
+                                                                  get:NULL
+                                                               detail:Nil
+                                                                 cell:PSStaticTextCell
+                                                                 edit:Nil];
+            [spec setProperty:[@"app:" stringByAppendingString:row[@"bid"]] forKey:@"BatteryCycleKey"];
+            [spec setProperty:@54 forKey:@"height"];
+            [items addObject:spec];
+        }
     }
 
     [items addObject:[PSSpecifier groupSpecifierWithName:@"状态与时间"]];
@@ -236,6 +413,16 @@ static const NSInteger BCTagDot   = 9104;
     }
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.powerMode = NO;          // 每次进入默认显示使用时间
+    self.powerStamp = nil;        // 强制重读一次耗电
+    [self buildAppRows];
+    _specifiers = nil;            // 行数随应用数量变化，重建一次
+    [self reloadSpecifiers];
+    [self refreshValues];
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self.refreshTimer invalidate];
@@ -261,6 +448,90 @@ static const NSInteger BCTagDot   = 9104;
     return [NSDateFormatter localizedStringFromDate:date
                                           dateStyle:NSDateFormatterShortStyle
                                           timeStyle:NSDateFormatterShortStyle];
+}
+
+#pragma mark - 应用使用数据
+
+// 与 refreshValues 一致的外推口径：只在心跳新鲜时补最近一小段。
+- (double)liveScreenOn:(NSDictionary *)d {
+    double on = [d[@"screenOnSeconds"] doubleValue];
+    NSDate *lastTick = [d[@"lastTick"] isKindOfClass:NSDate.class] ? d[@"lastTick"] : nil;
+    NSDate *heartbeat = [d[@"lastHeartbeat"] isKindOfClass:NSDate.class] ? d[@"lastHeartbeat"] : nil;
+    NSTimeInterval age = heartbeat ? [NSDate.date timeIntervalSinceDate:heartbeat] : CGFLOAT_MAX;
+    if ([d[@"active"] boolValue] && age >= 0 && age < 120 && lastTick) {
+        double delta = MAX(0, [NSDate.date timeIntervalSinceDate:lastTick]);
+        if (delta < 6.0 && [d[@"lastTickScreenOn"] boolValue]) on += delta;
+    }
+    return on;
+}
+
+- (void)buildAppRows {
+    NSDictionary *d = BCReadState();
+    double on = [self liveScreenOn:d];
+    NSDictionary *usage = d[@"appUsage"];
+    NSDictionary *names = d[@"appNames"];
+    if (![usage isKindOfClass:NSDictionary.class] || usage.count == 0 || on <= 0) {
+        self.appRows = @[];
+        return;
+    }
+
+    NSArray *sorted = [usage keysSortedByValueUsingSelector:@selector(compare:)];
+    NSMutableArray *picked = [NSMutableArray array];
+    for (NSInteger i = (NSInteger)sorted.count - 1; i >= 0 && picked.count < 6; i--) {
+        NSString *bid = sorted[(NSUInteger)i];
+        if ([usage[bid] doubleValue] >= 1.0) [picked addObject:bid];
+    }
+
+    NSDictionary *power = self.powerMap;
+    NSMutableArray *rows = [NSMutableArray array];
+    double sum = 0, appPower = 0;
+    for (NSString *bid in picked) {
+        double sec = [usage[bid] doubleValue];
+        sum += sec;
+        double pct = [power[bid] isKindOfClass:NSNumber.class] ? [power[bid] doubleValue] : -1;
+        if (pct >= 0) appPower += pct;
+        NSString *name = [names[bid] isKindOfClass:NSString.class] ? names[bid] : nil;
+        [rows addObject:@{@"bid": bid,
+                          @"name": name.length ? name : bid,
+                          @"sec": @(sec),
+                          @"frac": @(on > 0 ? MIN(1.0, sec / on) : 0),
+                          @"power": @(pct)}];
+    }
+
+    double other = MAX(0.0, on - sum);
+    if (other >= 30) {
+        [rows addObject:@{@"bid": @"__other__",
+                          @"name": @"其他进程",
+                          @"sec": @(other),
+                          @"frac": @(on > 0 ? MIN(1.0, other / on) : 0),
+                          @"power": @(power ? MAX(0.0, 1.0 - appPower) : -1),
+                          @"other": @YES}];
+    }
+    self.appRows = rows;
+}
+
+- (NSDictionary *)rowForBundleID:(NSString *)bid {
+    for (NSDictionary *row in self.appRows) {
+        if ([row[@"bid"] isEqualToString:bid]) return row;
+    }
+    return nil;
+}
+
+// PowerLog 解析较重，放后台做，60 秒内复用结果。
+- (void)loadPowerUsageIfNeeded {
+    if (self.powerLoading) return;
+    if (self.powerStamp && [NSDate.date timeIntervalSinceDate:self.powerStamp] < 60) return;
+    self.powerLoading = YES;
+    NSDictionary *state = BCReadState();
+    NSDate *since = [state[@"cycleStart"] isKindOfClass:NSDate.class] ? state[@"cycleStart"] : nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSDictionary *map = BCReadPowerUsage(since);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.powerLoading = NO;
+            self.powerStamp = [NSDate date];
+            self.powerMap = map;
+        });
+    });
 }
 
 - (void)refreshValues {
@@ -321,11 +592,15 @@ static const NSInteger BCTagDot   = 9104;
                            @"v": [NSString stringWithFormat:@"%@ · %@", charging ? @"充电中" : @"未充电", level],
                            @"c": [UIColor secondaryLabelColor]},
         @"cycleStart": @{@"t": @"本轮开始", @"v": [self stringForDate:d[@"cycleStart"]], @"c": [UIColor secondaryLabelColor]},
-        @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]}
+        @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
+        @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]}
     };
 
     double total = on + off;
     [self.ringsView updateOnFraction:(total > 0 ? on / total : 0.5)];
+
+    [self loadPowerUsageIfNeeded];
+    [self buildAppRows];
 
     for (UITableViewCell *cell in self.table.visibleCells) {
         NSIndexPath *ip = [self.table indexPathForCell:cell];
@@ -337,9 +612,135 @@ static const NSInteger BCTagDot   = 9104;
     [self configureCell:cell atIndexPath:indexPath];
 }
 
+#pragma mark - 应用行
+
+- (void)configureAppCell:(UITableViewCell *)cell bundleID:(NSString *)bid {
+    BOOL isOther = [bid isEqualToString:@"__other__"];
+    NSDictionary *row = [self rowForBundleID:bid];
+
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.separatorInset = UIEdgeInsetsMake(0, 74, 0, 0);
+    if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
+
+    UIView *content = cell.contentView;
+    CGFloat W = content.bounds.size.width;
+    CGFloat H = content.bounds.size.height;
+    CGFloat right = W - 32;
+
+    UIImageView *icon = (UIImageView *)[content viewWithTag:BCTagAppIcon];
+    if (!icon) {
+        icon = [UIImageView new];
+        icon.tag = BCTagAppIcon;
+        icon.layer.cornerRadius = 7;
+        icon.layer.cornerCurve = kCACornerCurveContinuous;
+        icon.clipsToBounds = YES;
+        [content addSubview:icon];
+    }
+    icon.frame = CGRectMake(32, (H - 30) / 2.0, 30, 30);
+    UIImage *appImage = isOther ? nil : BCAppIcon(bid);
+    if (appImage) {
+        icon.image = appImage;
+        icon.backgroundColor = [UIColor clearColor];
+        icon.contentMode = UIViewContentModeScaleAspectFill;
+        icon.tintColor = nil;
+    } else {
+        icon.contentMode = UIViewContentModeCenter;
+        icon.backgroundColor = isOther ? [UIColor systemGray2Color] : [UIColor systemGray3Color];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:15
+                                                                                        weight:UIFontWeightSemibold];
+        icon.image = [UIImage systemImageNamed:(isOther ? @"ellipsis" : @"app.fill") withConfiguration:cfg];
+        icon.tintColor = [UIColor whiteColor];
+    }
+
+    UILabel *name = [content viewWithTag:BCTagAppName];
+    if (!name) {
+        name = [UILabel new];
+        name.tag = BCTagAppName;
+        name.font = [UIFont systemFontOfSize:15];
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
+        [content addSubview:name];
+    }
+    name.text = [row[@"name"] isKindOfClass:NSString.class] ? row[@"name"] : bid;
+    name.textColor = isOther ? [UIColor secondaryLabelColor] : [UIColor labelColor];
+
+    UILabel *value = [content viewWithTag:BCTagAppValue];
+    if (!value) {
+        value = [UILabel new];
+        value.tag = BCTagAppValue;
+        value.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        [content addSubview:value];
+    }
+
+    double pct = [row[@"power"] isKindOfClass:NSNumber.class] ? [row[@"power"] doubleValue] : -1;
+    NSString *text;
+    if (self.powerMode) {
+        text = pct >= 0 ? [NSString stringWithFormat:@"%ld%%", (long)lround(pct * 100)] : @"—";
+    } else {
+        text = row ? [self clock:[row[@"sec"] doubleValue]] : @"—";
+    }
+    value.text = text;
+    value.textColor = isOther ? [UIColor secondaryLabelColor] : [UIColor labelColor];
+    [value sizeToFit];
+    value.frame = CGRectMake(right - value.frame.size.width, 8, value.frame.size.width, 18);
+
+    name.frame = CGRectMake(74, 8, MAX(40, value.frame.origin.x - 74 - 8), 18);
+
+    UIView *track = [content viewWithTag:BCTagAppTrack];
+    if (!track) {
+        track = [UIView new];
+        track.tag = BCTagAppTrack;
+        track.layer.cornerRadius = 1.5;
+        [content addSubview:track];
+    }
+    UIView *fill = [content viewWithTag:BCTagAppFill];
+    if (!fill) {
+        fill = [UIView new];
+        fill.tag = BCTagAppFill;
+        fill.layer.cornerRadius = 1.5;
+        [content addSubview:fill];
+    }
+
+    CGFloat barWidth = MAX(0, right - 74);
+    double frac = 0;
+    if (row) frac = self.powerMode ? MAX(0, MIN(1, pct)) : [row[@"frac"] doubleValue];
+    CGFloat fillWidth = frac > 0 ? MAX(4, barWidth * frac) : 0;
+
+    track.hidden = (row == nil);
+    track.frame = CGRectMake(74, 37, barWidth, 3);
+    track.backgroundColor = [UIColor tertiarySystemFillColor];
+
+    fill.hidden = (row == nil || fillWidth <= 0);
+    fill.frame = CGRectMake(74, 37, fillWidth, 3);
+    fill.backgroundColor = isOther ? [UIColor systemGray3Color] : BCOrange();
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSNumber *height = [spec propertyForKey:@"height"];
+    if ([height isKindOfClass:NSNumber.class] && height.doubleValue > 0) return height.doubleValue;
+    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    [tableView deselectRowAtIndexPath:indexPath animated:NO];
+    if (![key hasPrefix:@"app:"]) return;
+
+    self.powerMode = !self.powerMode;
+    for (UITableViewCell *cell in tableView.visibleCells) {
+        NSIndexPath *path = [tableView indexPathForCell:cell];
+        if (path) [self configureCell:cell atIndexPath:path];
+    }
+}
+
 - (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    if ([key hasPrefix:@"app:"]) {
+        [self configureAppCell:cell bundleID:[key substringFromIndex:4]];
+        return;
+    }
     NSDictionary *info = key ? self.values[key] : nil;
     if (!info) return;
 

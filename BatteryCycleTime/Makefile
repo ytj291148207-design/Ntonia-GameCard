@@ -12,6 +12,7 @@ BUNDLE_NAME = BatteryCycleTimeSettings
 BatteryCycleTimeSettings_FILES = SettingsController.m
 BatteryCycleTimeSettings_INSTALL_PATH = /Library/PreferenceBundles
 BatteryCycleTimeSettings_FRAMEWORKS = Foundation UIKit
+BatteryCycleTimeSettings_LIBRARIES = sqlite3
 BatteryCycleTimeSettings_CFLAGS = -fobjc-arc -fno-autolink
 BatteryCycleTimeSettings_LDFLAGS = -undefined dynamic_lookup
 BatteryCycleTimeSettings_RESOURCE_DIRS = SettingsResources

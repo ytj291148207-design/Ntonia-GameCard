@@ -29,6 +29,7 @@ static const NSTimeInterval BCRestartGap    = 600.0;  // 进程重启后允许�
 static BOOL gReady = NO;
 static NSMutableDictionary *gState = nil;
 static int gScreenOn = -1;                 // 1 亮屏 / 0 熄屏 / -1 未知
+static NSString *gLastApp = nil;           // 上一次结算时最前台的应用 bundle id
 static NSString *gScreenSource = @"none";
 static BOOL gCharging = NO;
 static BOOL gSawFull = NO;
@@ -91,6 +92,111 @@ static void BCSaveState(BOOL force) {
     }
 }
 
+#pragma mark - 前台应用
+
+// 全部走 respondsToSelector 探测，避开不同系统版本上方法名的差异。
+static id BCAppForBundleID(NSString *bid) {
+    if (!bid.length) return nil;
+    Class cls = NSClassFromString(@"SBApplicationController");
+    if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
+    id ctrl = ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
+    for (NSString *name in @[@"applicationWithBundleIdentifier:", @"applicationWithDisplayIdentifier:"]) {
+        SEL sel = NSSelectorFromString(name);
+        if ([ctrl respondsToSelector:sel]) {
+            id app = ((id (*)(id, SEL, id))objc_msgSend)(ctrl, sel, bid);
+            if (app) return app;
+        }
+    }
+    return nil;
+}
+
+static NSString *BCBundleIDOf(id app) {
+    if (!app) return nil;
+    for (NSString *name in @[@"bundleIdentifier", @"displayIdentifier"]) {
+        SEL sel = NSSelectorFromString(name);
+        if ([app respondsToSelector:sel]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(app, sel);
+            if ([v isKindOfClass:[NSString class]] && [v length]) return v;
+        }
+    }
+    return nil;
+}
+
+// 前台应用：先遍历 runningApplications 找 isFrontmost，再退回 SBWorkspace。
+static id BCFrontmostApp(void) {
+    Class cls = NSClassFromString(@"SBApplicationController");
+    if (cls && [cls respondsToSelector:@selector(sharedInstance)]) {
+        id ctrl = ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
+        if ([ctrl respondsToSelector:@selector(runningApplications)]) {
+            NSArray *apps = ((id (*)(id, SEL))objc_msgSend)(ctrl, @selector(runningApplications));
+            if ([apps isKindOfClass:[NSArray class]]) {
+                for (id app in apps) {
+                    for (NSString *name in @[@"isFrontmost", @"isFrontmostApplication"]) {
+                        SEL sel = NSSelectorFromString(name);
+                        if ([app respondsToSelector:sel] &&
+                            ((BOOL (*)(id, SEL))objc_msgSend)(app, sel)) return app;
+                    }
+                }
+            }
+        }
+    }
+    Class ws = NSClassFromString(@"SBWorkspace");
+    if (ws && [ws respondsToSelector:@selector(mainWorkspace)]) {
+        id workspace = ((id (*)(id, SEL))objc_msgSend)(ws, @selector(mainWorkspace));
+        for (NSString *name in @[@"frontmostApplication", @"_frontmostApplication"]) {
+            SEL sel = NSSelectorFromString(name);
+            if ([workspace respondsToSelector:sel]) {
+                id app = ((id (*)(id, SEL))objc_msgSend)(workspace, sel);
+                if (app) return app;
+            }
+        }
+    }
+    return nil;
+}
+
+static NSString *BCDisplayNameOf(id app) {
+    if (!app) return nil;
+    for (NSString *name in @[@"displayName", @"applicationName"]) {
+        SEL sel = NSSelectorFromString(name);
+        if ([app respondsToSelector:sel]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(app, sel);
+            if ([v isKindOfClass:[NSString class]] && [v length]) return v;
+        }
+    }
+    return nil;
+}
+
+// 把一段时间记到指定应用的桶里；名称只在第一次见到时查询并缓存。
+static void BCAddAppTime(NSString *bid, NSTimeInterval delta) {
+    if (!bid.length || delta <= 0) return;
+    NSMutableDictionary *usage = gState[@"appUsage"];
+    if (![usage isKindOfClass:[NSMutableDictionary class]]) {
+        usage = [NSMutableDictionary dictionary];
+        gState[@"appUsage"] = usage;
+    }
+    usage[bid] = @([usage[bid] doubleValue] + delta);
+
+    NSMutableDictionary *names = gState[@"appNames"];
+    if (![names isKindOfClass:[NSMutableDictionary class]]) {
+        names = [NSMutableDictionary dictionary];
+        gState[@"appNames"] = names;
+    }
+    if (![names[bid] isKindOfClass:[NSString class]]) {
+        NSString *display = BCDisplayNameOf(BCAppForBundleID(bid));
+        if (display.length) names[bid] = display;
+    }
+
+    // 防止长期使用后字典无限膨胀，只保留用时最长的 30 个。
+    if (usage.count > 40) {
+        NSArray *sorted = [usage keysSortedByValueUsingSelector:@selector(compare:)];
+        for (NSUInteger i = 0; i + 30 < sorted.count; i++) {
+            [usage removeObjectForKey:sorted[i]];
+            [names removeObjectForKey:sorted[i]];
+        }
+    }
+    gDirty = YES;
+}
+
 #pragma mark - 记账
 
 // 把「上次结算点 -> now」这段时间记到当前屏幕状态对应的桶里。
@@ -105,6 +211,7 @@ static void BCAdvanceTo(NSDate *now) {
     if (delta > 0 && BCFlag(@"active") && gScreenOn >= 0) {
         NSString *bucket = (gScreenOn == 1) ? @"screenOnSeconds" : @"screenOffSeconds";
         gState[bucket] = @(BCNumber(bucket) + delta);
+        if (gScreenOn == 1) BCAddAppTime(gLastApp, delta);   // 亮屏时间同时归属到最前台应用
         gDirty = YES;
     }
     gState[@"lastTick"] = now;
@@ -116,6 +223,8 @@ static void BCStartCycle(NSDate *now) {
     [gState removeObjectForKey:@"cycleEnd"];
     gState[@"screenOnSeconds"] = @0;
     gState[@"screenOffSeconds"] = @0;
+    [gState removeObjectForKey:@"appUsage"];
+    [gState removeObjectForKey:@"appNames"];
     gState[@"lastTick"] = now;
     gState[@"lastTickScreenOn"] = @(gScreenOn == 1);
     gState[@"waitingForUnplug"] = @NO;
@@ -232,6 +341,15 @@ static void BCSample(void) {
     // 3) 剩余时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
+    // 4) 记录本时刻最前台应用，下一段亮屏时间记到它头上
+    id front = BCFrontmostApp();
+    NSString *frontID = BCBundleIDOf(front);
+    if (![frontID isEqualToString:gLastApp]) {
+        gLastApp = frontID;
+        gState[@"frontApp"] = frontID ?: @"";
+        gDirty = YES;
+    }
+
     gState[@"lastCharging"] = @(charging);
     gState[@"lastBatteryPercent"] = @(percent);
     gState[@"sawFull"] = @(gSawFull);
@@ -308,6 +426,7 @@ static void BCStartTracker(void) {
     gTimer = timer;
     dispatch_resume(gTimer);
 
+    gLastApp = BCBundleIDOf(BCFrontmostApp());
     BCSample();
     BCSaveState(YES);
 }
