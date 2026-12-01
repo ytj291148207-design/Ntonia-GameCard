@@ -4,7 +4,7 @@ THEOS_PACKAGE_SCHEME ?= rootless
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = BatteryCycleTime
-BatteryCycleTime_FILES = Tweak.xm
+BatteryCycleTime_FILES = Tweak.xm BatteryPower.m
 BatteryCycleTime_CFLAGS = -fobjc-arc
 BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation IOKit CydiaSubstrate
 

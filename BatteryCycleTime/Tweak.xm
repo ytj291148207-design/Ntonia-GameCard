@@ -7,9 +7,6 @@
 #import <sys/sysctl.h>
 #import <sys/resource.h>
 #import <mach/mach_time.h>
-#import <IOKit/IOKitLib.h>
-#import <IOKit/ps/IOPowerSources.h>
-#import <IOKit/ps/IOPSKeys.h>
 
 // iOS SDK 没有公开 libproc.h，但这些符号都在 libSystem 里，按签名自行声明。
 // .xm 走 ObjC++，必须用 extern "C" 否则会被按 C++ 规则改编成 _Z13proc_listpids...
@@ -449,59 +446,16 @@ static BOOL BCIsCharging(UIDeviceBatteryState state) {
 }
 
 // 电源信息：瞬时电流（mA，放电为负）与电池满充容量（mAh）。取不到返回 -1。
-// 先读 AppleSmartBattery 的原始属性（越狱环境 SpringBoard 有权限），拿不到再退回 IOPowerSources。
+// 具体读取放在 BatteryPower.m，避免 IOKit 头在 ObjC++ 里的模块检查问题。
+extern "C" {
+double BCCurrentMilliamps(void);
+double BCCapacityMilliampHours(void);
+}
+
 static NSDictionary *BCPowerSourceInfo(void) {
-    double current = -1, capacity = -1;
-
-    io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault,
-                                                   IOServiceMatching("AppleSmartBattery"));
-    if (svc) {
-        CFTypeRef v = IORegistryEntryCreateCFProperty(svc, CFSTR("Amperage"),
-                                                      kCFAllocatorDefault, 0);
-        if (v) {
-            if (CFGetTypeID(v) == CFNumberGetTypeID()) {
-                int x = 0;
-                if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &x)) current = x;
-            }
-            CFRelease(v);
-        }
-        v = IORegistryEntryCreateCFProperty(svc, CFSTR("AppleRawMaxCapacity"),
-                                            kCFAllocatorDefault, 0);
-        if (v) {
-            if (CFGetTypeID(v) == CFNumberGetTypeID()) {
-                int x = 0;
-                if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &x)) capacity = x;
-            }
-            CFRelease(v);
-        }
-        IOObjectRelease(svc);
-    }
-
-    if (current < 0 || capacity < 100) {
-        CFTypeRef blob = IOPSCopyPowerSourcesInfo();
-        if (blob) {
-            CFArrayRef list = IOPSCopyPowerSourcesList(blob);
-            if (list && CFArrayGetCount(list) > 0) {
-                CFDictionaryRef desc = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, 0));
-                if (desc) {
-                    CFNumberRef num = (CFNumberRef)CFDictionaryGetValue(desc, CFSTR(kIOPSCurrentKey));
-                    if (num && current < 0) {
-                        int x = 0;
-                        if (CFNumberGetValue(num, kCFNumberIntType, &x)) current = x;
-                    }
-                    num = (CFNumberRef)CFDictionaryGetValue(desc, CFSTR(kIOPSMaxCapacityKey));
-                    if (num && capacity < 100) {
-                        int x = 0;
-                        if (CFNumberGetValue(num, kCFNumberIntType, &x)) capacity = x;
-                    }
-                }
-            }
-            if (list) CFRelease(list);
-            CFRelease(blob);
-        }
-    }
-
-    if (current < 0 && capacity < 0) return nil;
+    double current = BCCurrentMilliamps();
+    double capacity = BCCapacityMilliampHours();
+    if (current < 0 && capacity < 100) return nil;
     return @{@"current": @(current), @"capacity": @(capacity)};
 }
 
