@@ -24,6 +24,11 @@
         },
         {
           "class": "DepictionMarkdownView",
+          "markdown": "**2.1：设置页支持自定义背景，自动适配系统深浅色**",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionMarkdownView",
           "markdown": "**2.0：新增点击专辑跳转播放器**",
           "useSpacing": false
         }
