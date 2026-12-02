@@ -1444,17 +1444,60 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
             strongSelf.artworkFallbackLabel.transform = CGAffineTransformIdentity;
         } completion:nil];
 
-        if ([strongSelf pgOpenApplicationWithBundleIdentifier:bundleIdentifier]) {
-            if (strongSelf.onClose) strongSelf.onClose();
-        } else {
-            UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-            [feedback notificationOccurred:UINotificationFeedbackTypeError];
+        // 先收卡片再发启动请求：两者互不等待，界面不会停在"点下去没反应"的状态。
+        if (strongSelf.onClose) strongSelf.onClose();
+
+        if (![strongSelf pgLaunchApplicationAsynchronously:bundleIdentifier]) {
+            // 快路径不可用才走同步接口，而且必须离开主线程，否则 SpringBoard 会一直卡到
+            // 启动事务结束（上一版点封面卡几秒就是 LSApplicationWorkspace 同步等待造成的）。
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                [strongSelf pgOpenApplicationSynchronously:bundleIdentifier];
+            });
         }
     });
 }
 
-/// SpringBoard 进程内拉起指定 App。返回 YES 只代表调用被接受。
-- (BOOL)pgOpenApplicationWithBundleIdentifier:(NSString *)bundleIdentifier {
+/// 走 SpringBoard 自己的启动入口，调用即返回、不等待启动事务：
+/// 1) `-[FBSSystemService openApplication:options:withResult:]`（iOS 13+ 的异步 XPC 接口）
+/// 2) `-[SBApplication launch]`（老系统上的原生命令，异步）
+/// 返回 NO 表示两条快路径都不可用，调用方需要退回同步接口。
+- (BOOL)pgLaunchApplicationAsynchronously:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return NO;
+
+    @try {
+        Class serviceClass = NSClassFromString(@"FBSSystemService");
+        if ([serviceClass respondsToSelector:@selector(sharedService)]) {
+            id service = ((id (*)(id, SEL))objc_msgSend)(serviceClass, @selector(sharedService));
+            SEL openSelector = NSSelectorFromString(@"openApplication:options:withResult:");
+            if ([service respondsToSelector:openSelector]) {
+                void (^result)(NSError *) = ^(NSError *error) {};
+                ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSelector, bundleIdentifier, @{}, (id)result);
+                return YES;
+            }
+        }
+    } @catch (__unused NSException *exception) {}
+
+    @try {
+        Class controllerClass = NSClassFromString(@"SBApplicationController");
+        if ([controllerClass respondsToSelector:@selector(sharedInstance)]) {
+            id controller = ((id (*)(id, SEL))objc_msgSend)(controllerClass, @selector(sharedInstance));
+            SEL lookupSelector = NSSelectorFromString(@"applicationWithBundleIdentifier:");
+            if ([controller respondsToSelector:lookupSelector]) {
+                id application = ((id (*)(id, SEL, id))objc_msgSend)(controller, lookupSelector, bundleIdentifier);
+                SEL launchSelector = NSSelectorFromString(@"launch");
+                if (application && [application respondsToSelector:launchSelector]) {
+                    ((void (*)(id, SEL))objc_msgSend)(application, launchSelector);
+                    return YES;
+                }
+            }
+        }
+    } @catch (__unused NSException *exception) {}
+
+    return NO;
+}
+
+/// 同步兜底：返回 YES 只代表调用被接受，且会阻塞调用线程到启动事务结束，别在主线程用。
+- (BOOL)pgOpenApplicationSynchronously:(NSString *)bundleIdentifier {
     if (bundleIdentifier.length == 0) return NO;
 
     Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
@@ -1470,14 +1513,6 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
                 return YES;
             }
         }
-    }
-
-    // 兜底：个别系统版本上 LSApplicationWorkspace 不可用，退回旧接口。
-    UIApplication *application = UIApplication.sharedApplication;
-    SEL legacySelector = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
-    if ([application respondsToSelector:legacySelector]) {
-        ((void (*)(id, SEL, id, BOOL))objc_msgSend)(application, legacySelector, bundleIdentifier, NO);
-        return YES;
     }
     return NO;
 }

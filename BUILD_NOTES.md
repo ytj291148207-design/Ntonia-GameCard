@@ -490,3 +490,7 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 
 - **点击封面回到播放器**：媒体卡的专辑封面加单击手势，取 `PGNowPlaying.bundleIdentifier`（MediaRemote 记录的正在播放客户端），用 `LSApplicationWorkspace openApplicationWithBundleID:` 把音乐 App 拉到前台，成功后卡片自动收起；取不到来源 App 时只给警告震动，不猜也不跳。
 - **仓库改名同步**：仓库 `Ntonia-PreferenceLoader` → `Ntonia-GameCard`，`control` 的 icon 链接与歌词查询的 User-Agent 一并换到新仓库名。
+
+## 1.1-120（2026-12-02）
+
+- **修复点封面卡几秒**：`LSApplicationWorkspace openApplicationWithBundleID:` 在 SpringBoard 进程里会同步等待整个启动事务（App 冷启动 + 场景创建 + 切换动画）结束才返回，主线程被占住，表现就是"点下去不动，几秒后才进去"。改为先收卡片、再走 FrontBoard 的 `FBSSystemService openApplication:options:withResult:`（异步 XPC，调用即返回）；`SBApplication launch` 作为次选；同步的 `LSApplicationWorkspace` 只作最后兜底且强制放到后台队列，主线程不再被阻塞。
