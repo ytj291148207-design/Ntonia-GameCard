@@ -176,6 +176,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) NSDate *pendingPlaybackDeadline;
 @property (nonatomic, strong) PGGlowProgressView *progressSlider;
 @property (nonatomic, assign) BOOL isSeeking;
+/// 最近一次拖动/点按进度条的时刻。手势被系统抢走时 touchesEnded 可能不来，
+/// isSeeking 卡在 YES 会让进度条和秒数永久冻住 —— 用它做超时自愈。
+@property (nonatomic, assign) NSTimeInterval seekTouchStamp;
 @property (nonatomic, assign) double displayedSeekElapsed;
 @property (nonatomic, assign) NSInteger lastHapticStep;
 @property (nonatomic, assign) NSInteger seekDetentCount;
@@ -223,7 +226,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _backgroundOpacity = PGClamp(preferences.cardOpacity, 0.0, 1.0);
     _cornerRadius = PGClamp(preferences.cardCornerRadius, 0.0, 160.0);
     _cornerStyle = MAX(0, MIN(3, preferences.cornerStyle));
-    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.20, 2.00);
+    _cardHeightScale = PGClamp(preferences.cardHeightScale, 0.20, 1.00);
     _fontWeight = PGClamp(preferences.fontWeight, 0.0, 1.0);
     _longPressControls = YES;
     _expanded = NO; // 固定两行默认；下拉展开进度与控制，长按切换形态，上滑回收卡片。
@@ -373,6 +376,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _progressSlider.onSeekBegan = ^(float value) { [weakSliderSelf progressBeganAtValue:value]; };
     _progressSlider.onSeekChanged = ^(float value) { [weakSliderSelf progressChangedToValue:value]; };
     _progressSlider.onSeekEnded = ^(float value) { [weakSliderSelf progressEndedAtValue:value]; };
+    _progressSlider.onSeekCancelled = ^{ [weakSliderSelf progressCancelled]; };
     [self addSubview:_progressSlider];
 
     _elapsedLabel = [self newLabelWithWeight:UIFontWeightRegular alignment:NSTextAlignmentLeft];
@@ -543,7 +547,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 - (void)ignoreInteractionShieldTap:(UITapGestureRecognizer *)recognizer { /* deliberate no-op */ }
 - (CGFloat)cardHeightScale { return _cardHeightScale; }
 - (void)setCardHeightScale:(CGFloat)value {
-    CGFloat next = PGClamp(value, 0.20, 2.00);
+    CGFloat next = PGClamp(value, 0.20, 1.00);
     if (fabs(next - _cardHeightScale) < 0.001) return;
     _cardHeightScale = next;
     CGFloat height = [self heightForCurrentWidth];
@@ -613,10 +617,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 
 - (CGFloat)collapsedHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 1.00);
     BOOL compact = self.compactMode;
     CGFloat statusH = [self statusRowHeightForCompact:compact scale:scale];
-    CGFloat baseline = (compact ? 94.0 : 112.0) * scale;
+    CGFloat baseline = (compact ? 106.0 : 112.0) * scale;
     // 大字号时状态行变高，卡片最小高度同步长高，避免内容被裁切。
     // 高度滑块下限已放到 20%，这里只保留"状态行不被裁切"的绝对底线。
     return MAX(44.0 * scale, baseline * vertical + MAX(0.0, statusH - (compact ? 22.0 : 27.0) * scale));
@@ -625,10 +629,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 /// 控制卡（亮度/音量）的固定高度：状态行 + 两条滑杆。
 - (CGFloat)controlsHeightForWidth:(CGFloat)width {
     CGFloat scale = PGClamp(self.cardScale, 0.65, 1.60);
-    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
+    CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 1.00);
     CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
     CGFloat content = (8.0 + statusH / scale + 5.0 + 88.0 + 8.0) * scale;
-    return MAX(104.0 * scale, content * MAX(0.20, MIN(2.00, vertical)));
+    return MAX(104.0 * scale, content * MAX(0.20, MIN(1.00, vertical)));
 }
 
 - (CGFloat)expandedHeightForWidth:(CGFloat)width {
@@ -636,15 +640,24 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat delta = MAX(0.0, [self statusRowHeightForCompact:self.compactMode scale:scale] -
                             (self.compactMode ? 22.0 : 27.0) * scale);
     if (self.compactMode) {
-        CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 2.00);
+        CGFloat vertical = PGClamp(self.cardHeightScale, 0.20, 1.00);
         // 用屏幕坐标空间判断横竖屏：面板窗口本身可能是竖屏形状，游戏却是横屏。
         CGSize screen = UIScreen.mainScreen.coordinateSpace.bounds.size;
         BOOL landscape = screen.width > screen.height * 1.05;
-        if (landscape) return PGClamp(198.0 * vertical * scale + delta * 2.0, 120.0 * scale, 700.0 * scale);
+        // Reserve enough space for the status row, album row, controls, and the
+        // separate progress/time footer even when the height slider is minimized.
+        CGFloat compactStatus = [self statusRowHeightForCompact:YES scale:scale];
+        CGFloat minimumPlayerHeight = (3.0 + compactStatus / scale + 4.0 + 42.0 + 6.0 + 46.0 + 6.0 + 22.0 + 14.0) * scale;
+        CGFloat maximum = 700.0 * scale + delta * 2.0;
+        CGFloat landscapeFloor = MAX(160.0, minimumPlayerHeight);
+        if (landscape) return MIN(maximum, MAX(landscapeFloor, 198.0 * vertical * scale + delta * 2.0));
         CGFloat controlContentHeight = (193.0 * vertical + 24.0) * scale + delta * 2.0;
-        return MAX(220.0 * vertical * scale, controlContentHeight);
+        return MIN(maximum, MAX(landscapeFloor, controlContentHeight));
     }
-    return MAX(72.0, (112.0 + 64.0 * self.cardHeightScale) * scale + delta);
+    CGFloat nonCompactStatus = [self statusRowHeightForCompact:NO scale:scale];
+    CGFloat nonCompactMinimum = (7.0 + nonCompactStatus / scale + 5.0 + 72.0 + 5.0 + 52.0 + 5.0 + 22.0 + 14.0) * scale;
+    CGFloat requestedHeight = (112.0 + 64.0 * self.cardHeightScale) * scale + delta;
+    return MAX(nonCompactMinimum, requestedHeight);
 }
 
 - (CGFloat)heightForWidth:(CGFloat)width {
@@ -815,7 +828,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     if (self.cardMode == PGCardModeControls) {
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
-        CGFloat statusY = 5.0 * scale;
+        CGFloat statusY = 3.0 * scale;
         CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
@@ -865,7 +878,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat radius = [self pgEffectiveCornerRadius];
         CGFloat pad = 12.0 * scale;
         // 状态行整体上移（8 → 5），给下面的专辑封面让出高度。
-        CGFloat statusY = 5.0 * scale;
+        CGFloat statusY = 3.0 * scale;
         CGFloat statusH = [self statusRowHeightForCompact:YES scale:scale];
         CGFloat side = pad + PGFrameInset(statusY, statusY + statusH, height, radius);
         CGFloat gap = 5.0 * scale;
@@ -887,10 +900,24 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.dismissButton.hidden = YES;
         self.lyricsLabel.hidden = YES;
 
-        // Row two: centered album artwork and track/artist information.
+        // Row two: artwork and track text. Expanded mode reserves a fixed footer
+        // for buttons first, then the seek rail and timestamps; artwork shrinks into
+        // whatever remains so no card-height setting can make rows overlap.
         CGFloat albumY = statusY + statusH + 4.0 * scale;
-        // 专辑封面放大：上限 42 → 56，实际取"剩余高度"与上限中较小者，卡片矮时自动收。
-        CGFloat art = MAX(0.0, MIN(56.0 * scale, height - albumY - 8.0 * scale));
+        BOOL expandedLayout = self.isExpanded || self.interactiveExpansion;
+        // 底部锚定：进度条与按钮行从卡片下沿往上排，封面只吃剩下的高度。
+        // 旧写法是自上而下累加（封面 → 按钮 → 进度条），卡片一矮进度条就整个
+        // 掉到卡片外面，被下方 8pt 处的快速调节面板盖住半截（真机上 0:00 只剩一半）。
+        CGFloat buttonSize = 46.0 * scale;
+        CGFloat buttonGap = 36.0 * scale;
+        CGFloat sliderH = 22.0 * scale;
+        // 底部留 18pt：进度条自身带 5pt 辉光，贴到圆角边缘会被裁掉一圈；
+        // 14pt 时时间文字底边正好擦着胶囊弧线，真机上看着像被切掉半截。
+        CGFloat bottomPad = 18.0 * scale;
+        CGFloat progressY = MAX(albumY + 6.0 * scale, height - bottomPad - sliderH);
+        CGFloat controlsY = MAX(albumY, progressY - 6.0 * scale - buttonSize);
+        CGFloat artMax = expandedLayout ? (controlsY - 6.0 * scale - albumY) : (height - albumY - 8.0 * scale);
+        CGFloat art = MAX(0.0, MIN(64.0 * scale, artMax));
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
         CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
         CGFloat albumGroupW = art + 10.0 * scale + albumTextW;
@@ -905,7 +932,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.artworkView.hidden = NO;
         self.artworkFallbackLabel.hidden = (self.artworkView.image != nil);
         CGFloat textX = CGRectGetMaxX(self.artworkView.frame) + 10.0 * scale;
-        CGFloat lineH = 18.0 * scale;
+        CGFloat lineH = MIN(18.0 * scale, art * 0.45);
         CGFloat textY = albumY + MAX(0.0, (art - lineH * 2.0) * 0.5);
         self.titleLabel.frame = CGRectMake(textX, textY, albumTextW, lineH);
         self.artistLabel.frame = CGRectMake(textX, textY + lineH, albumTextW, lineH);
@@ -924,8 +951,10 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.titleLabel.hidden = NO;
         self.artistLabel.hidden = NO;
 
-        BOOL expandedLayout = self.isExpanded || self.interactiveExpansion;
         CGFloat expansion = [self expansionProgress];
+        CGFloat controlsW = buttonSize * 3.0 + buttonGap * 2.0;
+        CGFloat controlsX = (width - controlsW) * 0.5;
+
         self.progressSlider.hidden = !expandedLayout;
         self.elapsedLabel.hidden = !expandedLayout;
         self.durationLabel.hidden = !expandedLayout;
@@ -933,32 +962,31 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.playPauseButton.hidden = !expandedLayout;
         self.nextButton.hidden = !expandedLayout;
         if (expandedLayout) {
-            // Row three: seek bar and time labels.
-            CGFloat progressY = albumY + art + 7.0 * scale;
-            CGFloat sliderH = 17.0 * scale;
-            CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius);
-            CGFloat sliderX = progressInset;
-            CGFloat sliderW = MAX(0.0, width - progressInset * 2.0);
-            self.progressSlider.frame = CGRectMake(sliderX, progressY, sliderW, sliderH);
-            CGFloat timeY = progressY + sliderH;
-            self.elapsedLabel.frame = CGRectMake(sliderX, timeY, sliderW * 0.5, 13.0 * scale);
-            self.durationLabel.frame = CGRectMake(sliderX + sliderW * 0.5, timeY, sliderW * 0.5, 13.0 * scale);
-            self.elapsedLabel.textAlignment = NSTextAlignmentLeft;
-            self.durationLabel.textAlignment = NSTextAlignmentRight;
-            // Row four: transport controls centered as one group（按钮加大版）。
-            CGFloat buttonSize = 46.0 * scale;
-            CGFloat buttonGap = 36.0 * scale;
-            CGFloat controlsW = buttonSize * 3.0 + buttonGap * 2.0;
-            CGFloat controlsX = (width - controlsW) * 0.5;
-            // 按钮紧跟在进度条+时间行下面：卡片高度滑块拉大时，空余高度留在底部，不再把按钮推远。
-            CGFloat controlsY = timeY + 13.0 * scale + 5.0 * scale;
-            controlsY = MAX(0.0, MIN(controlsY, height - buttonSize - 6.0 * scale));
+            // Transport controls first; seek rail and time row stay strictly below.
+            // 居中进度条，时间秒数分列左右两侧： 0:42 ▬▬▬▬ 3:58
+            // PGFrameInset 只保证"不越界"：算出来的内缩刚好让时间文字底边擦着
+            // 弧线，视觉上仍像被圆角切了一刀。这里再加 6pt 呼吸位。
+            CGFloat progressInset = pad + PGFrameInset(progressY, progressY + sliderH, height, radius) + 16.0 * scale;
+            CGFloat rowW = MAX(0.0, width - progressInset * 2.0);
+        CGFloat timeW = MIN(48.0 * scale, MAX(36.0 * scale, rowW * 0.15));
+        CGFloat timeGap = 14.0 * scale;
+            CGFloat sliderW = MAX(24.0, rowW - (timeW + timeGap) * 2.0);
+            CGFloat sliderX = progressInset + timeW + timeGap;
+            CGFloat labelH = 14.0 * scale;
+            CGFloat labelY = progressY + (sliderH - labelH) * 0.5;
             self.previousButton.frame = CGRectMake(controlsX, controlsY, buttonSize, buttonSize);
             self.playPauseButton.frame = CGRectMake(controlsX + buttonSize + buttonGap, controlsY, buttonSize, buttonSize);
             self.nextButton.frame = CGRectMake(controlsX + (buttonSize + buttonGap) * 2.0, controlsY, buttonSize, buttonSize);
-            // 拖动时按进度淡入：底部按钮先从下缘滑出，进度条最后出现，避免半高时两行重叠。
-            CGFloat controlsAlpha = PGClamp((expansion - 0.30) / 0.30, 0.0, 1.0);
-            CGFloat seekAlpha = PGClamp((expansion - 0.68) / 0.32, 0.0, 1.0);
+            self.progressSlider.frame = CGRectMake(sliderX, progressY, sliderW, sliderH);
+            self.elapsedLabel.frame = CGRectMake(progressInset, labelY, timeW, labelH);
+            self.durationLabel.frame = CGRectMake(sliderX + sliderW + timeGap, labelY, timeW, labelH);
+            self.elapsedLabel.textAlignment = NSTextAlignmentRight;
+            self.durationLabel.textAlignment = NSTextAlignmentLeft;
+            UIFont *timeFont = [UIFont monospacedDigitSystemFontOfSize:11.0 * scale weight:UIFontWeightMedium];
+            self.elapsedLabel.font = timeFont;
+            self.durationLabel.font = timeFont;
+            CGFloat controlsAlpha = PGClamp((expansion - 0.24) / 0.22, 0.0, 1.0);
+            CGFloat seekAlpha = PGClamp((expansion - 0.58) / 0.30, 0.0, 1.0);
             self.previousButton.alpha = controlsAlpha;
             self.playPauseButton.alpha = controlsAlpha;
             self.nextButton.alpha = controlsAlpha;
@@ -1012,7 +1040,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat buttonSize = 52.0 * scale;
         CGFloat gap = 34.0 * scale;
         CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
-        CGFloat controlsY = MAX(0.0, height - buttonSize - 9.0 * scale);
+        // 底部同样留 18pt（进度条自带辉光，贴边会被圆角裁掉一圈；
+        // 之前 14pt 时时间文字底边擦着胶囊弧线，横屏大卡上看着像被切掉半截）。
+        CGFloat controlsY = MAX(0.0, height - (buttonSize + 6.0 + 22.0 + 18.0) * scale);
         CGFloat startX = MAX(pad, (width - controlsWidth) / 2.0);
         self.previousButton.frame = CGRectMake(startX, controlsY, buttonSize, buttonSize);
         self.playPauseButton.frame = CGRectMake(startX + buttonSize + gap, controlsY, buttonSize, buttonSize);
@@ -1045,14 +1075,36 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.artistLabel.frame = CGRectMake(textX, textY + titleHeight, textWidth, artistHeight);
     self.lyricsLabel.frame = CGRectMake(textX, textY + titleHeight + artistHeight, textWidth, lyricsHeight);
     if (self.isExpanded) {
-        // 进度条紧贴播放按钮上沿，卡片高度变化时两者始终挨着。
-        CGFloat sy = MAX(0.0, CGRectGetMinY(self.previousButton.frame) - 20.0 * scale);
-        CGFloat sliderInset = PGFrameInset(sy, sy + 15.0 * scale, height, radius);
-        self.progressSlider.frame = CGRectMake(textX, sy, MAX(40.0, width - textX - sliderInset), 15.0 * scale);
+        // Place the seek rail below, never across, the transport button row.
+        CGFloat controlsY = CGRectGetMaxY(self.previousButton.frame);
+        CGFloat sliderY = controlsY + 6.0 * scale;
+        CGFloat sliderH = 22.0 * scale;
+        CGFloat sliderInset = PGFrameInset(sliderY, sliderY + sliderH, height, radius) + 16.0 * scale;
+        CGFloat rowX = sidePad + sliderInset;
+        CGFloat rowW = MAX(40.0, width - rowX * 2.0);
+        CGFloat timeW = MIN(52.0 * scale, MAX(38.0 * scale, rowW * 0.13));
+        CGFloat timeGap = 14.0 * scale;
+        CGFloat sliderW = MAX(30.0, rowW - (timeW + timeGap) * 2.0);
+        CGFloat sliderX = rowX + timeW + timeGap;
+        CGFloat labelH = 14.0 * scale;
+        self.progressSlider.frame = CGRectMake(sliderX, sliderY, sliderW, sliderH);
+        self.elapsedLabel.frame = CGRectMake(rowX, sliderY + (sliderH - labelH) * 0.5, timeW, labelH);
+        self.durationLabel.frame = CGRectMake(sliderX + sliderW + timeGap, sliderY + (sliderH - labelH) * 0.5, timeW, labelH);
+        self.elapsedLabel.textAlignment = NSTextAlignmentRight;
+        self.durationLabel.textAlignment = NSTextAlignmentLeft;
+        UIFont *timeFont = [UIFont monospacedDigitSystemFontOfSize:11.0 * scale weight:UIFontWeightMedium];
+        self.elapsedLabel.font = timeFont;
+        self.durationLabel.font = timeFont;
         self.progressSlider.hidden = NO;
+        self.elapsedLabel.hidden = NO;
+        self.durationLabel.hidden = NO;
     } else {
         self.progressSlider.frame = CGRectZero;
         self.progressSlider.hidden = YES;
+        self.elapsedLabel.frame = CGRectZero;
+        self.durationLabel.frame = CGRectZero;
+        self.elapsedLabel.hidden = YES;
+        self.durationLabel.hidden = YES;
     }
 
     BOOL controlsVisible = self.isExpanded;
@@ -1193,6 +1245,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 }
 
 - (void)updateContents {
+    if (self.isSeeking && CACurrentMediaTime() - self.seekTouchStamp > 4.0) self.isSeeking = NO;
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = NSLocale.currentLocale;
@@ -1236,15 +1289,8 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
         self.displayedArtworkData = [artworkData copy];
         self.artworkView.image = [UIImage imageWithData:artworkData];
     }
-    BOOL remotePlaying = nowPlaying.isPlaying;
-    BOOL showPlaying = remotePlaying;
-    if (self.hasPendingPlaybackState) {
-        if (remotePlaying == self.pendingPlaybackState || [self.pendingPlaybackDeadline timeIntervalSinceNow] <= 0.0) {
-            self.hasPendingPlaybackState = NO;
-        } else {
-            showPlaying = self.pendingPlaybackState;
-        }
-    }
+    BOOL showPlaying = nowPlaying.isPlaying;
+    self.hasPendingPlaybackState = NO;
     self.titleLabel.text = title.length ? title : (showPlaying ? @"正在播放" : @"未播放");
     self.artistLabel.text = artist.length ? ([album length] ? [NSString stringWithFormat:@"%@ · %@", artist, album] : artist) : ([album length] ? album : @"—");
     NSString *lyric = (nowPlaying.duration > 0.0) ? PGTimedLyricAtTime(self.currentLyrics, nowPlaying.elapsed) : nil;
@@ -1276,32 +1322,45 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
     if (nowPlaying.duration <= 0.0) { self.isSeeking = NO; return; }
     self.isSeeking = YES;
-    // 把 0–1 切成固定 30 格：每跨一格给一次 selection 触感，就是"一格格"的手感。
-    self.seekDetentCount = 30;
-    self.lastHapticStep = (NSInteger)floor(value * (CGFloat)self.seekDetentCount + 0.5);
-    self.displayedSeekElapsed = value * nowPlaying.duration;
-    [self.seekHaptics prepare];
+    self.seekTouchStamp = CACurrentMediaTime();
+    // 拖动以整秒为触觉刻度；进度条本身仍连续绘制，松手时落到最近整秒。
+    self.seekDetentCount = MAX(1, (NSInteger)ceil(nowPlaying.duration));
+    self.lastHapticStep = (NSInteger)llround(value * nowPlaying.duration);
+    self.displayedSeekElapsed = MIN(nowPlaying.duration, (double)self.lastHapticStep);
+    if (self.vibrationFeedbackEnabled) [self.seekHaptics prepare];
 }
 
 - (void)progressChangedToValue:(float)value {
     double duration = PGNowPlaying.sharedInstance.duration;
     if (!self.isSeeking || duration <= 0.0) return;
-    NSInteger detents = MAX(1, self.seekDetentCount);
-    NSInteger step = (NSInteger)floor(value * (CGFloat)detents + 0.5);
+    NSInteger step = (NSInteger)llround(value * duration);
     if (self.vibrationFeedbackEnabled && step != self.lastHapticStep) {
         // 拖动过程中就逐格触发，不等松手。
         [self.seekHaptics selectionChanged];
         [self.seekHaptics prepare];
     }
     self.lastHapticStep = step;
-    self.displayedSeekElapsed = value * duration;
+    self.seekTouchStamp = CACurrentMediaTime();
+    self.displayedSeekElapsed = MIN(duration, (double)step);
     self.elapsedLabel.text = [self formattedTime:self.displayedSeekElapsed];
+}
+
+- (void)progressCancelled {
+    // 触摸被系统/父视图取消：不是用户确认的跳转，恢复原进度即可。
+    self.isSeeking = NO;
+    PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
+    if (nowPlaying.duration > 0.0) {
+        double elapsed = MIN(nowPlaying.duration, MAX(0.0, nowPlaying.elapsed));
+        [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
+        self.elapsedLabel.text = [self formattedTime:elapsed];
+    }
 }
 
 - (void)progressEndedAtValue:(float)value {
     double duration = PGNowPlaying.sharedInstance.duration;
     if (self.isSeeking && duration > 0.0) {
-        self.displayedSeekElapsed = value * duration;
+        self.displayedSeekElapsed = MIN(duration, MAX(0.0, round(value * duration)));
+        [self.progressSlider setProgress:(float)(self.displayedSeekElapsed / duration) animated:NO];
         [PGNowPlaying.sharedInstance seekToElapsedTime:self.displayedSeekElapsed];
     }
     self.isSeeking = NO;
@@ -1437,15 +1496,28 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     CGFloat maxHeight = MAX(90.0, visualHeight - cardSize.height - 16.0);
     height = MIN(height, maxHeight);
 
-    CGFloat gap = 8.0;
+    // 卡片在宿主里的实际包围盒（带缩放/旋转时 bounds 不准）。
+    CGRect cardBox = [host convertRect:self.bounds fromView:self];
+    // 12pt 在真机上看着几乎贴在一起（卡片底部还有 1pt 描边和辉光），
+    // 进度条又正好在卡片最下面一行，观感就是"被面板压住了"。拉到 20pt。
+    CGFloat gap = 20.0;
+    // 面板顶 = 卡片底 + gap，两者绝不重叠。之前只限制了"不超出宿主底部"，
+    // 面板一高就被往上顶，直接压住卡片最下面那行进度条/秒数。
+    CGFloat hostH = CGRectGetHeight(host.bounds);
+    if (hostH > 2.0) {
+        CGFloat below = hostH - CGRectGetMaxY(cardBox) - gap - 8.0;
+        if (below > 90.0) height = MIN(height, below);
+    }
+
     CGPoint center = [host convertPoint:CGPointMake(CGRectGetMidX(self.bounds),
                                                     CGRectGetMaxY(self.bounds) + gap + height * 0.5)
                                fromView:self];
-    // 宿主没有被旋转时（横屏 window 本身就是横的），还能再做一次边界收敛。
+    // 宿主没有被旋转时（横屏 window 本身就是横的），还能再做一次边界收敛；
+    // 收敛时也不许越过卡片下沿。
     if (CGAffineTransformIsIdentity(host.transform) && CGAffineTransformIsIdentity(self.transform)) {
-        CGFloat hostH = CGRectGetHeight(host.bounds);
-        if (CGRectGetHeight(host.bounds) > 2.0 && center.y + height * 0.5 > hostH - 8.0) {
-            center.y = MAX(8.0 + height * 0.5, hostH - 8.0 - height * 0.5);
+        if (hostH > 2.0 && center.y + height * 0.5 > hostH - 8.0) {
+            CGFloat lowestTop = MAX(8.0, CGRectGetMaxY(cardBox) + gap);
+            center.y = MAX(lowestTop + height * 0.5, hostH - 8.0 - height * 0.5);
         }
     }
     panel.transform = self.transform;
@@ -1696,7 +1768,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 
 - (void)playPauseTapped {
     [self tapHaptic];
-    BOOL currentlyPlaying = self.hasPendingPlaybackState ? self.pendingPlaybackState : PGNowPlaying.sharedInstance.isPlaying;
+    BOOL currentlyPlaying = PGNowPlaying.sharedInstance.isPlaying;
     self.pendingPlaybackState = !currentlyPlaying;
     self.hasPendingPlaybackState = YES;
     self.pendingPlaybackDeadline = [NSDate dateWithTimeIntervalSinceNow:2.5];
@@ -1713,13 +1785,22 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
 #pragma mark - Monitoring
 
 - (void)refreshProgressOnly {
-    if (!self.isExpanded || self.isSeeking) return;
+    // 手势被系统抢走时 touchesEnded/touchesCancelled 可能都不来，isSeeking 会卡住，
+    // 之后进度条和秒数就再也不会刷新 —— 4 秒没有任何拖动事件就当拖动结束。
+    if (self.isSeeking && CACurrentMediaTime() - self.seekTouchStamp > 4.0) self.isSeeking = NO;
+    if (self.isSeeking || self.progressSlider.hidden) return;
+
     PGNowPlaying *nowPlaying = PGNowPlaying.sharedInstance;
+    // 秒数完全由 PGNowPlaying 的时钟给出（单调钟 + 倍速），这里只负责画。
+    double elapsed = MAX(0.0, nowPlaying.elapsed);
+    if (nowPlaying.duration > 0.0) elapsed = MIN(nowPlaying.duration, elapsed);
+    NSString *elapsedText = [self formattedTime:elapsed];
+    if (![self.elapsedLabel.text isEqualToString:elapsedText]) self.elapsedLabel.text = elapsedText;
+
     if (nowPlaying.duration <= 0.0) return;
-    double elapsed = MIN(nowPlaying.duration, MAX(0.0, nowPlaying.elapsed));
     [self.progressSlider setProgress:(float)(elapsed / nowPlaying.duration) animated:NO];
-    self.elapsedLabel.text = [self formattedTime:elapsed];
-    self.durationLabel.text = [self formattedTime:nowPlaying.duration];
+    NSString *durationText = [self formattedTime:nowPlaying.duration];
+    if (![self.durationLabel.text isEqualToString:durationText]) self.durationLabel.text = durationText;
 }
 
 - (void)startUpdating {
@@ -1729,7 +1810,9 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     [self updateSheenAnimation];
     [self updateContents];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(updateContents) userInfo:nil repeats:YES];
-    self.progressTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(refreshProgressOnly) userInfo:nil repeats:YES];
+    // 50ms 一次：秒数边界最多晚 50ms 出现，肉眼看是准点跳的；进度条也跟着走得匀。
+    self.progressTimer = [NSTimer timerWithTimeInterval:0.05 target:self selector:@selector(refreshProgressOnly) userInfo:nil repeats:YES];
+    self.progressTimer.tolerance = 0.01;
     [[NSRunLoop mainRunLoop] addTimer:self.progressTimer forMode:NSRunLoopCommonModes];
 }
 

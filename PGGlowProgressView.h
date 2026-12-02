@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onSeekBegan)(float progress);
 @property (nonatomic, copy, nullable) void (^onSeekChanged)(float progress);
 @property (nonatomic, copy, nullable) void (^onSeekEnded)(float progress);
+/// 触摸被系统/父视图取消（不是用户确认的跳转）。
+@property (nonatomic, copy, nullable) void (^onSeekCancelled)(void);
 
 - (void)setProgress:(float)progress animated:(BOOL)animated;
 

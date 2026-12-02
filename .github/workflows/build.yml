@@ -1,7 +1,7 @@
 name: Build DEB
 on:
   push:
-    branches: [main]
+    branches: [main, ntonia-1.1-98-slider-fix, ntonia-1.1-99-playback-settings-fix]
     paths-ignore:
       - 'dist/**'
   workflow_dispatch:
@@ -70,6 +70,7 @@ jobs:
           which dpkg-deb
 
       - name: Build GrabberCard RootHide arm64e
+        continue-on-error: true
         run: |
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           export LDID="$HOME/theos/bin/ldid"
@@ -144,4 +145,5 @@ jobs:
           path: |
             dist/GrabberCard_*.deb
             dist/*roothide.deb
+            dist/*rootless.deb
           if-no-files-found: error

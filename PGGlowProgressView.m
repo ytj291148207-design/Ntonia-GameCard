@@ -8,7 +8,6 @@
 extern void PGDebugLog(NSString *format, ...);
 
 static const CGFloat PGGlowTrackHeight = 5.0;
-static const CGFloat PGGlowThumbSize = 13.0;
 
 #pragma mark - GPU 流体着色器
 
@@ -56,42 +55,53 @@ static NSString *const PGFluidShaderSource =
     "    float w = max(u.size.x, 1.0f);\n"
     "    float h = max(u.size.y, 1.0f);\n"
     "    float2 p = float2(in.uv.x * w, (1.0f - in.uv.y) * h);\n"
-    "    float trackH = min(h * 0.44f, 7.0f);\n"
+    "    // Thick capsule rail (~5pt) with fully rounded caps.\n"
+    "    float trackH = clamp(h * 0.34f, 4.0f, 6.0f);\n"
+    "    float r = trackH * 0.5f;\n"
     "    float trackY = h * 0.5f;\n"
-    "    float radius = trackH * 0.5f;\n"
-    "    float2 halfSize = float2(w * 0.5f, trackH * 0.5f);\n"
-    "    float2 d = abs(p - float2(w * 0.5f, trackY)) - (halfSize - radius);\n"
-    "    float sd = length(max(d, 0.0f)) + min(max(d.x, d.y), 0.0f) - radius;\n"
-    "    float trackMask = 1.0f - smoothstep(-0.6f, 0.6f, sd);\n"
-    "    // 两层低频噪声做平流：速度慢、方向一致，看起来像液体在慢慢涌，\n"
-    "    // 之前的高频 + 大速度会让填充区闪烁、碎裂，不像流体。\n"
-    "    float n1 = pgFbm(float2(p.x * 0.020f - u.time * 0.34f, (p.y - trackY) * 0.42f + u.time * 0.07f));\n"
-    "    float n2 = pgFbm(float2(p.x * 0.048f - u.time * 0.62f, (p.y - trackY) * 0.85f - u.time * 0.13f));\n"
-    "    float flow = smoothstep(0.16f, 0.92f, n1 * 0.66f + n2 * 0.46f);\n"
-    "    // 柔和的流动高光：慢速正弦 × 平滑窗口，不再用 pow(...,3) 那种硬带状。\n"
-    "    float band = 0.5f + 0.5f * sin(p.x * 0.030f - u.time * 1.55f + flow * 4.2f);\n"
-    "    band = smoothstep(0.34f, 1.0f, band);\n"
+    "    float2 nearest = float2(clamp(p.x, r, max(r, w - r)), trackY);\n"
+    "    float dist = length(p - nearest) - r;\n"
+    "    float trackMask = 1.0f - smoothstep(-0.7f, 0.7f, dist);\n"
+    "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
+    "    float visible = step(0.0005f, progress);\n"
+    "    // Fill head follows real progress; only the knob is clamped into the rail.\n"
+    "    float fillHeadX = progress * w;\n"
+    "    float headX = clamp(fillHeadX, r, max(r, w - r));\n"
+    "    float fillMask = 1.0f - smoothstep(fillHeadX - 0.8f, fillHeadX + 0.8f, p.x);\n"
+    "    fillMask *= visible;\n"
+    "    fillMask = max(fillMask, step(0.9995f, progress));\n"
     "    float3 deep = u.deepColor.rgb;\n"
     "    float3 aqua = u.aquaColor.rgb;\n"
-    "    float3 white = float3(1.0f);\n"
-    "    float3 fill = mix(deep, aqua, flow);\n"
-    "    fill = mix(fill, white, band * 0.20f);\n"
-    "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
-    "    float edge = progress * w + (flow - 0.5f) * 1.8f;\n"
-    "    float fillMask = (1.0f - smoothstep(edge - 1.6f, edge + 1.6f, p.x)) * step(0.0005f, progress);\n"
-    "    float3 color = float3(0.92f) * 0.20f;\n"
-    "    float alpha = 0.20f * trackMask;\n"
-    "    float fa = fillMask * trackMask;\n"
-    "    color = mix(color, fill, fa);\n"
-    "    alpha = mix(alpha, 1.0f, fa);\n"
-    "    color += white * band * fa * 0.16f;\n"
-    "    // 把手：半透明玻璃圆点（不遮住底下的流体），边缘柔和过渡。\n"
-    "    float knobR = min(h * 0.40f, trackH * 1.95f);\n"
-    "    float2 knobP = float2(clamp(progress * w, knobR, max(knobR, w - knobR)), trackY);\n"
-    "    float knobD = length(p - knobP) - knobR;\n"
-    "    float knob = (1.0f - smoothstep(-1.7f, 1.5f, knobD)) * step(0.0005f, progress);\n"
-    "    color = mix(color, white, knob * 0.66f);\n"
-    "    alpha = mix(alpha, 0.58f, knob);\n"
+    "    // Fluid: slow noise advection plus two light bands at different speeds.\n"
+    "    float flow = pgFbm(float2(p.x * 0.010f - u.time * 0.55f, p.y * 0.08f + u.time * 0.30f));\n"
+    "    float wave = 0.5f + 0.5f * sin(p.x * 0.030f - u.time * 2.10f + flow * 5.2f);\n"
+    "    float sweep = 0.5f + 0.5f * sin(p.x * 0.011f + u.time * 0.90f + flow * 2.4f);\n"
+    "    float3 fill = mix(deep, aqua, clamp(0.20f + flow * 0.60f + wave * 0.30f, 0.0f, 1.0f));\n"
+    "    // Centerline is brighter: gives the rail a lit-from-inside glass look.\n"
+    "    float band = 1.0f - smoothstep(0.0f, r * 1.15f, abs(p.y - trackY));\n"
+    "    fill *= (0.88f + 0.46f * band);\n"
+    "    fill += float3(1.0f) * (pow(wave, 6.0f) * 0.45f + pow(sweep, 8.0f) * 0.30f) * (0.35f + 0.65f * band);\n"
+    "    // Keep the hue saturated after the white highlights.\n"
+    "    float luma = dot(fill, float3(0.299f, 0.587f, 0.114f));\n"
+    "    fill = clamp(mix(float3(luma), fill, 1.26f), 0.0f, 1.0f);\n"
+    "    // Soft outer glow hugging the played section (no detached shadow).\n"
+    "    float halo = exp(-max(dist, 0.0f) * 2.6f) * fillMask * visible;\n"
+    "    float3 color = float3(0.86f, 0.90f, 0.98f);\n"
+    "    float alpha = trackMask * 0.16f;\n"
+    "    color = mix(color, mix(deep, aqua, 0.75f) * 1.15f, clamp(halo * 0.62f, 0.0f, 1.0f));\n"
+    "    alpha = max(alpha, clamp(halo * 0.46f, 0.0f, 1.0f));\n"
+    "    color = mix(color, fill, fillMask * trackMask);\n"
+    "    alpha = max(alpha, trackMask * fillMask);\n"
+    "    // Head: white-hot core with a same-hue bloom clipped to the rail height.\n"
+    "    // Fade the head in over the first ~1-4% so it never sits on (and hides) the\n"
+    "    // left rounded cap right after playback starts.\n"
+    "    float2 hq = p - float2(headX, trackY);\n"
+    "    float hd = length(hq);\n"
+    "    float headFade = smoothstep(0.012f, 0.045f, progress);\n"
+    "    float core = (1.0f - smoothstep(r * 0.45f, r * 1.15f, hd)) * visible * headFade;\n"
+    "    float bloom = exp(-(hd * hd) / max(r * r * 3.4f, 0.001f)) * visible * headFade;\n"
+    "    color = mix(color, float3(1.0f), clamp(core * 0.62f + bloom * 0.30f, 0.0f, 1.0f));\n"
+    "    alpha = max(alpha, clamp((core * 0.95f + bloom * 0.62f), 0.0f, 1.0f));\n"
     "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
     "    return float4(clamp(color, 0.0f, 1.0f) * alpha, alpha);\n"
     "}\n";
@@ -300,26 +310,32 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 
     // —— CA 版本：Metal 还没就绪（或不可用）时顶上，保证进度条永远有动效。
     _trackContainer = [CALayer layer];
-    _trackContainer.masksToBounds = YES;
+    _trackContainer.masksToBounds = NO;
     [self.layer addSublayer:_trackContainer];
 
     _trackLayer = [CAGradientLayer layer];
-    _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.16].CGColor,
-                           (id)[UIColor colorWithWhite:1.0 alpha:0.26].CGColor];
+    _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.06].CGColor,
+                           (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor];
     _trackLayer.startPoint = CGPointMake(0.0, 0.5);
     _trackLayer.endPoint = CGPointMake(1.0, 0.5);
     [_trackContainer addSublayer:_trackLayer];
 
     _fillLayer = [CAGradientLayer layer];
-    _fillLayer.colors = @[(id)[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:0.92].CGColor,
-                          (id)[UIColor colorWithRed:0.42 green:0.90 blue:1.0 alpha:1.0].CGColor,
-                          (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
-    _fillLayer.locations = @[@0.0, @0.62, @1.0];
+    _fillLayer.colors = @[(id)[UIColor colorWithRed:0.08 green:0.32 blue:0.36 alpha:0.18].CGColor,
+                          (id)[UIColor colorWithRed:0.15 green:0.58 blue:0.60 alpha:0.62].CGColor,
+                          (id)[UIColor colorWithRed:1.0 green:0.40 blue:0.23 alpha:0.95].CGColor];
+    _fillLayer.locations = @[@0.0, @0.70, @1.0];
     _fillLayer.startPoint = CGPointMake(0.0, 0.5);
     _fillLayer.endPoint = CGPointMake(1.0, 0.5);
     _fillMask = [CALayer layer];
     _fillMask.backgroundColor = UIColor.whiteColor.CGColor;
     _fillLayer.mask = _fillMask;
+    // 流体发光：填充段自身带一圈同色辉光（垂直方向扩散，视觉上像"灯管"）。
+    _fillLayer.shadowColor = [UIColor colorWithRed:0.20 green:0.72 blue:0.95 alpha:1.0].CGColor;
+    _fillLayer.shadowRadius = 5.0;
+    _fillLayer.shadowOpacity = 0.0;
+    _fillLayer.shadowOffset = CGSizeZero;
+    _fillLayer.masksToBounds = NO;
     [_trackContainer addSublayer:_fillLayer];
 
     _sheenLayer = [CAGradientLayer layer];
@@ -345,10 +361,26 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _sparkLayer.mask = _sparkMask;
     [_trackContainer addSublayer:_sparkLayer];
 
-    // 把手：半透明白色圆点（能透出底下的流体），不带任何外发光/投影。
+    // Four-point white sparkle at the timeline head, backed by a warm soft glow.
     _thumbLayer = [CALayer layer];
-    _thumbLayer.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.62].CGColor;
-    _thumbLayer.shadowOpacity = 0.0;
+    _thumbLayer.backgroundColor = UIColor.clearColor.CGColor;
+    _thumbLayer.shadowColor = [UIColor colorWithRed:1.0 green:0.34 blue:0.19 alpha:1.0].CGColor;
+    _thumbLayer.shadowRadius = 5.0;
+    _thumbLayer.shadowOpacity = 0.9;
+    CAShapeLayer *star = [CAShapeLayer layer];
+    UIBezierPath *starPath = [UIBezierPath bezierPath];
+    [starPath moveToPoint:CGPointMake(6.5, 0.0)];
+    [starPath addCurveToPoint:CGPointMake(9.0, 6.5) controlPoint1:CGPointMake(7.6, 3.0) controlPoint2:CGPointMake(8.2, 5.2)];
+    [starPath addCurveToPoint:CGPointMake(6.5, 13.0) controlPoint1:CGPointMake(8.2, 7.8) controlPoint2:CGPointMake(7.6, 10.0)];
+    [starPath addCurveToPoint:CGPointMake(4.0, 6.5) controlPoint1:CGPointMake(5.4, 10.0) controlPoint2:CGPointMake(4.8, 7.8)];
+    [starPath addCurveToPoint:CGPointMake(6.5, 0.0) controlPoint1:CGPointMake(4.8, 5.2) controlPoint2:CGPointMake(5.4, 3.0)];
+    star.path = starPath.CGPath;
+    star.fillColor = UIColor.whiteColor.CGColor;
+    star.shadowColor = [UIColor colorWithRed:1.0 green:0.36 blue:0.20 alpha:1.0].CGColor;
+    star.shadowRadius = 3.5;
+    star.shadowOpacity = 1.0;
+    star.shadowOffset = CGSizeZero;
+    [_thumbLayer addSublayer:star];
     [self.layer addSublayer:_thumbLayer];
 
     [self reloadFluidColorFromPreferences];
@@ -368,15 +400,19 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 - (void)setFluidColor:(UIColor *)color {
     _hasCustomColor = (color != nil);
     _fluidColor = color ?: [UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0];
-    UIColor *deep = PGScaleColor(_fluidColor, 0.82);
-    UIColor *aqua = PGLightenColor(_fluidColor, 0.42);
+    // 深→亮两档都留在用户选定的色相上，只拉高明度，避免"已播放段被洗回原色"。
+    UIColor *deep = PGScaleColor(_fluidColor, 0.78);
+    UIColor *aqua = PGLightenColor(_fluidColor, 0.30);
     [[PGFluidRenderer sharedRenderer] setFluidDeepColor:deep aquaColor:aqua];
 
     // CA 回退版本的填充同样跟着走（GPU 未就绪/不可用时看的也是这个颜色）。
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor,
-                          (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
+    _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor, (id)PGLightenColor(aqua, 0.42).CGColor];
+    _fillLayer.shadowColor = PGLightenColor(_fluidColor, 0.24).CGColor;
+    _fillLayer.shadowRadius = 5.0;
+    _fillLayer.shadowOpacity = 0.85;
+    _fillLayer.locations = @[@0.0, @0.62, @1.0];
     [CATransaction commit];
     // 用户选的颜色优先，关掉自动变色动画，避免把自定义色洗掉。
     [_fillLayer removeAnimationForKey:@"pg.hueShift"];
@@ -514,79 +550,66 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    CGFloat trackY = floor((height - PGGlowTrackHeight) * 0.5);
-    _trackContainer.frame = CGRectMake(0.0, trackY, width, PGGlowTrackHeight);
-    _trackContainer.cornerRadius = PGGlowTrackHeight * 0.5;
+    CGFloat trackHeight = MIN(6.0, MAX(4.0, height * 0.34));
+    CGFloat trackY = floor((height - trackHeight) * 0.5);
+    _trackContainer.frame = CGRectMake(0.0, trackY - 5.0, width, trackHeight + 10.0);
+    _trackContainer.cornerRadius = (trackHeight + 10.0) * 0.5;
+    _trackLayer.frame = CGRectMake(0.0, 5.0, width, trackHeight);
+    _trackLayer.cornerRadius = trackHeight * 0.5;
 
-    _trackLayer.frame = _trackContainer.bounds;
-    _trackLayer.cornerRadius = PGGlowTrackHeight * 0.5;
-
-    _fillLayer.frame = _trackContainer.bounds;
+    // 已播放段从起点整段上色，不再只画一小截尾巴。
     CGFloat filled = MAX(0.0, width * _progress);
-    _fillMask.frame = CGRectMake(0.0, 0.0, filled, PGGlowTrackHeight);
+    _fillLayer.frame = CGRectMake(0.0, 5.0, filled, trackHeight);
+    _fillLayer.cornerRadius = trackHeight * 0.5;
+    _fillMask.frame = CGRectMake(0.0, 0.0, filled, trackHeight);
 
-    const CGFloat sheenWidth = MAX(44.0, width * 0.34);
-    _sheenLayer.frame = CGRectMake(0.0, -2.0, sheenWidth, PGGlowTrackHeight + 4.0);
+    // Keep the old shimmer layers inert; the comet head follows actual playback progress.
+    _sheenLayer.frame = CGRectZero;
+    _sparkLayer.frame = CGRectZero;
+    _sparkMask.frame = CGRectZero;
 
-    const CGFloat sparkWidth = MAX(18.0, width * 0.10);
-    _sparkLayer.frame = CGRectMake(0.0, 0.0, sparkWidth, PGGlowTrackHeight);
-    _sparkMask.frame = CGRectMake(0.0, 0.0, filled, PGGlowTrackHeight);
-
-    CGFloat thumbY = (height - PGGlowThumbSize) * 0.5;
-    CGFloat thumbX = MIN(MAX(0.0, filled - PGGlowThumbSize * 0.5), width - PGGlowThumbSize);
-    _thumbLayer.frame = CGRectMake(thumbX, thumbY, PGGlowThumbSize, PGGlowThumbSize);
-    _thumbLayer.cornerRadius = PGGlowThumbSize * 0.5;
-    _thumbLayer.hidden = _progress <= 0.0001;
+    // 把手（四角星 + 暖色光晕）只在真正开始播放后才出现：起播瞬间它正好落在轨道
+    // 左端的圆头上，把进度条的起点盖掉一角（真机上表现为「左边被挡了一块」）。
+    BOOL showHead = _progress > 0.02f;
+    CGFloat headSize = 16.0;
+    CGFloat headX = MIN(MAX(0.0, filled - headSize * 0.5), MAX(0.0, width - headSize));
+    _thumbLayer.frame = CGRectMake(headX, (height - headSize) * 0.5, headSize, headSize);
+    _thumbLayer.shadowOpacity = showHead ? 0.9 : 0.0;
+    _thumbLayer.hidden = !showHead;
+    CAShapeLayer *star = (CAShapeLayer *)_thumbLayer.sublayers.firstObject;
+    star.frame = CGRectMake((headSize - 13.0) * 0.5, (headSize - 13.0) * 0.5, 13.0, 13.0);
 
     [CATransaction commit];
 
-    [self updateSheenAnimationWithWidth:width sheenWidth:sheenWidth];
+    [self updateSheenAnimationWithWidth:width sheenWidth:0.0];
 }
 
 - (void)updateSheenAnimationWithWidth:(CGFloat)width sheenWidth:(CGFloat)sheenWidth {
-    if (_usingFluid) return;
-    if (_sheenRunning && [_sheenLayer animationForKey:@"pg.sheen"]) return;
-    if (width <= 1.0) return;
-    CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    slide.fromValue = @(-sheenWidth * 0.5);
-    slide.toValue = @(width + sheenWidth * 0.5);
-    slide.duration = 2.6;
-    slide.repeatCount = HUGE_VALF;
-    slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-    [_sheenLayer addAnimation:slide forKey:@"pg.sheen"];
-
-    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    pulse.fromValue = @0.55;
-    pulse.toValue = @1.0;
-    pulse.duration = 1.3;
-    pulse.autoreverses = YES;
-    pulse.repeatCount = HUGE_VALF;
-    pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [_sheenLayer addAnimation:pulse forKey:@"pg.pulse"];
-
-    CABasicAnimation *spark = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    spark.fromValue = @(-sheenWidth * 0.3);
-    spark.toValue = @(width + sheenWidth * 0.3);
-    spark.duration = 1.55;
-    spark.repeatCount = HUGE_VALF;
-    spark.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [_sparkLayer addAnimation:spark forKey:@"pg.spark"];
-
-    if (!_hasCustomColor && ![_fillLayer animationForKey:@"pg.hueShift"]) {
-        NSArray *paletteA = @[(id)[UIColor colorWithWhite:1.0 alpha:0.92].CGColor,
-                              (id)[UIColor colorWithRed:0.62 green:0.93 blue:1.0 alpha:1.0].CGColor,
-                              (id)[UIColor colorWithWhite:1.0 alpha:0.96].CGColor];
-        NSArray *paletteB = @[(id)[UIColor colorWithRed:0.70 green:0.86 blue:1.0 alpha:0.95].CGColor,
-                              (id)[UIColor colorWithRed:0.86 green:0.72 blue:1.0 alpha:1.0].CGColor,
-                              (id)[UIColor colorWithRed:0.62 green:0.96 blue:0.95 alpha:0.98].CGColor];
-        CAKeyframeAnimation *shift = [CAKeyframeAnimation animationWithKeyPath:@"colors"];
-        shift.values = @[paletteA, paletteB, paletteA];
-        shift.duration = 5.6;
-        shift.repeatCount = HUGE_VALF;
-        shift.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [_fillLayer addAnimation:shift forKey:@"pg.hueShift"];
-    }
-    _sheenRunning = YES;
+    (void)sheenWidth;
+    if (_usingFluid || width <= 1.0) return;
+    // CPU fallback keeps the same progress-locked comet rather than sweeping
+    // an unrelated sparkle across the entire track.
+    // 起播时这团高光是一段 30–52pt 宽的白光带，中心贴在 width*progress 上，
+    // 刚开始播放时相当于把轨道左端整个糊住——所以和把手一样，过 2% 再亮。
+    BOOL showSpark = _progress > 0.02f;
+    CGFloat centerX = width * _progress;
+    CGFloat glowWidth = MIN(52.0, MAX(30.0, width * 0.09));
+    UIColor *sparkColor = PGLightenColor(_fluidColor, 0.46);
+    _sparkLayer.colors = @[(id)[sparkColor colorWithAlphaComponent:0.0].CGColor,
+                           (id)[sparkColor colorWithAlphaComponent:0.85].CGColor,
+                           (id)[UIColor colorWithWhite:1.0 alpha:0.98].CGColor,
+                           (id)[sparkColor colorWithAlphaComponent:0.0].CGColor];
+    _sparkLayer.locations = @[@0.0, @0.44, @0.52, @1.0];
+    _sparkLayer.frame = CGRectMake(centerX - glowWidth * 0.5, 5.0, glowWidth, PGGlowTrackHeight);
+    _sparkLayer.mask = nil;
+    _sparkLayer.shadowColor = [PGLightenColor(_fluidColor, 0.30) CGColor];
+    _sparkLayer.shadowRadius = 4.0;
+    _sparkLayer.shadowOpacity = showSpark ? 0.9 : 0.0;
+    _sparkLayer.hidden = !showSpark;
+    [_sparkLayer removeAllAnimations];
+    [_sheenLayer removeAllAnimations];
+    [_fillLayer removeAnimationForKey:@"pg.hueShift"];
+    _sheenRunning = NO;
 }
 
 #pragma mark - Touches
@@ -624,7 +647,9 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_tracking) return;
     _tracking = NO;
-    if (self.onSeekEnded) self.onSeekEnded(self.progress);
+    // 取消不是"用户拖到位了"：不要据此跳转，只把 UI 恢复回去。
+    if (self.onSeekCancelled) self.onSeekCancelled();
+    else if (self.onSeekEnded) self.onSeekEnded(self.progress);
 }
 
 @end

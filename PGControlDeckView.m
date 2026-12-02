@@ -208,6 +208,9 @@ static void PGSetBacklightLevel(float level) {
 @property (nonatomic, strong) MPVolumeView *volumeHost;
 @property (nonatomic, weak) UISlider *systemVolumeSlider;
 @property (nonatomic, strong) UIColor *textColor;
+@property (nonatomic, strong) UIImpactFeedbackGenerator *haptics;
+@property (nonatomic, assign) NSInteger lastHapticStep;
+@property (nonatomic, assign) BOOL hapticsEnabled;
 @property (nonatomic, assign) CGFloat scaleFactor;
 @property (nonatomic, assign) BOOL userDragging;
 @end
@@ -408,6 +411,10 @@ static void PGSetBacklightLevel(float level) {
 
 - (void)sliderTouchedDown:(UISlider *)slider {
     self.userDragging = YES;
+    // 设置页的震动开关已移除：震动统一常开，和卡片滑块保持一致。
+    self.hapticsEnabled = YES;
+    self.lastHapticStep = (NSInteger)lround(slider.value * 100.0);
+    if (self.hapticsEnabled) [self.haptics prepare];
     if (self.onInteract) self.onInteract(YES);
 }
 
@@ -416,13 +423,31 @@ static void PGSetBacklightLevel(float level) {
     if (self.onInteract) self.onInteract(NO);
 }
 
+- (void)slider:(UISlider *)slider snapToPercentAndTick:(BOOL)tick {
+    float snapped = roundf(MIN(1.0f, MAX(0.0f, slider.value)) * 100.0f) / 100.0f;
+    [slider setValue:snapped animated:NO];
+    NSInteger step = (NSInteger)lroundf(snapped * 100.0f);
+    if (tick && self.hapticsEnabled && step != self.lastHapticStep) {
+        [self.haptics impactOccurred];
+        [self.haptics prepare];
+    }
+    self.lastHapticStep = step;
+}
+
+- (UIImpactFeedbackGenerator *)haptics {
+    if (!_haptics) _haptics = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    return _haptics;
+}
+
 - (void)brightnessChanged:(UISlider *)slider {
+    [self slider:slider snapToPercentAndTick:YES];
     PGSetBacklightLevel(slider.value);
     self.brightnessValue.text = [NSString stringWithFormat:@"%.0f%%", slider.value * 100.0f];
     if (self.onValueChanged) self.onValueChanged();
 }
 
 - (void)volumeChanged:(UISlider *)slider {
+    [self slider:slider snapToPercentAndTick:YES];
     [self setVolume:slider.value];
     self.volumeValue.text = [NSString stringWithFormat:@"%.0f%%", slider.value * 100.0f];
     if (self.onValueChanged) self.onValueChanged();

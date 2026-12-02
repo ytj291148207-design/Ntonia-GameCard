@@ -12,7 +12,12 @@
 			<key>label</key>
 			<string>Ntonia-游戏便捷信息卡片</string>
 			<key>footerText</key>
-			<string>下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度 / 音量）之间切换，双指长按在卡片下方弹出快速调节面板。</string>
+			<string>游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）
+1.长按进入亮度/音量调节
+2.双指长按展开滑块调节卡片
+3.上滑关闭卡片</string>
+			<key>height</key>
+			<integer>16</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -27,13 +32,24 @@
 			<false/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>height</key>
+			<integer>38</integer>
 		</dict>
-
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
+			<string>PSSwitchCell</string>
 			<key>label</key>
-			<string>卡片尺寸</string>
+			<string>滑块音效</string>
+			<key>key</key>
+			<string>SliderSoundEnabled</string>
+			<key>defaults</key>
+			<string>com.netskao.perfectgrabber</string>
+			<key>default</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>height</key>
+			<integer>38</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -45,19 +61,21 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>460</real>
+			<real>460.0</real>
 			<key>min</key>
-			<real>240</real>
+			<real>240.0</real>
 			<key>max</key>
-			<real>900</real>
-			<key>showValue</key>
-			<true/>
+			<real>900.0</real>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -69,26 +87,21 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>1.0</real>
+			<integer>100</integer>
 			<key>min</key>
-			<real>0.2</real>
+			<integer>20</integer>
 			<key>max</key>
-			<real>2.0</real>
-			<key>showValue</key>
-			<true/>
+			<integer>100</integer>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>文字</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -100,19 +113,21 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>15</real>
+			<real>15.0</real>
 			<key>min</key>
-			<real>9</real>
+			<real>9.0</real>
 			<key>max</key>
-			<real>50</real>
-			<key>showValue</key>
-			<true/>
+			<real>50.0</real>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -124,26 +139,21 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>0.6</real>
+			<integer>60</integer>
 			<key>min</key>
-			<real>0.0</real>
+			<integer>0</integer>
 			<key>max</key>
-			<real>1.0</real>
-			<key>showValue</key>
-			<true/>
+			<integer>100</integer>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>外观</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -155,19 +165,21 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>0.32</real>
+			<integer>32</integer>
 			<key>min</key>
-			<real>0.05</real>
+			<integer>5</integer>
 			<key>max</key>
-			<real>1.0</real>
-			<key>showValue</key>
-			<true/>
+			<integer>100</integer>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -179,19 +191,21 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>0.82</real>
+			<integer>82</integer>
 			<key>min</key>
-			<real>0.0</real>
+			<integer>0</integer>
 			<key>max</key>
-			<real>1.0</real>
-			<key>showValue</key>
-			<true/>
+			<integer>100</integer>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -203,65 +217,61 @@
 			<key>defaults</key>
 			<string>com.netskao.perfectgrabber</string>
 			<key>default</key>
-			<real>34</real>
+			<real>34.0</real>
 			<key>min</key>
-			<real>0</real>
+			<real>0.0</real>
 			<key>max</key>
-			<real>160</real>
-			<key>showValue</key>
-			<true/>
+			<real>160.0</real>
 			<key>height</key>
-			<integer>64</integer>
+			<integer>46</integer>
 			<key>isContinuous</key>
 			<true/>
 			<key>PostNotification</key>
 			<string>com.netskao.perfectgrabber.settingschanged</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>样式与位置</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>圆角模式 · 全圆角（点击切换）</string>
+			<string>圆角模式</string>
 			<key>action</key>
 			<string>cycleCornerStyle</string>
+			<key>height</key>
+			<integer>46</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>卡片背景颜色（点击选择）</string>
+			<string>卡片背景颜色</string>
 			<key>action</key>
 			<string>chooseBackgroundColor</string>
+			<key>height</key>
+			<integer>46</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>进度条颜色（点击选择）</string>
+			<string>进度条颜色</string>
 			<key>action</key>
 			<string>chooseProgressColor</string>
+			<key>height</key>
+			<integer>46</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>卡片质感 · 毛玻璃（点击切换）</string>
+			<string>卡片质感</string>
 			<key>action</key>
 			<string>cycleBackgroundMode</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>操作</string>
+			<key>height</key>
+			<integer>46</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -270,6 +280,8 @@
 			<string>恢复默认设置</string>
 			<key>action</key>
 			<string>onResetSettings</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -278,13 +290,8 @@
 			<string>注销桌面</string>
 			<key>action</key>
 			<string>onRespring</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Ntonia-游戏便捷信息卡片 · 顶部单卡播放器</string>
+			<key>height</key>
+			<integer>32</integer>
 		</dict>
 	</array>
 </dict>

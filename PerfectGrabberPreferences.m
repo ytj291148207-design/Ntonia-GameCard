@@ -60,7 +60,8 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
 
 - (void)reload {
     self.enabled = [[self valueForKey:@"EnabledPerfectGrabber" fallback:@NO] boolValue];
-    self.vibrationFeedback = [[self valueForKey:@"VibrationFeedback" fallback:@YES] boolValue];
+    // 设置页已取消「滑动触觉反馈」开关，震动统一常开（旧版本写入的 NO 不再生效）。
+    self.vibrationFeedback = YES;
     self.disable24Hour = NO;   // 固定 24 小时制，设置项已移除
     self.fontSize = MAX(8.0, MIN(50.0, [[self valueForKey:@"FontSize" fallback:@15.0] doubleValue]));
     self.textColor = [PerfectGrabberPreferences colorFromHexString:
@@ -72,7 +73,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.cardWidth = MAX(240.0, MIN(900.0,
                       [[self valueForKey:@"CardWidth" fallback:@460.0] doubleValue]));
     self.cardScale = MAX(0.7, MIN(1.6, [[self valueForKey:@"CardScale" fallback:@1.0] doubleValue]));
-    self.cardHeightScale = MAX(0.20, MIN(2.00, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
+    self.cardHeightScale = MAX(0.20, MIN(1.00, [[self valueForKey:@"CardHeightScale" fallback:@1.0] doubleValue]));
     self.fontWeight = MAX(0.0, MIN(1.0, [[self valueForKey:@"FontWeight" fallback:@0.6] doubleValue]));
     self.longPressControls = [[self valueForKey:@"LongPressControls" fallback:@YES] boolValue];
     self.lyricsLookupEnabled = [[self valueForKey:@"LyricsLookupEnabled" fallback:@NO] boolValue];

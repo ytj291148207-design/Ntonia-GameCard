@@ -15,7 +15,7 @@ PerfectGrabber_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore AudioToolbo
 BUNDLE_NAME = PerfectGrabberSettings
 PerfectGrabberSettings_FILES = prefs/PerfectGrabberSettingsController.m prefs/PGSliderCell.m PGSliderBar.m
 PerfectGrabberSettings_INSTALL_PATH = /Library/PreferenceBundles
-PerfectGrabberSettings_FRAMEWORKS = Foundation UIKit
+PerfectGrabberSettings_FRAMEWORKS = Foundation UIKit AudioToolbox
 # -fno-autolink 必须有：#import <Preferences/PSListController.h> 会让 clang modules 自动
 # 生成 LC_LINKER_OPTION "-framework Preferences"，而 iOS SDK 里没有这个 framework 的 stub，
 # ld 直接报 "Could not find or use auto-linked framework 'Preferences'"。

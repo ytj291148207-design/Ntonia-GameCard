@@ -5,16 +5,320 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
 #import "PGSliderCell.h"
+#import "PGSliderBar.h"
 #import "PGSpecifierKeys.h"
 
 extern char **environ;
 
 static NSString *const PGDomain = @"com.netskao.perfectgrabber";
 static CFStringRef const PGChanged = CFSTR("com.netskao.perfectgrabber.settingschanged");
+static BOOL PGSliderUsesPercentUnits(NSString *key) {
+    return [@[@"CardHeightScale", @"FontWeight", @"CardOpacity", @"CardBlur"] containsObject:key];
+}
+static const void *PGSliderSpecifierKey = &PGSliderSpecifierKey;
+static const void *PGSliderLastStepKey = &PGSliderLastStepKey;
+static const void *PGSliderConfiguredKey = &PGSliderConfiguredKey;
+static const void *PGSliderValueLabelKey = &PGSliderValueLabelKey;
+static const void *PGSliderCellKey = &PGSliderCellKey;
+static const void *PGSliderThemedKey = &PGSliderThemedKey;
+static const void *PGSliderStepKey = &PGSliderStepKey;
+/// PSButtonCell 右侧的当前值（圆角模式/颜色/质感），存成 specifier 属性，cell 复用时随时可取。
+static NSString *const PGButtonValueProp = @"pgDisplayValue";
+
+#pragma mark - 深色霓虹主题
+
+static UIColor *PGNeonBackground(void) {
+    return [UIColor colorWithRed:0.031f green:0.043f blue:0.063f alpha:1.0f];   // #080B10
+}
+static UIColor *PGNeonTitle(void) {
+    return [UIColor colorWithRed:0.863f green:0.894f blue:0.941f alpha:1.0f];   // #DCE4F0
+}
+static UIColor *PGNeonAccent(void) {
+    return [UIColor colorWithRed:0.310f green:0.659f blue:1.000f alpha:1.0f];   // #4FA8FF
+}
+static UIColor *PGNeonSection(void) {
+    return [UIColor colorWithRed:0.224f green:0.839f blue:1.000f alpha:1.0f];   // #39D6FF
+}
+static UIColor *PGNeonFaint(void) {
+    return [UIColor colorWithRed:0.424f green:0.486f blue:0.569f alpha:1.0f];   // #6C7C91
+}
+static UIColor *PGNeonTrackBlue(void) {
+    return [UIColor colorWithRed:0.043f green:0.357f blue:1.000f alpha:1.0f];   // #0B5BFF
+}
+static UIColor *PGNeonTrackCyan(void) {
+    return [UIColor colorWithRed:0.125f green:0.839f blue:0.910f alpha:1.0f];   // #20D6E8
+}
+
+static const CGFloat PGNeonTrackHeight = 12.0;
+
+/// 自绘轨道。为什么不用 UISlider 的轨道图：系统会把 min track 图**平铺**，
+/// 一条轨道上会重复出现两三段渐变，接缝处像被切了一刀（真机截图里就是
+/// 「一半浅青、突然变成深蓝」的台阶）；而且 cell 里给滑块加过纵向 transform，
+/// 图片轨道会跟着被压扁，加粗也看不出来。
+/// 自己画就没有这些副作用：宽度按把手位置实时算，渐变铺满整段，粗细也是真的。
+@interface PGNeonTrackView : UIView
+@property (nonatomic, weak) UISlider *slider;
+@end
+
+@implementation PGNeonTrackView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        self.userInteractionEnabled = NO;
+        self.contentMode = UIViewContentModeRedraw;
+    }
+    return self;
+}
+
+- (void)drawRect:(CGRect)rect {
+    UISlider *slider = self.slider;
+    if (!slider) return;
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    if (width < 8.0 || height < 8.0) return;
+
+    // 轨道两端严格对齐"把手圆心能走到的位置"，而不是 UISlider 的 trackRect：
+    // 真机上 trackRect 常常就是整个 bounds（没有给把手留半径），把手圆心到两头还差
+    // 半个把手，于是拉满时填充停在把手圆心、右边永远留一截没填的灰轨——这就是
+    // 「滑块拉满了胶囊却没填充完」。按把手上下限画轨道后，填充末端 = 把手圆心 =
+    // 轨道末端，拉满即填满，中间任何位置填充也和把手严丝合缝。
+    CGRect sliderTrack = [slider trackRectForBounds:slider.bounds];
+    CGRect trackHere = [self convertRect:sliderTrack fromView:slider];
+    CGFloat trackMidY = CGRectGetMidY(trackHere);
+    CGFloat trackHeight = MAX(6.0, MIN(PGNeonTrackHeight, CGRectGetHeight(trackHere) - 6.0));
+
+    CGRect thumbMin = [slider thumbRectForBounds:slider.bounds
+                                       trackRect:sliderTrack
+                                           value:slider.minimumValue];
+    CGRect thumbMax = [slider thumbRectForBounds:slider.bounds
+                                       trackRect:sliderTrack
+                                           value:slider.maximumValue];
+    CGFloat railLeft = CGRectGetMidX([self convertRect:thumbMin fromView:slider]);
+    CGFloat railRight = CGRectGetMidX([self convertRect:thumbMax fromView:slider]);
+    if (!isfinite(railLeft) || !isfinite(railRight) || railRight - railLeft < trackHeight * 2.0) {
+        railLeft = CGRectGetMinX(trackHere);
+        railRight = CGRectGetMaxX(trackHere);
+    }
+    CGRect track = CGRectMake(railLeft, trackMidY - trackHeight * 0.5,
+                              railRight - railLeft, trackHeight);
+    CGFloat radius = trackHeight * 0.5;
+    UIBezierPath *channel = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:radius];
+
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) return;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+
+    // 1) 未播放段：白 13% 底 + 纵向玻璃渐变 + 0.5pt 淡边。
+    //    之前是 5.5% 白，卡片背景被设成 #000000 时这条轨道在纯黑上等于隐形，
+    //    整根滑块看着像"断成两截"——这就是"怪怪的"的主因。
+    CGContextSaveGState(ctx);
+    [[UIColor colorWithWhite:1.0 alpha:0.13] setFill];
+    [channel fill];
+    CGContextRestoreGState(ctx);
+
+    CGContextSaveGState(ctx);
+    [channel addClip];
+    NSArray *glass = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                       (id)[UIColor colorWithWhite:0.0 alpha:0.12].CGColor];
+    CGFloat glassLocs[3] = {0.0, 0.46, 1.0};
+    CGGradientRef glassGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)glass, glassLocs);
+    CGContextDrawLinearGradient(ctx, glassGradient,
+                                CGPointMake(0.0, CGRectGetMinY(track)),
+                                CGPointMake(0.0, CGRectGetMaxY(track)), 0);
+    CGGradientRelease(glassGradient);
+    CGContextRestoreGState(ctx);
+
+    [[UIColor colorWithWhite:1.0 alpha:0.20] setStroke];
+    channel.lineWidth = 0.5;
+    [channel stroke];
+
+    // 2) 已播放段：渐变一次铺满，末端严格停在把手的真实圆心上。
+    //    UISlider 的 thumb 圆心受 trackRect 内缩影响，自己按 (width - 26) 比例算会偏，
+    //    真机上就表现为"蓝色填充越过把手还多出一截"。
+    CGRect trackRect = [slider trackRectForBounds:slider.bounds];
+    CGRect thumbRect = [slider thumbRectForBounds:slider.bounds trackRect:trackRect value:slider.value];
+    CGRect thumbHere = [self convertRect:thumbRect fromView:slider];
+    CGFloat endX = MAX(CGRectGetMinX(track), MIN(CGRectGetMaxX(track), CGRectGetMidX(thumbHere)));
+    if (endX - CGRectGetMinX(track) > trackHeight * 0.5) {
+        CGRect fillRect = CGRectMake(CGRectGetMinX(track), CGRectGetMinY(track),
+                                     endX - CGRectGetMinX(track), trackHeight);
+        UIBezierPath *fillPath = [UIBezierPath bezierPathWithRoundedRect:fillRect cornerRadius:radius];
+
+        CGContextSaveGState(ctx);
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.38f].CGColor);
+        [PGNeonTrackBlue() setFill];
+        [fillPath fill];
+        CGContextRestoreGState(ctx);
+
+        CGContextSaveGState(ctx);
+        [fillPath addClip];
+        // 末端压到冰蓝（不再接近纯白，之前整条发白、像被闪光灯打过）。
+        NSArray *hues = @[(id)[UIColor colorWithRed:0.043f green:0.275f blue:1.0f alpha:1.0f].CGColor,
+                          (id)[UIColor colorWithRed:0.078f green:0.471f blue:1.0f alpha:1.0f].CGColor,
+                          (id)[UIColor colorWithRed:0.133f green:0.776f blue:0.933f alpha:1.0f].CGColor,
+                          (id)[UIColor colorWithRed:0.498f green:0.914f blue:1.0f alpha:1.0f].CGColor];
+        CGFloat hueLocs[4] = {0.0, 0.52, 0.90, 1.0};
+        CGGradientRef hueGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)hues, hueLocs);
+        CGContextDrawLinearGradient(ctx, hueGradient, CGPointMake(CGRectGetMinX(track), 0.0), CGPointMake(endX, 0.0), 0);
+        CGGradientRelease(hueGradient);
+
+        // 玻璃高光：上亮下暗，让填充段和未播放段看起来是同一根管子里的东西。
+        NSArray *sheen = @[(id)[UIColor colorWithWhite:1.0 alpha:0.26].CGColor,
+                           (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+                           (id)[UIColor colorWithWhite:0.0 alpha:0.16].CGColor];
+        CGFloat sheenLocs[3] = {0.0, 0.50, 1.0};
+        CGGradientRef sheenGradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)sheen, sheenLocs);
+        CGContextDrawLinearGradient(ctx, sheenGradient,
+                                    CGPointMake(0.0, CGRectGetMinY(track)),
+                                    CGPointMake(0.0, CGRectGetMaxY(track)), 0);
+        CGGradientRelease(sheenGradient);
+        CGContextRestoreGState(ctx);
+
+        // 内描边留在 clip 外面画，否则一半会被裁掉、显得毛糙。
+        [[UIColor colorWithWhite:1.0 alpha:0.24] setStroke];
+        fillPath.lineWidth = 0.7;
+        [fillPath stroke];
+    }
+    CGColorSpaceRelease(space);
+}
+
+@end
+
+#pragma mark - 顶部品牌区
+
+/// 页头（图标 + 名称 + 版本/作者）。
+/// 以前是在 pgHeaderView 里用 `self.view.bounds.width` 一次性算好 frame 再塞进
+/// tableHeaderView：设置页第一次布局时 view 还是默认的 320pt 宽，等 table 把它撑到
+/// 真机宽度后，子视图的 frame 不会跟着变，整块内容就整体偏左了（图标比标题还偏）。
+/// 现在所有子视图都按自身 bounds 在 layoutSubviews 里重新居中，父视图宽度怎么变都对得上。
+@interface PGHeaderView : UIView
+@property (nonatomic, strong) CAGradientLayer *glowLayer;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *subtitleLabel;
+@end
+
+@implementation PGHeaderView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.clearColor;
+
+    _glowLayer = [CAGradientLayer layer];
+    _glowLayer.type = kCAGradientLayerRadial;
+    _glowLayer.colors = @[(id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.34f].CGColor,
+                          (id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.0f].CGColor];
+    _glowLayer.startPoint = CGPointMake(0.5, 0.5);
+    _glowLayer.endPoint = CGPointMake(1.0, 1.0);
+    [self.layer addSublayer:_glowLayer];
+
+    _iconView = [UIImageView new];
+    _iconView.layer.cornerRadius = 11.0;
+    _iconView.layer.cornerCurve = kCACornerCurveContinuous;
+    _iconView.layer.masksToBounds = YES;
+    _iconView.contentMode = UIViewContentModeScaleAspectFill;
+    [self addSubview:_iconView];
+
+    _titleLabel = [UILabel new];
+    _titleLabel.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
+    _titleLabel.textColor = PGNeonTitle();
+    _titleLabel.textAlignment = NSTextAlignmentCenter;
+    _titleLabel.adjustsFontSizeToFitWidth = YES;
+    _titleLabel.minimumScaleFactor = 0.8;
+    [self addSubview:_titleLabel];
+
+    _subtitleLabel = [UILabel new];
+    _subtitleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    _subtitleLabel.textColor = PGNeonFaint();
+    _subtitleLabel.textAlignment = NSTextAlignmentCenter;
+    [self addSubview:_subtitleLabel];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = CGRectGetWidth(self.bounds);
+    if (width < 40.0) return;
+
+    // 图标：水平中轴居中（对齐到整数像素，避免半像素发虚）。
+    CGFloat iconSize = 46.0;
+    CGFloat iconX = floor((width - iconSize) * 0.5);
+    self.iconView.frame = CGRectMake(iconX, 12.0, iconSize, iconSize);
+    // 文字：整行铺满再居中，父视图多宽都落在正中。
+    self.titleLabel.frame = CGRectMake(0.0, 62.0, width, 22.0);
+    self.subtitleLabel.frame = CGRectMake(0.0, 84.0, width, 16.0);
+
+    self.glowLayer.frame = CGRectMake(-80.0, -140.0, width + 160.0, 320.0);
+}
+
+@end
+
+/// 白色发光圆点把手（略微带冷色内渐变，和玻璃轨道配套）。
+static UIImage *PGNeonThumbImage(void) {
+    CGFloat size = 26.0;
+    CGFloat diameter = 16.0;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = NO;
+    format.scale = 3.0;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)
+                                                                             format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        CGRect dot = CGRectMake((size - diameter) * 0.5, (size - diameter) * 0.5, diameter, diameter);
+        CGContextSaveGState(ctx);
+        CGContextSetShadowWithColor(ctx, CGSizeZero, 4.0,
+                                    [PGNeonTrackCyan() colorWithAlphaComponent:0.75f].CGColor);
+        [[UIColor whiteColor] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:dot] fill];
+        CGContextRestoreGState(ctx);
+
+        // 内层冷色渐变 + 细描边，避免大白点显得"贴纸"
+        CGContextSaveGState(ctx);
+        UIBezierPath *clip = [UIBezierPath bezierPathWithOvalInRect:dot];
+        [clip addClip];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[(id)[UIColor whiteColor].CGColor,
+                            (id)[UIColor colorWithRed:0.86f green:0.95f blue:1.0f alpha:1.0f].CGColor];
+        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0.0, CGRectGetMinY(dot)),
+                                    CGPointMake(0.0, CGRectGetMaxY(dot)), 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+        CGContextRestoreGState(ctx);
+
+        [[UIColor colorWithRed:0.47f green:0.86f blue:1.0f alpha:0.55f] setStroke];
+        UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(dot, 0.4, 0.4)];
+        ring.lineWidth = 0.8;
+        [ring stroke];
+    }];
+}
 static id PGReadValue(NSString *key, id fallback) {
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)PGDomain);
     return CFBridgingRelease(value) ?: fallback;
+}
+
+static id PGSliderReadValue(NSString *key, id fallback) {
+    id value = PGReadValue(key, nil);
+    // Specifier defaults/min/max are already expressed in the slider's integer UI units.
+    if (!value) return fallback;
+    if (PGSliderUsesPercentUnits(key) && [value respondsToSelector:@selector(doubleValue)]) {
+        return @([value doubleValue] * 100.0);
+    }
+    return value;
+}
+
+static id PGSliderStoredValue(NSString *key, id value) {
+    if (PGSliderUsesPercentUnits(key) && [value respondsToSelector:@selector(doubleValue)]) {
+        return @([value doubleValue] / 100.0);
+    }
+    return value;
 }
 static void PGPostChanged(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), PGChanged,
@@ -42,6 +346,18 @@ static void PGWriteValue(NSString *key, id value) {
 
 @interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate>
 @property (nonatomic, copy) NSString *activeColorKey;
+- (UISlider *)pgFindSliderInView:(UIView *)view;
+- (UILabel *)pgFindNumericLabelInView:(UIView *)view excluding:(UILabel *)excluded;
+- (void)pgUpdateSliderValueLabel:(UISlider *)slider;
+- (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier;
+- (void)pgSliderTouchDown:(UISlider *)slider;
+- (void)pgSliderChanged:(UISlider *)slider;
+- (void)pgDecorateSliderCell:(UITableViewCell *)cell specifier:(PSSpecifier *)specifier;
+- (void)pgApplyTheme;
+- (void)pgThemeSlider:(UISlider *)slider;
+- (void)pgStyleSwitchesInView:(UIView *)view;
+- (void)pgStyleGroupCell:(UITableViewCell *)cell;
+- (void)pgDecorateButtonCell:(UITableViewCell *)cell value:(NSString *)value;
 @end
 
 /// 设置页崩溃自诊断：把异常原因写到 /var/mobile/Media，装不上/闪退时可以直接发日志定位。
@@ -136,6 +452,130 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                          (unsigned long)loaded.count]);
     [self pgWireButtonActions];
     [self pgRefreshDynamicTitles];
+    [self pgApplyTheme];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    NSArray *loaded = [super specifiers];
+    if (loaded.count == 0) {
+        NSMutableArray *fromPlist = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        if (fromPlist.count) {
+            [self setSpecifiers:fromPlist];
+            PGAppendSettingsLog(@"viewWillAppear: Root.plist specifiers restored");
+        } else {
+            NSMutableArray *fallback = [self pgBuildSpecifiers];
+            if (fallback.count) [self setSpecifiers:fallback];
+        }
+    }
+    [self pgWireButtonActions];
+    [self pgRefreshDynamicTitles];
+    [self pgApplyTheme];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UITableView *table = self.table ?: self.tableView;
+        if (self.view.window && table) [table reloadData];
+    });
+}
+
+#pragma mark - 深色霓虹主题
+
+/// 顶部品牌区：插件图标 + 名称 + 版本/作者，背后一团蓝色径向光。
+/// 内容全部交给 PGHeaderView 自己在 layoutSubviews 里居中，这里只负责塞数据和图标。
+- (UIView *)pgHeaderView {
+    CGFloat width = MAX(320.0, CGRectGetWidth((self.table ?: self.tableView).bounds));
+    if (width < 40.0) width = MAX(320.0, CGRectGetWidth(self.view.bounds));
+    PGHeaderView *header = [[PGHeaderView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 108.0)];
+
+    NSBundle *bundle = [NSBundle bundleForClass:self.class];
+    // 页头用 46pt 的专用图；列表那套是 29pt（之前 46pt 的图被列表原尺寸显示，
+    // 所以显示得比别的插件大一圈）。
+    UIImage *icon = [UIImage imageNamed:@"NtoniaPGIconHeader" inBundle:bundle compatibleWithTraitCollection:nil];
+    if (!icon) icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
+    header.iconView.image = icon;
+
+    header.titleLabel.text = @"Ntonia-游戏便捷信息卡片";
+    // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
+    // 实际装的是 114 的情况。
+    NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
+    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-115";
+    header.subtitleLabel.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", version];
+    [header setNeedsLayout];
+    return header;
+}
+
+- (void)pgApplyTheme {
+    if (@available(iOS 13.0, *)) {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    }
+    UIColor *background = PGNeonBackground();
+    self.view.backgroundColor = background;
+    UITableView *table = self.table ?: self.tableView;
+    if (!table) return;
+    table.backgroundColor = background;
+    table.separatorColor = [UIColor colorWithRed:0.094f green:0.122f blue:0.153f alpha:1.0f];
+    if (table.backgroundView) table.backgroundView.backgroundColor = background;
+
+    // 顶部品牌区（只在没有时插入一次，避免每次进场重置滚动位置）
+    if (!table.tableHeaderView) {
+        table.tableHeaderView = [self pgHeaderView];
+    } else if (fabs(CGRectGetHeight(table.tableHeaderView.frame) - 108.0) > 0.5) {
+        table.tableHeaderView = [self pgHeaderView];
+    }
+    [self pgSyncHeaderWidth];
+
+    UINavigationBar *bar = self.navigationController.navigationBar;
+    if (bar) {
+        bar.barStyle = UIBarStyleBlack;
+        bar.tintColor = PGNeonAccent();
+        bar.titleTextAttributes = @{NSForegroundColorAttributeName: PGNeonTitle()};
+    }
+}
+
+/// 把页头宽度对齐到表格真实宽度：tableHeaderView 的宽度不会随表格自动变，
+/// 之前一直是创建时的宽度，内容自然就偏一侧了。
+- (void)pgSyncHeaderWidth {
+    UITableView *table = self.table ?: self.tableView;
+    UIView *header = table.tableHeaderView;
+    if (!table || !header) return;
+    CGFloat width = CGRectGetWidth(table.bounds);
+    if (width < 40.0) width = CGRectGetWidth(self.view.bounds);
+    if (width < 40.0) return;
+    if (fabs(CGRectGetWidth(header.frame) - width) < 0.5) return;
+    CGRect frame = header.frame;
+    frame.size.width = width;
+    header.frame = frame;
+    [header setNeedsLayout];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 首屏、旋转、分屏、从二级页返回都会走到这里，页头永远跟着表格宽度重新居中。
+    [self pgSyncHeaderWidth];
+}
+
+/// 滑块换成「蓝→青渐变 + 青色辉光」的轨道和发光圆点。
+- (void)pgThemeSlider:(UISlider *)slider {
+    if (!slider) return;
+    if ([objc_getAssociatedObject(slider, PGSliderThemedKey) boolValue]) return;
+    objc_setAssociatedObject(slider, PGSliderThemedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // 系统自带的轨道全部透明，轨道交给 PGNeonTrackView 自己画。
+    slider.minimumTrackTintColor = [UIColor clearColor];
+    slider.maximumTrackTintColor = [UIColor clearColor];
+    slider.minimumValueImage = nil;
+    slider.maximumValueImage = nil;
+    UIImage *thumb = PGNeonThumbImage();
+    [slider setThumbImage:thumb forState:UIControlStateNormal];
+    [slider setThumbImage:thumb forState:UIControlStateHighlighted];
+}
+
+- (void)pgStyleSwitchesInView:(UIView *)view {
+    if (!view) return;
+    if ([view isKindOfClass:UISwitch.class]) {
+        UISwitch *toggle = (UISwitch *)view;
+        toggle.onTintColor = PGNeonTrackBlue();
+        return;
+    }
+    for (UIView *subview in view.subviews) [self pgStyleSwitchesInView:subview];
 }
 
 /// 兜底：Root.plist 里按钮只写了 `action` 字符串，部分系统的 Preferences 不会把它
@@ -173,24 +613,36 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         if (!name.length) continue;
         (void)action;
         NSString *title = nil;
-        if ([name isEqualToString:@"cycleCornerStyle"]) title = [self cornerStyleButtonTitle];
-        else if ([name isEqualToString:@"chooseBackgroundColor"]) title = [self backgroundButtonTitle];
-        else if ([name isEqualToString:@"chooseProgressColor"]) title = [self progressColorButtonTitle];
-        else if ([name isEqualToString:@"cycleBackgroundMode"]) title = [self backgroundModeButtonTitle];
+        NSString *value = nil;
+        if ([name isEqualToString:@"cycleCornerStyle"]) {
+            title = [self cornerStyleButtonTitle];
+            value = [self cornerStyleValueText];
+        } else if ([name isEqualToString:@"chooseBackgroundColor"]) {
+            title = [self backgroundButtonTitle];
+            value = [self backgroundValueText];
+        } else if ([name isEqualToString:@"chooseProgressColor"]) {
+            title = [self progressColorButtonTitle];
+            value = [self progressColorValueText];
+        } else if ([name isEqualToString:@"cycleBackgroundMode"]) {
+            title = [self backgroundModeButtonTitle];
+            value = [self backgroundModeValueText];
+        }
         if (title.length) {
             specifier.name = title;
             [specifier setProperty:title forKey:@"label"];
         }
+        if (value.length) [specifier setProperty:value forKey:PGButtonValueProp];
     }
 }
 
 - (void)pgReloadSpecifiers {
     [self pgRefreshDynamicTitles];
-    // 只用 reloadData 重绘：-reloadSpecifiers 会重建/清空 specifier 数组，
-    // 而我们的数组是 viewDidLoad 里显式加载的，清掉之后不会再加载 → 整页空白。
     UITableView *table = self.table ?: self.tableView;
     if (!table) {
-        [self reloadSpecifiers];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UITableView *later = self.table ?: self.tableView;
+            if (self.view.window && later) [later reloadData];
+        });
         return;
     }
     [table reloadData];
@@ -215,23 +667,22 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSMutableArray *items = [NSMutableArray array];
 
     PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏便捷信息卡片"];
-    [main setProperty:@"下拉呼出。下拉卡片展开播放控制，上滑回收卡片，长按在媒体卡与控制卡（亮度/音量）之间切换。"
+    [main setProperty:@"游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）\n1.长按进入亮度/音量调节\n2.双指长按展开滑块调节卡片\n3.上滑关闭卡片"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
+    [items addObject:[self preferenceNamed:@"滑块音效" key:@"SliderSoundEnabled" defaultValue:@YES cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
-        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@1.0, @"min":@0.2, @"max":@2.0},
+        @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@100.0, @"min":@20.0, @"max":@100.0},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@50.0},
-        @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@0.6, @"min":@0.0, @"max":@1.0},
-        @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@0.32, @"min":@0.05, @"max":@1.0},
-        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@0.82, @"min":@0.0, @"max":@1.0},
+        @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@60.0, @"min":@0.0, @"max":@100.0},
+        @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@32.0, @"min":@5.0, @"max":@100.0},
+        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@82.0, @"min":@0.0, @"max":@100.0},
         @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@160.0}
     ];
     for (NSDictionary *option in sliderOptions) {
-        // 标题用 group header，稳定显示在每个滑块左上角（PSSliderCell 自带 label 在部分系统上不渲染）。
-        [items addObject:[self boldGroupNamed:option[@"title"]]];
         [items addObject:[self sliderSpecifierWithTitle:option[@"title"]
                                                     key:option[@"key"]
                                                 default:option[@"value"]
@@ -243,7 +694,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
     [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
 
-    [items addObject:[self boldGroupNamed:@"操作"]];
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
@@ -259,25 +709,35 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // "cellClass 是自定义类、cellType 却是 PSSliderCell" 的混合路径，
     // PSListController 会向 cell 发它没实现的滑块方法 → unrecognized selector 闪退。
     // 设置页这里只求稳定，胶囊外观放在卡片里的快速调节面板。
-    (void)title;
-    PSSpecifier *slider = [self preferenceNamed:@"" key:key defaultValue:value cell:PSSliderCell];
+    PSSpecifier *slider = [self preferenceNamed:title key:key defaultValue:value cell:PSSliderCell];
     [slider setProperty:minimum forKey:PGPSControlMinimumKey];
     [slider setProperty:maximum forKey:PGPSControlMaximumKey];
     return slider;
 }
 
+/// 以下四行的写法：左边只放名称，具体取值放到 cell 右侧（和滑块数值一样右对齐），
+/// 这样「圆角模式 / 卡片背景颜色 / 进度条颜色 / 卡片质感」四行的文字起点和终点都是齐的，
+/// 不会再出现「· 值（点击切换）」长短不一、中缝参差的情况。
 - (NSString *)backgroundButtonTitle {
+    return @"卡片背景颜色";
+}
+
+- (NSString *)backgroundValueText {
     NSString *hex = PGReadValue(@"CardBackgroundColor", @"#0A1420");
     if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0A1420";
     hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (hex.length == 8) hex = [hex substringFromIndex:2];   // 去掉 alpha，只显示 RRGGBB
-    return [NSString stringWithFormat:@"卡片背景颜色 · #%@（点击选择）", hex.uppercaseString];
+    return [NSString stringWithFormat:@"#%@", hex.uppercaseString];
 }
 
 /// 圆角模式：0 = 全圆角（半径取半高），1 = 小圆角。
 - (NSString *)cornerStyleButtonTitle {
+    return @"圆角模式";
+}
+
+- (NSString *)cornerStyleValueText {
     NSInteger style = [PGReadValue(@"CornerStyle", @0) integerValue];
-    return [NSString stringWithFormat:@"圆角模式 · %@（点击切换）", style == 1 ? @"小圆角" : @"全圆角"];
+    return style == 1 ? @"小圆角" : @"全圆角";
 }
 
 - (void)cycleCornerStyle {
@@ -288,17 +748,24 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 /// 卡片质感：0 = 默认，1 = 毛玻璃，2 = 高斯模糊。
 - (NSString *)backgroundModeButtonTitle {
+    return @"卡片质感";
+}
+
+- (NSString *)backgroundModeValueText {
     NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
-    NSString *name = mode == 0 ? @"默认" : (mode == 1 ? @"毛玻璃" : @"高斯模糊");
-    return [NSString stringWithFormat:@"卡片质感 · %@（点击切换）", name];
+    return mode == 0 ? @"默认" : (mode == 1 ? @"毛玻璃" : @"高斯模糊");
 }
 
 - (NSString *)progressColorButtonTitle {
+    return @"进度条颜色";
+}
+
+- (NSString *)progressColorValueText {
     NSString *hex = PGReadValue(@"ProgressColor", @"#0D6BF2");
     if (![hex isKindOfClass:NSString.class] || hex.length == 0) hex = @"#0D6BF2";
     hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
     if (hex.length == 8) hex = [hex substringFromIndex:2];
-    return [NSString stringWithFormat:@"进度条颜色 · #%@（点击选择）", hex.uppercaseString];
+    return [NSString stringWithFormat:@"#%@", hex.uppercaseString];
 }
 
 - (void)cycleBackgroundMode {
@@ -310,15 +777,12 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
-    return PGReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]);
+    return PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]);
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    PGWriteValue([specifier propertyForKey:PGPSKeyNameKey], value);
-}
-
-- (BOOL)vibrationEnabled {
-    return [PGReadValue(@"VibrationFeedback", @YES) boolValue];
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    PGWriteValue(key, PGSliderStoredValue(key, value));
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -334,34 +798,268 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 滑块：递归找 UISlider，不依赖 cell 类名 —— 不同系统上 PSSliderCell 的
     // 实际类名和视图层级都不一样，之前只看一层 subview，找到的是 nil，
     // 于是自绘的名称标签就正好压在轨道上（用户看到的重合）。
-    if ([self pgFindSliderInView:cell.contentView]) {
+    UISlider *slider = [self pgFindSliderInView:cell.contentView];
+    if (slider) {
+        [self pgThemeSlider:slider];
+        objc_setAssociatedObject(slider, PGSliderCellKey, cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self pgConfigureSlider:slider specifier:cellSpecifier];
         [self pgDecorateSliderCell:cell specifier:cellSpecifier];
+        // 提前唤醒反馈器，第一次拖动就能立刻跟上（和卡片滑块同一套）。
+        PGSliderPrepareHaptic();
         return;
     }
 
-    // group 标题（粗大版）：把 cell 里的 UILabel 全部放大加粗，兼容 PSTableCell 的各种实现。
+    // 分组标题 / 脚注：深色霓虹主题下用青色小标题 + 灰蓝脚注。
     if ([cell isKindOfClass:NSClassFromString(@"PSGroupCell")]) {
-        UIFont *headerFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
-        if (cell.textLabel) cell.textLabel.font = headerFont;
-        NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
-        while (pending.count) {
-            UIView *view = pending.lastObject;
-            [pending removeLastObject];
-            if ([view isKindOfClass:UILabel.class]) ((UILabel *)view).font = headerFont;
-            [pending addObjectsFromArray:view.subviews];
+        [self pgStyleGroupCell:cell];
+        return;
+    }
+
+    // 普通行：开关染成霓虹蓝，按钮文字用浅色。
+    // 卡片底色交给系统深色主题（inset grouped 自带圆角卡片），不硬改 backgroundColor，
+    // 否则会把圆角卡片刷成一块平铺的方块。
+    cell.tintColor = PGNeonAccent();
+    [self pgStyleSwitchesInView:cell.contentView];
+    if (cell.textLabel && cell.textLabel.text.length) cell.textLabel.textColor = PGNeonTitle();
+    if (cell.detailTextLabel && cell.detailTextLabel.text.length) cell.detailTextLabel.textColor = PGNeonFaint();
+
+    // 四行「切换 / 选择」按钮：右侧补上与滑块数值同款的右对齐取值 + 一个 › 箭头。
+    id rawValue = [cellSpecifier propertyForKey:PGButtonValueProp];
+    if ([rawValue isKindOfClass:NSString.class] && [rawValue length]) {
+        [self pgDecorateButtonCell:cell value:(NSString *)rawValue];
+    } else {
+        // cell 复用：别的行留下的取值/箭头要收掉，否则「恢复默认设置」右边会残留文字。
+        [cell.contentView viewWithTag:0x9E73].hidden = YES;
+        [cell.contentView viewWithTag:0x9E74].hidden = YES;
+    }
+}
+
+/// 按钮行右侧的取值：右对齐、等宽数字、霓虹蓝，末尾跟一个灰色的 ›。
+/// 位置全部按 contentView 宽度算，横竖屏都贴在右边缘，四行的右端严格对齐。
+- (void)pgDecorateButtonCell:(UITableViewCell *)cell value:(NSString *)value {
+    UIView *content = cell.contentView;
+    if (!content || !value.length) return;
+    CGFloat width = CGRectGetWidth(content.bounds);
+    if (width < 80.0) return;
+    CGFloat midY = CGRectGetMidY(content.bounds);
+
+    UILabel *chevron = [content viewWithTag:0x9E74];
+    if (!chevron) {
+        chevron = [UILabel new];
+        chevron.tag = 0x9E74;
+        chevron.text = @"\u203A";   // ›
+        chevron.textAlignment = NSTextAlignmentCenter;
+        [content addSubview:chevron];
+    }
+    chevron.hidden = NO;
+    chevron.font = [UIFont systemFontOfSize:19.0 weight:UIFontWeightSemibold];
+    chevron.textColor = PGNeonFaint();
+    chevron.frame = CGRectMake(width - 22.0, midY - 10.0, 12.0, 20.0);
+    [content bringSubviewToFront:chevron];
+
+    UILabel *valueLabel = [content viewWithTag:0x9E73];
+    if (!valueLabel) {
+        valueLabel = [UILabel new];
+        valueLabel.tag = 0x9E73;
+        valueLabel.numberOfLines = 1;
+        valueLabel.textAlignment = NSTextAlignmentRight;
+        valueLabel.adjustsFontSizeToFitWidth = YES;
+        valueLabel.minimumScaleFactor = 0.8;
+        [content addSubview:valueLabel];
+    }
+    valueLabel.hidden = NO;
+    valueLabel.text = value;
+    valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    valueLabel.textColor = PGNeonAccent();
+    CGSize fit = [valueLabel sizeThatFits:CGSizeMake(width * 0.62, 20.0)];
+    CGFloat valueWidth = MIN(width * 0.55, MAX(40.0, ceil(fit.width) + 2.0));
+    valueLabel.frame = CGRectMake(CGRectGetMinX(chevron.frame) - 6.0 - valueWidth,
+                                  midY - 9.0, valueWidth, 18.0);
+    [content bringSubviewToFront:valueLabel];
+}
+
+- (void)pgStyleGroupCell:(UITableViewCell *)cell {
+    NSString *headerText = cell.textLabel.text;
+    UIFont *headerFont = [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold];
+    UIFont *footerFont = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:cell];
+    while (pending.count) {
+        UIView *view = pending.lastObject;
+        [pending removeLastObject];
+        if ([view isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)view;
+            NSString *text = label.text ?: @"";
+            BOOL isHeader;
+            if (headerText.length > 0) {
+                isHeader = [text isEqualToString:headerText];
+            } else {
+                // 有些系统上 PSGroupCell 的标题不在 textLabel 里：用长度/标点做兜底判断，
+                // 短句是分组标题，长句（含句号或换行）是脚注说明。
+                // 标题「Ntonia-游戏便捷信息卡片」是 15 个字符，之前 14 的上限把它误判成脚注，
+                // 结果分组小标题一直没居中——上限放宽到 30，脚注仍靠句号/换行排除。
+                isHeader = text.length > 0 && text.length <= 30
+                    && [text rangeOfString:@"。"].location == NSNotFound
+                    && [text rangeOfString:@"\n"].location == NSNotFound
+                    && [text rangeOfString:@"，" ].location == NSNotFound;
+            }
+            if (isHeader) {
+                label.font = headerFont;
+                label.textColor = PGNeonSection();
+                label.textAlignment = NSTextAlignmentCenter;
+                // 分组小标题居中对齐整张卡片。系统给 header 的 frame 左右各留了缩进，
+                // 只改 textAlignment 时文字会在缩进框里居中、看着还是偏左，
+                // 所以把 frame 也撑到整行；即使系统之后重排 frame，textAlignment 仍然生效。
+                CGRect box = [cell convertRect:label.frame fromView:label.superview];
+                box.origin.x = 0.0;
+                box.size.width = CGRectGetWidth(cell.bounds);
+                label.frame = [label.superview convertRect:box fromView:cell];
+                if (label.text.length) {
+                    label.attributedText = [[NSAttributedString alloc] initWithString:label.text attributes:@{
+                        NSFontAttributeName: headerFont,
+                        NSForegroundColorAttributeName: PGNeonSection(),
+                        NSKernAttributeName: @(1.1)
+                    }];
+                }
+                label.textAlignment = NSTextAlignmentCenter;
+            } else {
+                label.font = footerFont;
+                label.textColor = PGNeonFaint();
+            }
         }
+        [pending addObjectsFromArray:view.subviews];
     }
 }
 
 /// 在视图树里递归找 UISlider（PSSliderCell 内部层级各系统都不一样）。
 - (UISlider *)pgFindSliderInView:(UIView *)view {
     if (!view) return nil;
+    if ([view isKindOfClass:UISlider.class]) return (UISlider *)view;
     for (UIView *subview in view.subviews) {
         if ([subview isKindOfClass:UISlider.class]) return (UISlider *)subview;
         UISlider *found = [self pgFindSliderInView:subview];
         if (found) return found;
     }
     return nil;
+}
+
+- (UILabel *)pgFindNumericLabelInView:(UIView *)view excluding:(UILabel *)excluded {
+    if (!view) return nil;
+    UILabel *best = nil;
+    for (UIView *subview in view.subviews) {
+        if ([subview isKindOfClass:UILabel.class] && subview != excluded && subview.tag != 0x9E72 && !subview.hidden) {
+            UILabel *label = (UILabel *)subview;
+            NSString *text = label.text ?: @"";
+            BOOL numeric = text.length > 0;
+            for (NSUInteger i = 0; i < text.length; i++) {
+                unichar c = [text characterAtIndex:i];
+                if (!((c >= '0' && c <= '9') || c == '.' || c == '%' || c == '-' || c == '+')) {
+                    numeric = NO; break;
+                }
+            }
+            if (numeric && (!best || CGRectGetMaxX([view convertRect:label.frame fromView:label.superview]) >
+                                      CGRectGetMaxX([view convertRect:best.frame fromView:best.superview]))) best = label;
+        }
+        UILabel *nested = [self pgFindNumericLabelInView:subview excluding:excluded];
+        if (nested && (!best || CGRectGetMaxX([view convertRect:nested.frame fromView:nested.superview]) >
+                                 CGRectGetMaxX([view convertRect:best.frame fromView:best.superview]))) best = nested;
+    }
+    return best;
+}
+
+- (void)pgUpdateSliderValueLabel:(UISlider *)slider {
+    UILabel *label = objc_getAssociatedObject(slider, PGSliderValueLabelKey);
+    UITableViewCell *cell = objc_getAssociatedObject(slider, PGSliderCellKey);
+    if (!label || !cell) return;
+    label.text = [NSString stringWithFormat:@"%.0f", (double)slider.value];
+    label.numberOfLines = 1;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.75;
+    label.textAlignment = NSTextAlignmentRight;
+    label.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    label.textColor = PGNeonAccent();
+    // 位置只由 pgDecorateSliderCell 的 layout 负责（标题行右端）。
+    // 以前这里按滑块中心算 y 并回写 frame，拖动时就把数值重新推回轨道上，
+    // 真机截图里「90」正好压在滑条尾部——这就是那个 bug 的来源。
+}
+
+- (void)pgConfigureSlider:(UISlider *)slider specifier:(PSSpecifier *)specifier {
+    objc_setAssociatedObject(slider, PGSliderSpecifierKey, specifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    objc_setAssociatedObject(slider, PGSliderStepKey, @(PGSliderSnapStep(key)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    slider.continuous = YES;
+    double minimum = [[specifier propertyForKey:PGPSControlMinimumKey] doubleValue];
+    double maximum = [[specifier propertyForKey:PGPSControlMaximumKey] doubleValue];
+    if (maximum <= minimum) { minimum = 0.0; maximum = 1.0; }
+    if (slider.minimumValue != (float)minimum || slider.maximumValue != (float)maximum) {
+        slider.maximumValue = (float)maximum;
+        slider.minimumValue = (float)minimum;
+    }
+    double value = [PGSliderReadValue(key, [specifier propertyForKey:PGPSDefaultValueKey]) doubleValue];
+    value = PGSliderSnappedValue(slider, value);
+    [slider setValue:(float)value animated:NO];
+    [self pgUpdateSliderValueLabel:slider];
+    if (![objc_getAssociatedObject(slider, PGSliderConfiguredKey) boolValue]) {
+        [slider addTarget:self action:@selector(pgSliderTouchDown:) forControlEvents:UIControlEventTouchDown];
+        [slider addTarget:self action:@selector(pgSliderChanged:) forControlEvents:UIControlEventValueChanged];
+        objc_setAssociatedObject(slider, PGSliderConfiguredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+/// 每一格对应的数值增量：拖动时吸附到这些刻度，跨一格震一下 + 一声轻响。
+/// 取值按各自的量程来定，保证"全条拖完"是 40~100 格，不会密到震成一片、也不会稀到没手感。
+static double PGSliderSnapStep(NSString *key) {
+    if ([key isEqualToString:@"CardWidth"]) return 10.0;          // 240–900 → 66 格
+    if ([key isEqualToString:@"CardHeightScale"]) return 1.0;     // 20–100  → 80 格
+    if ([key isEqualToString:@"FontSize"]) return 1.0;            // 9–50    → 41 格
+    if ([key isEqualToString:@"FontWeight"]) return 1.0;          // 0–100   → 100 格
+    if ([key isEqualToString:@"CardOpacity"]) return 1.0;         // 5–100   → 95 格
+    if ([key isEqualToString:@"CardBlur"]) return 1.0;            // 0–100   → 100 格
+    if ([key isEqualToString:@"CardCornerRadius"]) return 2.0;    // 0–160   → 80 格
+    return 1.0;
+}
+
+static NSInteger PGSliderStepIndex(UISlider *slider, double value) {
+    double step = [objc_getAssociatedObject(slider, PGSliderStepKey) doubleValue];
+    if (step <= 0.0001) return 0;
+    return (NSInteger)llround(((double)value - (double)slider.minimumValue) / step);
+}
+
+static double PGSliderSnappedValue(UISlider *slider, double value) {
+    double step = [objc_getAssociatedObject(slider, PGSliderStepKey) doubleValue];
+    double lower = (double)slider.minimumValue;
+    double upper = (double)slider.maximumValue;
+    if (upper < lower) { double swap = lower; lower = upper; upper = swap; }
+    if (!isfinite(value)) value = lower;
+    if (step > 0.0001) value = lower + round((value - lower) / step) * step;
+    return MIN(upper, MAX(lower, value));
+}
+
+- (void)pgSliderTouchDown:(UISlider *)slider {
+    NSInteger index = PGSliderStepIndex(slider, slider.value);
+    objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // 和双指长按卡片里的滑块走同一个反馈器、同一套"跨一格震一下"的时序。
+    PGSliderPrepareHaptic();
+}
+
+- (void)pgSliderChanged:(UISlider *)slider {
+    PSSpecifier *specifier = objc_getAssociatedObject(slider, PGSliderSpecifierKey);
+    if (!specifier) return;
+    NSString *key = [specifier propertyForKey:PGPSKeyNameKey];
+    // 吸附到整格：手指停在哪一格，滑块就稳稳停在哪一格，震感/声音才对得上"一格一格"。
+    double value = PGSliderSnappedValue(slider, slider.value);
+    [slider setValue:(float)value animated:NO];
+    double stored = PGSliderUsesPercentUnits(key) ? value / 100.0 : value;
+    PGWriteValue(key, @(stored));
+    [self pgUpdateSliderValueLabel:slider];
+
+    NSInteger index = PGSliderStepIndex(slider, value);
+    NSInteger previous = [objc_getAssociatedObject(slider, PGSliderLastStepKey) integerValue];
+    if (index != previous) PGSliderImpactHaptic();
+    objc_setAssociatedObject(slider, PGSliderLastStepKey, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    // 自绘轨道跟着当前值重画（渐变的长度是按 value 实时算的）。
+    UITableViewCell *cell = objc_getAssociatedObject(slider, PGSliderCellKey);
+    [[cell.contentView viewWithTag:0x9E73] setNeedsDisplay];
 }
 
 /// 给幻灯片行改成两行式：**名称在上、滑块在下**。
@@ -388,8 +1086,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (!nameLabel) {
         nameLabel = [UILabel new];
         nameLabel.tag = 0x9E71;
-        nameLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-        nameLabel.textColor = UIColor.secondaryLabelColor;
+        nameLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+        nameLabel.textColor = PGNeonTitle();
         nameLabel.numberOfLines = 1;
         [cell.contentView addSubview:nameLabel];
     }
@@ -404,20 +1102,87 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         if (!strongCell || !label) return;
         CGFloat rowHeight = CGRectGetHeight(strongCell.contentView.bounds);
         if (rowHeight < 20.0) rowHeight = CGRectGetHeight(strongCell.bounds);
-        if (rowHeight < 20.0) rowHeight = 64.0;
+        if (rowHeight < 20.0) rowHeight = 46.0;
 
-        label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-        CGFloat labelHeight = 18.0;
-        label.frame = CGRectMake(16.0, 9.0, MAX(40.0, CGRectGetWidth(strongCell.contentView.bounds) - 32.0), labelHeight);
-
-        // 两行布局：内容整体下移，让滑块落在名称下方的剩余空间里居中。
-        CGFloat labelBottom = 9.0 + labelHeight;
-        CGFloat sliderCenter = labelBottom + MAX(16.0, (rowHeight - labelBottom) * 0.5);
-        CGFloat dy = MAX(0.0, MIN(rowHeight - 20.0, sliderCenter - rowHeight * 0.5));
-        for (UIView *subview in strongCell.contentView.subviews) {
-            if (subview.tag == 0x9E71) continue;
-            subview.transform = CGAffineTransformMakeTranslation(0.0, dy);
+        UILabel *systemValueLabel = [self pgFindNumericLabelInView:strongCell.contentView excluding:label];
+        if (systemValueLabel) systemValueLabel.hidden = YES;
+        UILabel *valueLabel = [strongCell.contentView viewWithTag:0x9E72];
+        if (!valueLabel) {
+            valueLabel = [UILabel new];
+            valueLabel.tag = 0x9E72;
+            valueLabel.numberOfLines = 1;
+            [strongCell.contentView addSubview:valueLabel];
         }
+        UISlider *numericSlider = [self pgFindSliderInView:strongCell.contentView];
+        if (numericSlider) {
+            objc_setAssociatedObject(numericSlider, PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(numericSlider, PGSliderCellKey, strongCell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        label.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+        label.textColor = PGNeonTitle();
+        CGFloat labelTop = 4.0;
+        CGFloat labelHeight = 17.0;
+        CGFloat width = CGRectGetWidth(strongCell.contentView.bounds);
+        CGFloat valueWidth = 46.0;
+        label.frame = CGRectMake(16.0, labelTop, MAX(40.0, width - valueWidth - 32.0), labelHeight);
+
+        // 一行名称、一行滑杆；数值放在滑杆右端并与轨道中心对齐。
+        CGFloat sliderCenter = rowHeight - 13.0;
+        CGFloat translateY = sliderCenter - rowHeight * 0.5;
+        // 以前这里还乘了 0.70 的纵向缩放，把手被压成椭圆、轨道也跟着变细，
+        // 所以「加粗」怎么改都看不出来。现在只做平移，粗细和圆点都是 1:1。
+        UIView *sliderContainer = nil;
+        for (UIView *subview in strongCell.contentView.subviews) {
+            if (subview.tag == 0x9E71 || subview.tag == 0x9E72) continue;
+            if (subview.tag == 0x9E73) continue;
+            subview.transform = CGAffineTransformIdentity;
+            if (subview == numericSlider || [self pgFindSliderInView:subview] == numericSlider) {
+                subview.transform = CGAffineTransformMakeTranslation(0.0, translateY);
+                sliderContainer = subview;
+            }
+        }
+
+        // 轨道自己画：放在滑块容器下面一层，跟着滑块的最终位置走。
+        if (numericSlider && sliderContainer) {
+            PGNeonTrackView *track = (PGNeonTrackView *)[strongCell.contentView viewWithTag:0x9E73];
+            if (![track isKindOfClass:PGNeonTrackView.class]) track = nil;
+            if (!track) {
+                track = [[PGNeonTrackView alloc] initWithFrame:CGRectZero];
+                track.tag = 0x9E73;
+                track.userInteractionEnabled = NO;
+            }
+            track.slider = numericSlider;
+            CGRect box = [numericSlider convertRect:numericSlider.bounds toView:strongCell.contentView];
+            if (CGRectGetWidth(box) > 8.0) {
+                // 必须待在滑块容器下面一层：在上面会盖住把手。
+                NSArray *siblings = strongCell.contentView.subviews;
+                NSUInteger trackIndex = [siblings indexOfObject:track];
+                NSUInteger containerIndex = [siblings indexOfObject:sliderContainer];
+                BOOL wrongOrder = (track.superview != strongCell.contentView) ||
+                                  (trackIndex != NSNotFound && containerIndex != NSNotFound && trackIndex > containerIndex);
+                if (wrongOrder) {
+                    [strongCell.contentView insertSubview:track belowSubview:sliderContainer];
+                }
+                track.frame = CGRectMake(CGRectGetMinX(box), CGRectGetMidY(box) - 16.0,
+                                         CGRectGetWidth(box), 32.0);
+                [track setNeedsDisplay];
+            }
+        }
+        if (valueLabel) {
+            // 数值挪到标题行右端，和名称同一行；滑块那一行整行留给轨道。
+            // 轨道铺满行宽，数值再没有机会压到滑条上（之前 y 跟着滑块中心走，
+            // 「90」就正正压在轨道尾部）。
+            if (numericSlider) valueLabel.text = [NSString stringWithFormat:@"%.0f", (double)numericSlider.value];
+            valueLabel.frame = CGRectMake(width - valueWidth - 16.0, labelTop + 1.0, valueWidth, 16.0);
+            valueLabel.textAlignment = NSTextAlignmentRight;
+            valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightSemibold];
+            valueLabel.textColor = PGNeonAccent();
+            valueLabel.adjustsFontSizeToFitWidth = YES;
+            valueLabel.minimumScaleFactor = 0.75;
+            [strongCell.contentView bringSubviewToFront:valueLabel];
+            objc_setAssociatedObject([self pgFindSliderInView:strongCell.contentView], PGSliderValueLabelKey, valueLabel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [self pgUpdateSliderValueLabel:numericSlider];
     };
     layout();
     dispatch_async(dispatch_get_main_queue(), layout);
@@ -493,7 +1258,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (void)onResetSettings {
-    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback",
+    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"SliderSoundEnabled",
                       @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
                       @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
