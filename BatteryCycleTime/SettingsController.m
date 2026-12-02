@@ -3,44 +3,9 @@
 #import <objc/message.h>
 #import <math.h>
 #import <sqlite3.h>
-#import <IOKit/IOKitLib.h>
 #import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
 #import <Preferences/PSTableCell.h>
-
-// 电池容量在设置页进程里读，绝不放进 SpringBoard —— 在 SpringBoard 里读
-// AppleSmartBattery 会干扰系统电源管理，部分机型直接导致 SpringBoard 崩溃（安全模式）。
-// 这里崩了最多设置页白屏，不影响系统。
-static double BCReadCapacityMah(void) {
-    double value = -1;
-    io_service_t service = IOServiceGetMatchingService(
-        kIOMasterPortDefault, IOServiceMatching("AppleSmartBattery"));
-    if (!service) return -1;
-    CFTypeRef prop = IORegistryEntryCreateCFProperty(
-        service, CFSTR("AppleRawMaxCapacity"), kCFAllocatorDefault, 0);
-    if (prop) {
-        if (CFGetTypeID(prop) == CFNumberGetTypeID()) {
-            int64_t x = 0;
-            if (CFNumberGetValue((CFNumberRef)prop, kCFNumberSInt64Type, &x)) value = (double)x;
-        }
-        CFRelease(prop);
-    }
-    if (value < 100) {
-        prop = IORegistryEntryCreateCFProperty(
-            service, CFSTR("DesignCapacity"), kCFAllocatorDefault, 0);
-        if (prop) {
-            if (CFGetTypeID(prop) == CFNumberGetTypeID()) {
-                int64_t x = 0;
-                if (CFNumberGetValue((CFNumberRef)prop, kCFNumberSInt64Type, &x)) {
-                    if (value < 100) value = (double)x;
-                }
-            }
-            CFRelease(prop);
-        }
-    }
-    IOObjectRelease(service);
-    return value;
-}
 
 static NSString * const BCStatePath       = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static NSString * const BCLegacyStatePath = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
@@ -892,17 +857,20 @@ static const NSInteger BCTagDot   = 9104;
     return delta;
 }
 
-// 本轮累计放电量（mAh）= 电量百分比差 × 电池容量。
-// 容量在这里（设置页进程）读 IOKit，绝不让 SpringBoard 碰；
-// 百分比来自 SpringBoard 每 5 秒写入的状态。都拿不到返回 0，界面显示 —。
+// 本轮累计放电量（mAh）。优先用 SpringBoard 算好的剩余容量差值（cycleMah）；
+// 拿不到时退回「剩余容量差值」，再退回「电量百分比差 × 电池容量」粗算。都拿不到返回 0，界面显示 —。
 - (double)totalDischargeMah:(NSDictionary *)d {
+    double mah = [d[@"cycleMah"] doubleValue];
+    if (mah >= 1) return mah;
+    double startMah = [d[@"cycleStartMah"] doubleValue];
+    double remaining = [d[@"lastRemainingMah"] doubleValue];
+    if (startMah > 0 && remaining >= 0 && startMah > remaining) return startMah - remaining;
+    double capacity = [d[@"batteryCapacityMah"] doubleValue];
     double start = [d[@"cycleStartPercent"] doubleValue];
     double current = [d[@"lastBatteryPercent"] doubleValue];
-    if (!(start > 0 && current > 0 && start > current)) return 0;
-    static double cachedCapacity = -1;
-    if (cachedCapacity < 100) cachedCapacity = BCReadCapacityMah();
-    double capacity = cachedCapacity > 100 ? cachedCapacity : [d[@"batteryCapacityMah"] doubleValue];
-    if (capacity > 100) return (start - current) / 100.0 * capacity;
+    if (capacity > 100 && start > 0 && current > 0 && start > current) {
+        return (start - current) / 100.0 * capacity;
+    }
     return 0;
 }
 
