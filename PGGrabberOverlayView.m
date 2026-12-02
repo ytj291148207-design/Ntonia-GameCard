@@ -1177,7 +1177,7 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     NSURL *url = components.URL;
     if (!url) { self.currentLyrics = @"暂无歌词"; return; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReturnCacheDataElseLoad timeoutInterval:8.0];
-    [request setValue:@"Ntonia-PreferenceLoader/1.1 (iOS lyrics lookup)" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"Ntonia-GameCard/1.1 (iOS lyrics lookup)" forHTTPHeaderField:@"User-Agent"];
     __weak typeof(self) weakSelf = self;
     self.lyricsTask = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
