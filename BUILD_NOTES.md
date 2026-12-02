@@ -494,3 +494,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 ## 1.1-120（2026-12-02）
 
 - **修复点封面卡几秒**：`LSApplicationWorkspace openApplicationWithBundleID:` 在 SpringBoard 进程里会同步等待整个启动事务（App 冷启动 + 场景创建 + 切换动画）结束才返回，主线程被占住，表现就是"点下去不动，几秒后才进去"。改为先收卡片、再走 FrontBoard 的 `FBSSystemService openApplication:options:withResult:`（异步 XPC，调用即返回）；`SBApplication launch` 作为次选；同步的 `LSApplicationWorkspace` 只作最后兜底且强制放到后台队列，主线程不再被阻塞。
+
+## 1.1-121（2026-12-02）
+
+- **专辑封面缩小**：紧凑布局上限 64 → 54pt，展开布局 72 → 61pt；紧凑布局的封面改为在媒体区垂直居中（原来自上而下顶格），歌名/歌手跟随封面中线，不再贴卡片上沿。
+- **Sileo 显示更新说明**：`control` 的 `Description` 增加第 4 条功能，并加一段「1.1-121 更新：新增点击专辑跳转播放器，专辑图标缩小」，安装/更新时 Sileo 详情页可直接看到。

@@ -1,7 +1,7 @@
 name: Build DEB
 on:
   push:
-    branches: [main, fix/1.1-118, fix/1.1-119, fix/1.1-120]
+    branches: [main, fix/1.1-118, fix/1.1-119, fix/1.1-120, fix/1.1-121]
     paths-ignore:
       - 'dist/**'
   workflow_dispatch:

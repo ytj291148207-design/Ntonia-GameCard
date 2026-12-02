@@ -929,9 +929,12 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat progressY = MAX(albumY + 6.0 * scale, height - bottomPad - sliderH);
         CGFloat controlsY = MAX(albumY, progressY - 6.0 * scale - buttonSize);
         CGFloat artMax = expandedLayout ? (controlsY - 6.0 * scale - albumY) : (height - albumY - 8.0 * scale);
-        CGFloat art = MAX(0.0, MIN(64.0 * scale, artMax));
-        CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
-        self.artworkView.frame = CGRectMake(albumInset, albumY, art, art);
+        // 封面从 64pt 收到 54pt：原尺寸在紧凑卡片里几乎顶满，缩小后在媒体区垂直居中，
+        // 歌名/歌手不再贴着卡片上沿。
+        CGFloat art = MAX(0.0, MIN(54.0 * scale, artMax));
+        CGFloat artY = albumY + MAX(0.0, (artMax - art) * 0.5);
+        CGFloat albumInset = pad + PGFrameInset(artY, artY + art, height, radius);
+        self.artworkView.frame = CGRectMake(albumInset, artY, art, art);
         // 专辑封面默认圆形。
         self.artworkView.layer.cornerRadius = art * 0.5;
         self.artworkView.layer.borderWidth = 1.0 / MAX(UIScreen.mainScreen.scale, 1.0);
@@ -944,7 +947,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         // 文字块左右留同样的边距：文字中线 = 卡片中轴，和居中的播放按键、进度条对齐。
         CGFloat albumTextW = MAX(0.0, width - textX * 2.0);
         CGFloat lineH = MIN(18.0 * scale, art * 0.45);
-        CGFloat textY = albumY + MAX(0.0, (art - lineH * 2.0) * 0.5);
+        CGFloat textY = artY + MAX(0.0, (art - lineH * 2.0) * 0.5);
         self.titleLabel.frame = CGRectMake(textX, textY, albumTextW, lineH);
         self.artistLabel.frame = CGRectMake(textX, textY + lineH, albumTextW, lineH);
         self.titleLabel.font = [self configuredFontWithSize:12.0 weight:UIFontWeightSemibold];
@@ -1068,7 +1071,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     CGFloat mediaTop = top + statusHeight + 5.0 * scale;
     CGFloat mediaBottom = self.isExpanded ? CGRectGetMinY(self.previousButton.frame) - 4.0 * scale : height - 8.0 * scale;
     CGFloat mediaHeight = MAX(0.0, mediaBottom - mediaTop);
-    CGFloat artSize = MIN(72.0 * scale, MAX(36.0 * scale, mediaHeight - 2.0 * scale));
+    CGFloat artSize = MIN(61.0 * scale, MAX(34.0 * scale, mediaHeight - 2.0 * scale));
     CGFloat artY = mediaTop + MAX(0.0, (mediaHeight - artSize) / 2.0);
     self.artworkView.frame = CGRectMake(pad, artY, artSize, artSize);
     self.artworkView.layer.cornerRadius = artSize * 0.5;

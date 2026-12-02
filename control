@@ -1,11 +1,14 @@
 Package: com.netskao.perfectgrabber
 Name: Ntonia-游戏便捷信息卡片
-Version: 1.1-120
+Version: 1.1-121
 Architecture: iphoneos-arm64
 Description: 游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）
  1.长按进入亮度/音量调节
  2.双指长按展开滑块调节卡片
  3.上滑关闭卡片
+ 4.点击专辑封面回到播放器
+ .
+ 1.1-121 更新：新增点击专辑跳转播放器，专辑图标缩小
 Maintainer: Ntonia
 Author: Ntonia
 Section: Tweaks
