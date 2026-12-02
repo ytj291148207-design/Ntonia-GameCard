@@ -531,3 +531,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 
 - **修复设置页选不了照片**：设置页跑在系统「设置」App 进程里，该进程 Info.plist 没有 `NSPhotoLibraryUsageDescription`，`UIImagePickerController` 直读相册会被系统拦掉（点了没反应或弹空白）。改用 `PHPickerViewController`（PhotosUI，iOS 14+）：选图在系统独立进程里完成，只把用户挑中的那张回传，不需要相册权限、也不依赖宿主声明。类未加载时先 `dlopen` PhotosUI；PHPicker 不可用才回退旧接口。
 - 新增选图全链路日志（按钮点击 / picker 弹出 / 读取失败 / 写入结果），写到 `/var/mobile/Media/PerfectGrabber-settings.log`，方便真机定位。
+
+## 2.3（2026-12-03）
+
+- **砍掉自定义背景**：真机上 PHPicker 也拿不到图（设置进程的跨进程选图被系统限制），整个功能移除——删掉「设置页背景」分组、选图/恢复按钮、图片存取、单元格半透明、`forcedDark` 强制深色分支，以及只服务于选图的 PhotosUI 代码与头文件。`pgApplyTheme` 回到纯跟随系统深浅色。
+- **详情节只留功能说明**：描绘文件删掉 2.0 / 2.1 / 2.2 三行版本记录，只保留首句、「功能使用说明」标题和 5 条功能列表。

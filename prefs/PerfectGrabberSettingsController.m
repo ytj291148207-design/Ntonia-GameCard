@@ -4,8 +4,6 @@
 #import <spawn.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
-#import <objc/message.h>
-#import <dlfcn.h>
 #import "PGSliderCell.h"
 #import "PGSliderBar.h"
 #import "PGSpecifierKeys.h"
@@ -365,10 +363,8 @@ static void PGWriteValue(NSString *key, id value) {
     });
 }
 
-@interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate>
 @property (nonatomic, copy) NSString *activeColorKey;
-/// 当前是否有自定义背景图（pgApplyTheme 时更新，willDisplayCell 里据此决定单元格是否半透明）。
-@property (nonatomic, assign) BOOL pgBackgroundActive;
 - (UISlider *)pgFindSliderInView:(UIView *)view;
 - (UILabel *)pgFindNumericLabelInView:(UIView *)view excluding:(UILabel *)excluded;
 - (void)pgUpdateSliderValueLabel:(UISlider *)slider;
@@ -573,25 +569,20 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (void)pgApplyTheme {
-    UIImage *customBackground = [self pgCustomBackgroundImage];
-    self.pgBackgroundActive = (customBackground != nil);
-    BOOL forcedDark = self.pgBackgroundActive;
     if (@available(iOS 13.0, *)) {
-        // 有自定义背景图时固定深色外观：文字统一走浅色，压在暗色遮罩上永远可读；
-        // 没有自定义图时跟随系统，浅色白底深字、深色黑底浅字。
-        self.overrideUserInterfaceStyle = forcedDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+        // 跟随系统深浅色：浅色近白底深字、深色黑底浅字。
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
     UIColor *background = PGNeonBackground();
     self.view.backgroundColor = background;
-    [self pgInstallBackgroundImageView:customBackground];
 
     UITableView *table = self.table ?: self.tableView;
     if (!table) return;
-    table.backgroundColor = forcedDark ? [UIColor clearColor] : background;
+    table.backgroundColor = background;
     table.separatorColor = PGAdaptiveColor([UIColor colorWithRed:0.094f green:0.122f blue:0.153f alpha:1.0f],
                                            [UIColor colorWithRed:0.898f green:0.906f blue:0.922f alpha:1.0f]);
     if (table.backgroundView) {
-        table.backgroundView.backgroundColor = forcedDark ? [UIColor clearColor] : background;
+        table.backgroundView.backgroundColor = background;
     }
 
     // 顶部品牌区（只在没有时插入一次，避免每次进场重置滚动位置）
@@ -604,224 +595,14 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (bar) {
-        BOOL darkAppearance = forcedDark;
+        BOOL darkAppearance = YES;
         if (@available(iOS 13.0, *)) {
-            if (!darkAppearance) darkAppearance = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-        } else {
-            darkAppearance = YES;
+            darkAppearance = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
         }
         bar.barStyle = darkAppearance ? UIBarStyleBlack : UIBarStyleDefault;
         bar.tintColor = PGNeonAccent();
         bar.titleTextAttributes = @{NSForegroundColorAttributeName: PGNeonTitle()};
     }
-}
-
-#pragma mark - 设置页背景图
-
-/// 自定义背景图固定放在 Preferences 目录，和插件的偏好 plist 同一层：
-/// 卸载插件时会被一起清掉，也不会占用户相册的空间。
-- (NSString *)pgCustomBackgroundPath {
-    return @"/var/mobile/Library/Preferences/com.netskao.perfectgrabber.settingsbg.jpg";
-}
-
-- (UIImage *)pgCustomBackgroundImage {
-    NSString *path = [self pgCustomBackgroundPath];
-    if (path.length == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
-    return [UIImage imageWithContentsOfFile:path];
-}
-
-/// 背景图铺在表格最底层，上面压一层暗色遮罩。表格和单元格之间的缝隙、
-/// 页头、屏幕左右边缘都能透出图片，同时文字始终压在足够暗的底上。
-- (void)pgInstallBackgroundImageView:(UIImage *)image {
-    UIView *host = self.view;
-    UIImageView *bg = (UIImageView *)[host viewWithTag:0xB6B6];
-    UIView *veil = (UIView *)[host viewWithTag:0xB6B7];
-    if (!image) {
-        bg.hidden = YES;
-        veil.hidden = YES;
-        return;
-    }
-    if (!bg) {
-        bg = [[UIImageView alloc] initWithFrame:host.bounds];
-        bg.tag = 0xB6B6;
-        bg.contentMode = UIViewContentModeScaleAspectFill;
-        bg.clipsToBounds = YES;
-        bg.userInteractionEnabled = NO;
-        bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [host insertSubview:bg atIndex:0];
-    }
-    if (!veil) {
-        veil = [[UIView alloc] initWithFrame:bg.bounds];
-        veil.tag = 0xB6B7;
-        veil.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.58];
-        veil.userInteractionEnabled = NO;
-        veil.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [bg addSubview:veil];
-    }
-    bg.frame = host.bounds;
-    veil.frame = bg.bounds;
-    bg.image = image;
-    bg.hidden = NO;
-    veil.hidden = NO;
-    [host sendSubviewToBack:bg];
-}
-
-/// 选图入口。设置页跑在系统的「设置」App 进程里，这个进程的 Info.plist 没有
-/// `NSPhotoLibraryUsageDescription`，用 UIImagePickerController 直读相册会被系统拦掉，
-/// 表现就是点了没反应或者弹出一片空白。PHPicker 是系统独立进程的选图器，
-/// 图片由用户主动挑好再回传，既不需要相册权限，也不依赖宿主 App 的声明。
-- (void)chooseSettingsBackground:(PSSpecifier *)specifier {
-    (void)specifier;
-    PGAppendSettingsLog(@"点击「选择背景图片」");
-    if ([self pgPresentSystemPhotoPicker]) return;
-
-    PGAppendSettingsLog(@"PHPicker 不可用，回退 UIImagePickerController");
-    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) {
-        PGAppendSettingsLog(@"相册不可用：isSourceTypeAvailable 返回 NO");
-        UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-        [feedback notificationOccurred:UINotificationFeedbackTypeError];
-        return;
-    }
-    UIImagePickerController *picker = [UIImagePickerController new];
-    picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
-    picker.delegate = self;
-    picker.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-
-/// 弹系统 PHPicker（PhotosUI）。类没加载时先手动 dlopen 一次框架，
-/// 避免设置进程里 PhotosUI 尚未被其它模块带起来。
-- (BOOL)pgPresentSystemPhotoPicker {
-    Class pickerClass = NSClassFromString(@"PHPickerViewController");
-    Class configClass = NSClassFromString(@"PHPickerConfiguration");
-    if (!pickerClass || !configClass) {
-        dlopen("/System/Library/Frameworks/PhotosUI.framework/PhotosUI", RTLD_LAZY);
-        pickerClass = NSClassFromString(@"PHPickerViewController");
-        configClass = NSClassFromString(@"PHPickerConfiguration");
-    }
-    if (!pickerClass || !configClass) {
-        PGAppendSettingsLog(@"PhotosUI 加载失败：找不到 PHPickerViewController");
-        return NO;
-    }
-
-    id config = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(configClass, @selector(alloc)), @selector(init));
-    if (!config) return NO;
-    // 单选一张
-    ((void (*)(id, SEL, NSInteger))objc_msgSend)(config, @selector(setSelectionLimit:), 1);
-    // 只要图片，视频不列出
-    Class filterClass = NSClassFromString(@"PHPickerFilter");
-    if (filterClass) {
-        id filter = ((id (*)(id, SEL))objc_msgSend)(filterClass, @selector(imagesFilter));
-        if (filter) ((void (*)(id, SEL, id))objc_msgSend)(config, @selector(setFilter:), filter);
-    }
-
-    id picker = ((id (*)(id, SEL))objc_msgSend)(pickerClass, @selector(alloc));
-    picker = ((id (*)(id, SEL, id))objc_msgSend)(picker, @selector(initWithConfiguration:), config);
-    if (!picker) return NO;
-    ((void (*)(id, SEL, id))objc_msgSend)(picker, @selector(setDelegate:), self);
-
-    UIViewController *pickerVC = (UIViewController *)picker;
-    pickerVC.modalPresentationStyle = UIModalPresentationFullScreen;
-    UIViewController *presenter = self.navigationController ?: self;
-    if (!presenter.view.window) {
-        PGAppendSettingsLog(@"PHPicker 未弹出：presenter 不在窗口层级里");
-        return NO;
-    }
-    [presenter presentViewController:pickerVC animated:YES completion:^{
-        PGAppendSettingsLog(@"PHPicker 已弹出");
-    }];
-    return YES;
-}
-
-- (void)clearSettingsBackground:(PSSpecifier *)specifier {
-    (void)specifier;
-    [[NSFileManager defaultManager] removeItemAtPath:[self pgCustomBackgroundPath] error:NULL];
-    [self pgApplyTheme];
-    [self pgReloadSpecifiers];
-    UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
-}
-
-/// PHPicker 选完图后的回调（协议方法，头文件里没引 PhotosUI，用 id 接住）。
-- (void)picker:(id)picker didFinishPicking:(NSArray *)results {
-    [(UIViewController *)picker dismissViewControllerAnimated:YES completion:nil];
-    id result = results.firstObject;
-    if (!result) {
-        PGAppendSettingsLog(@"PHPicker 返回空结果（用户取消）");
-        return;
-    }
-    id provider = ((id (*)(id, SEL))objc_msgSend)(result, NSSelectorFromString(@"itemProvider"));
-    if (!provider) {
-        PGAppendSettingsLog(@"PHPicker 结果里没有 itemProvider");
-        return;
-    }
-    SEL loadSelector = NSSelectorFromString(@"loadObjectOfClass:completionHandler:");
-    if (![provider respondsToSelector:loadSelector]) {
-        PGAppendSettingsLog(@"itemProvider 不支持 loadObjectOfClass:");
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    void (^handler)(id, NSError *) = ^(id object, NSError *error) {
-        UIImage *image = [object isKindOfClass:[UIImage class]] ? (UIImage *)object : nil;
-        if (!image) {
-            PGAppendSettingsLog([NSString stringWithFormat:@"读取所选图片失败：%@", error.localizedDescription ?: @"未知原因"]);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-                [feedback notificationOccurred:UINotificationFeedbackTypeError];
-            });
-            return;
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf pgStoreBackgroundImage:image];
-        });
-    };
-    ((void (*)(id, SEL, Class, id))objc_msgSend)(provider, loadSelector, [UIImage class], handler);
-}
-
-/// 存图：长边压到 1600px 再写 JPEG。原图动辄几 MB，设置页每次进场都要解码，
-/// 太大既拖慢滚动也浪费内存。
-- (void)pgStoreBackgroundImage:(UIImage *)image {
-    if (!image) return;
-    CGFloat maxSide = 1600.0;
-    CGSize size = image.size;
-    CGFloat scale = MIN(1.0, maxSide / MAX(size.width, size.height));
-    if (scale < 0.999 && size.width > 0.0 && size.height > 0.0) {
-        CGSize target = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
-        UIGraphicsBeginImageContextWithOptions(target, NO, 1.0);
-        [image drawInRect:CGRectMake(0.0, 0.0, target.width, target.height)];
-        UIImage *resized = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-        if (resized) image = resized;
-    }
-    NSData *data = UIImageJPEGRepresentation(image, 0.86);
-    NSString *path = [self pgCustomBackgroundPath];
-    BOOL ok = data.length > 0 && [data writeToFile:path atomically:YES];
-    if (!ok) {
-        PGAppendSettingsLog([NSString stringWithFormat:@"背景图写入失败：%@", path]);
-        UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-        [feedback notificationOccurred:UINotificationFeedbackTypeError];
-        return;
-    }
-    PGAppendSettingsLog([NSString stringWithFormat:@"背景图已保存：%@（%.0f×%.0f，%lu 字节）",
-                         path, image.size.width, image.size.height, (unsigned long)data.length]);
-    [self pgApplyTheme];
-    [self pgReloadSpecifiers];
-    UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
-}
-
-/// 老系统兜底路径（iOS 13 及以下才会走到，本插件最低支持 15，正常不会触发）。
-- (void)imagePickerController:(UIImagePickerController *)picker
-didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info {
-    UIImage *image = info[UIImagePickerControllerOriginalImage];
-    __weak typeof(self) weakSelf = self;
-    [picker dismissViewControllerAnimated:YES completion:^{
-        [weakSelf pgStoreBackgroundImage:image];
-    }];
-}
-
-- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
-    [picker dismissViewControllerAnimated:YES completion:nil];
 }
 
 /// 把页头宽度对齐到表格真实宽度：tableHeaderView 的宽度不会随表格自动变，
@@ -992,8 +773,6 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *
     [items addObject:[self buttonNamed:[self progressStyleButtonTitle] action:@selector(cycleProgressStyle)]];
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
-    [items addObject:[self buttonNamed:@"选择背景图片" action:@selector(chooseSettingsBackground)]];
-    [items addObject:[self buttonNamed:@"恢复默认背景" action:@selector(clearSettingsBackground)]];
 
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
@@ -1107,23 +886,7 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *
     PGWriteValue(key, PGSliderStoredValue(key, value));
 }
 
-/// 有自定义背景图时把单元格底色换成半透明，让底图从卡片里透出来；
-/// 没有时恢复系统默认。只在状态变化时写一次，避免滚动时反复触发重排。
-- (void)pgApplyCellTranslucency:(UITableViewCell *)cell {
-    if (@available(iOS 14.0, *)) {
-        BOOL desired = self.pgBackgroundActive;
-        NSNumber *current = objc_getAssociatedObject(cell, @selector(pgApplyCellTranslucency:));
-        if (current && current.boolValue == desired) return;
-        UIBackgroundConfiguration *config = cell.backgroundConfiguration;
-        if (!config) return;
-        config.backgroundColor = desired ? [UIColor colorWithWhite:0.055 alpha:0.72] : nil;
-        cell.backgroundConfiguration = config;
-        objc_setAssociatedObject(cell, @selector(pgApplyCellTranslucency:), @(desired), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-}
-
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    [self pgApplyCellTranslucency:cell];
     // 不用 KVC 取 specifier（valueForKey: 有抛异常的可能），直接走 PSTableCell 的属性。
     PSSpecifier *cellSpecifier = nil;
     if ([cell isKindOfClass:PSTableCell.class]) cellSpecifier = ((PSTableCell *)cell).specifier;
@@ -1607,8 +1370,6 @@ static double PGSliderSnappedValue(UISlider *slider, double value) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)PGDomain);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), PGChanged,
                                          NULL, NULL, YES);
-    // 自定义背景图不在偏好里，单独删一次，重置后回到"跟随系统深浅色"。
-    [[NSFileManager defaultManager] removeItemAtPath:[self pgCustomBackgroundPath] error:NULL];
     [self pgApplyTheme];
     [self pgReloadSpecifiers];
 }

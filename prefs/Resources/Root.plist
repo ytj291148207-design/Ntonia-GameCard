@@ -267,34 +267,6 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>设置页背景</string>
-			<key>footerText</key>
-			<string>不选图时跟随系统深浅色：浅色白底、深色黑底。选了图则以图片为准，自动压一层暗色遮罩保证文字可读。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>选择背景图片</string>
-			<key>action</key>
-			<string>chooseSettingsBackground</string>
-			<key>height</key>
-			<integer>46</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>恢复默认背景</string>
-			<key>action</key>
-			<string>clearSettingsBackground</string>
-			<key>height</key>
-			<integer>46</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>恢复默认设置</string>
