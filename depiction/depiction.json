@@ -21,21 +21,6 @@
           "class": "DepictionMarkdownView",
           "markdown": "- 下拉呼出卡片，再次下拉展开播放控制\n- 长按进入亮度 / 音量调节\n- 双指长按展开滑块调节卡片\n- 上滑关闭卡片\n- 点击专辑封面回到正在播放的播放器",
           "useSpacing": false
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "**2.2：修复设置页无法选择背景图片**",
-          "useSpacing": false
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "**2.1：设置页支持自定义背景，自动适配系统深浅色**",
-          "useSpacing": false
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "**2.0：新增点击专辑跳转播放器**",
-          "useSpacing": false
         }
       ]
     }
