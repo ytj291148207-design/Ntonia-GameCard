@@ -2,7 +2,7 @@ name: Build DEB
 # retry: runner allocation failed
 on:
   push:
-    branches: [main, fix/1.1-118, fix/1.1-119, fix/1.1-120, fix/1.1-121]
+    branches: [main, fix/1.1-118, fix/1.1-119, fix/1.1-120, fix/1.1-121, release/1.0]
     paths-ignore:
       - 'dist/**'
   workflow_dispatch:
