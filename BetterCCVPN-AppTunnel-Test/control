@@ -1,7 +1,7 @@
 Package: com.brkr1.tweaks.betterccvpn
 Name: BetterCCVPN
 Depends: mobilesubstrate, com.opa334.ccsupport, firmware (>= 15.0)
-Version: 0.2.0~test1
+Version: 0.2.0~test2
 Architecture: iphoneos-arm
 Description: Control Center VPN toggle - hold to pick which configured VPN is active.
 Maintainer: brkr1

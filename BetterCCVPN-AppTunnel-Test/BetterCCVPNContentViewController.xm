@@ -14,6 +14,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 @property (nonatomic, strong) UIImageView *glyphView;
 @property (nonatomic, strong) UIView *expandedContainer;
 @property (nonatomic, strong) UILabel *expandedTitleLabel;
+@property (nonatomic, strong) UIScrollView *rowsScrollView;
 @property (nonatomic, strong) UIStackView *rowStack;
 @property (nonatomic, assign) BOOL expanded;
 @end
@@ -84,16 +85,24 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
     self.expandedTitleLabel = [[UILabel alloc] init];
     self.expandedTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.expandedTitleLabel.text = @"VPN · ● 已连接  ✓ 系统已选";
+    self.expandedTitleLabel.text = @"VPN · 滑动列表切换";
     self.expandedTitleLabel.font = [UIFont boldSystemFontOfSize: 17];
     self.expandedTitleLabel.textColor = [UIColor labelColor];
     [self.expandedContainer addSubview: self.expandedTitleLabel];
+
+    self.rowsScrollView = [[UIScrollView alloc] init];
+    self.rowsScrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.rowsScrollView.alwaysBounceVertical = YES;
+    self.rowsScrollView.showsVerticalScrollIndicator = YES;
+    self.rowsScrollView.delaysContentTouches = NO;
+    self.rowsScrollView.clipsToBounds = YES;
+    [self.expandedContainer addSubview: self.rowsScrollView];
 
     self.rowStack = [[UIStackView alloc] init];
     self.rowStack.translatesAutoresizingMaskIntoConstraints = NO;
     self.rowStack.axis = UILayoutConstraintAxisVertical;
     self.rowStack.spacing = 4;
-    [self.expandedContainer addSubview: self.rowStack];
+    [self.rowsScrollView addSubview: self.rowStack];
 
     [NSLayoutConstraint activateConstraints: @[
         [self.expandedTitleLabel.topAnchor constraintEqualToAnchor: self.expandedContainer.topAnchor],
@@ -101,9 +110,16 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
         [self.expandedTitleLabel.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor],
         [self.expandedTitleLabel.heightAnchor constraintEqualToConstant: kTitleHeight],
 
-        [self.rowStack.topAnchor constraintEqualToAnchor: self.expandedTitleLabel.bottomAnchor constant: 4],
-        [self.rowStack.leadingAnchor constraintEqualToAnchor: self.expandedContainer.leadingAnchor],
-        [self.rowStack.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor],
+        [self.rowsScrollView.topAnchor constraintEqualToAnchor: self.expandedTitleLabel.bottomAnchor constant: 4],
+        [self.rowsScrollView.leadingAnchor constraintEqualToAnchor: self.expandedContainer.leadingAnchor],
+        [self.rowsScrollView.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor],
+        [self.rowsScrollView.bottomAnchor constraintEqualToAnchor: self.expandedContainer.bottomAnchor],
+
+        [self.rowStack.topAnchor constraintEqualToAnchor: self.rowsScrollView.contentLayoutGuide.topAnchor],
+        [self.rowStack.leadingAnchor constraintEqualToAnchor: self.rowsScrollView.contentLayoutGuide.leadingAnchor],
+        [self.rowStack.trailingAnchor constraintEqualToAnchor: self.rowsScrollView.contentLayoutGuide.trailingAnchor],
+        [self.rowStack.bottomAnchor constraintEqualToAnchor: self.rowsScrollView.contentLayoutGuide.bottomAnchor],
+        [self.rowStack.widthAnchor constraintEqualToAnchor: self.rowsScrollView.frameLayoutGuide.widthAnchor],
     ]];
 }
 

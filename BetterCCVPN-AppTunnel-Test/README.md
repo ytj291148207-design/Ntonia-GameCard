@@ -1,6 +1,8 @@
-# BetterCCVPN App Tunnel Test (0.2.0-test1)
+# BetterCCVPN App Tunnel Test (0.2.0-test2)
 
-Experimental fork for iOS 16.0–17.3.1; package version `0.2.0~test1`; **not device-tested**.
+Experimental fork for iOS 16.0–17.3.1; package version `0.2.0~test2`; **not device-tested**.
+
+The test2 UI fix keeps every VPN row inside a vertically scrollable Control Center panel. The earlier list could extend below its hit-test area, so the rows visible outside the dark panel were not reliably tappable.
 
 ## What changed
 

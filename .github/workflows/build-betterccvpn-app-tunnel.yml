@@ -40,8 +40,8 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
           mkdir -p dist
-          cp packages/*.deb dist/BetterCCVPN_0.2.0-test1_rootless.deb
-          dpkg-deb -f dist/BetterCCVPN_0.2.0-test1_rootless.deb Package Version Architecture Depends
+          cp packages/*.deb dist/BetterCCVPN_0.2.0-test2_rootless.deb
+          dpkg-deb -f dist/BetterCCVPN_0.2.0-test2_rootless.deb Package Version Architecture Depends
           MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
           test -x "$MODULE"
           lipo "$MODULE" -verify_arch arm64 arm64e
@@ -52,7 +52,7 @@ jobs:
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           cd BetterCCVPN-AppTunnel-Test
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh dist/BetterCCVPN_0.2.0-test1_rootless.deb dist/BetterCCVPN_0.2.0-test1_RootHide.deb
+          ./roothide-repack.sh dist/BetterCCVPN_0.2.0-test2_rootless.deb dist/BetterCCVPN_0.2.0-test2_RootHide.deb
           shasum -a 256 dist/*.deb
       - uses: actions/upload-artifact@v4
         with:
