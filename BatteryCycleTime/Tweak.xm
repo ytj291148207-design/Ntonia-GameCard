@@ -550,6 +550,7 @@ static void BCSampleApps(NSDate *now) {
     NSMutableDictionary *cpus = BCMap(@"appCPU");
     NSMutableDictionary *names = BCMap(@"appNames");
     NSMutableDictionary *pRun = BCMap(@"procRun");
+    NSMutableDictionary *pSeen = BCMap(@"procSeen");
     NSMutableDictionary *pCPU = BCMap(@"procCPU");
     NSMutableDictionary *pCPUOK = BCMap(@"procCPUOK");
     NSMutableDictionary *appCPUOK = BCMap(@"appCPUOK");
@@ -639,6 +640,9 @@ static void BCSampleApps(NSDate *now) {
                     if (![runtimeCountedProcessNames containsObject:name]) {
                         [runtimeCountedProcessNames addObject:name];
                         pRun[name] = @([pRun[name] doubleValue] + delta);
+                        // 记下这一轮加时间的时刻：设置页用它每秒外推，
+                        // 列表才会像秒表一样连续走，而不是 5 秒跳一格。
+                        pSeen[name] = @(now.timeIntervalSince1970);
                     }
                     pCPU[name] = @([pCPU[name] doubleValue] + cpuDelta);
                     if (cpu >= 0) pCPUOK[name] = @YES;

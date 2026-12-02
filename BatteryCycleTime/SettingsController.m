@@ -693,12 +693,18 @@ static const NSInteger BCTagProcSub   = 9303;
     NSDictionary *d = BCReadState();
     NSDictionary *appCPU = [d[@"appCPU"] isKindOfClass:NSDictionary.class] ? d[@"appCPU"] : @{};
     NSDictionary *appRun = [d[@"appRun"] isKindOfClass:NSDictionary.class] ? d[@"appRun"] : @{};
+    NSDictionary *appSeen = [d[@"appSeen"] isKindOfClass:NSDictionary.class] ? d[@"appSeen"] : @{};
     NSDictionary *appNames = [d[@"appNames"] isKindOfClass:NSDictionary.class] ? d[@"appNames"] : @{};
     NSDictionary *appCPUOK = [d[@"appCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"appCPUOK"] : @{};
     NSDictionary *procCPU = [d[@"procCPU"] isKindOfClass:NSDictionary.class] ? d[@"procCPU"] : @{};
     NSDictionary *procRun = [d[@"procRun"] isKindOfClass:NSDictionary.class] ? d[@"procRun"] : @{};
+    NSDictionary *procSeen = [d[@"procSeen"] isKindOfClass:NSDictionary.class] ? d[@"procSeen"] : @{};
     NSDictionary *procCPUOK = [d[@"procCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"procCPUOK"] : @{};
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
 
+    // 运行时长每 5 秒才真正采一次（SpringBoard 侧），这里按「上次累加时刻」把
+    // 最近这几秒补上，页面每秒刷新时数字就在走。补的上限是 5 秒；
+    // 进程已经死掉时戳会变旧，超过 6.5 秒就不再补，避免给死进程续命。
     NSMutableArray *list = [NSMutableArray array];
 
     // 应用进程：用 bundle 的累计 CPU + 运行时长，名称取显示名。
@@ -706,6 +712,11 @@ static const NSInteger BCTagProcSub   = 9303;
     [bids addObjectsFromArray:appCPU.allKeys];
     for (NSString *bid in bids) {
         double run = [appRun[bid] doubleValue];
+        double stamp = [appSeen[bid] doubleValue];
+        if (stamp > 0 && run > 0.5) {
+            double age = now - stamp;
+            if (age > 0 && age < 6.5) run += MIN(5.0, age);
+        }
         NSNumber *cpuNum = appCPU[bid];
         NSNumber *ok = appCPUOK[bid];
         double cpu = (ok && !ok.boolValue) ? -1 : (cpuNum ? cpuNum.doubleValue : -1);
@@ -721,6 +732,11 @@ static const NSInteger BCTagProcSub   = 9303;
     [names addObjectsFromArray:procCPU.allKeys];
     for (NSString *name in names) {
         double run = [procRun[name] doubleValue];
+        double stamp = [procSeen[name] doubleValue];
+        if (stamp > 0 && run > 0.5) {
+            double age = now - stamp;
+            if (age > 0 && age < 6.5) run += MIN(5.0, age);
+        }
         NSNumber *ok = procCPUOK[name];
         double cpu = (ok && !ok.boolValue) ? -1 : [procCPU[name] doubleValue];
         if (run < 1.0 && cpu < 0.01) continue;
@@ -745,9 +761,10 @@ static const NSInteger BCTagProcSub   = 9303;
 
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程"];
-    [group setProperty:@"右侧是本轮累计运行时长，左侧副标题是累计 CPU 时间（用户态 + 内核态）。"
-                      @"应用进程的 CPU 可读；root 系统守护进程受沙盒限制，显示「—」而不是 0。"
-                      @"CPU 低并不代表没在跑，播放、下载这类进程大多在等 I/O。数据每 5 秒刷新一次。"
+    [group setProperty:@"右侧是本轮累计运行时长，每秒刷新（按最近一次采样外推）。"
+                      @"左侧副标题是累计 CPU 时间（用户态 + 内核态），每 5 秒采一次。"
+                      @"应用进程的 CPU 可以读到；root 系统守护进程受沙盒限制，显示「—」而不是 0。"
+                      @"CPU 低并不代表没在跑，播放、下载这类进程大多在等 I/O。"
                 forKey:@"footerText"];
     [items addObject:group];
 
@@ -975,8 +992,10 @@ static const NSInteger BCTagDot   = 9104;
         @"① 充满 100% 后拔掉充电器，本轮开始计时（首次使用需充满一次）。\n"
         @"② 亮屏、熄屏按实测的屏幕状态分别累加，二者之和即本轮合计。\n"
         @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始。\n"
-        @"④ 每 5 秒实测一次屏幕亮/灭，本页每秒刷新并用最近一次采样向前外推，所以秒数连续跳动。\n"
-        @"⑤ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。";
+        @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新并把最近几秒补上，所以秒数连续跳动。\n"
+        @"⑤ 应用时长按进程存活累计，每秒刷新；CPU 时间每 5 秒采一次。\n"
+        @"⑥ 耗电优先用剩余 mAh 差值，读不到按电量百分比差 × 电池容量。\n"
+        @"⑦ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。";
     [help setProperty:rules forKey:@"footerText"];
     [items addObject:help];
 
@@ -1361,7 +1380,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStart": @{@"t": @"本轮开始", @"v": [self stringForDate:d[@"cycleStart"]], @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.0-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.1-1", @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
         @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
