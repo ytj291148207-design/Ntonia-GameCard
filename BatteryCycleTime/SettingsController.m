@@ -38,6 +38,23 @@ static NSDictionary *BCReadState(void) {
     return [dict isKindOfClass:NSDictionary.class] ? dict : @{};
 }
 
+// 排序方式存在设置页自己的域里，不能塞进 state.plist：
+// 那个文件由 SpringBoard 每 5 秒整体重写一次，写进去会被下一轮采样冲掉。
+// 0 = 按使用时间，1 = 按耗电。
+static NSString * const BCSortDefaultsSuite = @"com.ytj.batterycycletime";
+static NSString * const BCSortModeKey       = @"sortMode";
+
+static NSInteger BCReadSortMode(void) {
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:BCSortDefaultsSuite];
+    return [defaults integerForKey:BCSortModeKey] == 1 ? 1 : 0;
+}
+
+static void BCWriteSortMode(NSInteger mode) {
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:BCSortDefaultsSuite];
+    [defaults setInteger:(mode == 1 ? 1 : 0) forKey:BCSortModeKey];
+    [defaults synchronize];
+}
+
 #pragma mark - 应用图标
 
 @interface LSApplicationProxy : NSObject
@@ -492,15 +509,6 @@ static NSString *BCClock(double value) {
             (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
 }
 
-// CPU 时间通常只有零点几秒到几十秒，用 BCClock 会被截成 0:00:00。
-// 小于 1 分钟显示带小数的秒，超过 1 分钟才用 时:分:秒。
-static NSString *BCShortClock(double value) {
-    if (value < 0) return @"—";
-    if (value < 10) return [NSString stringWithFormat:@"%.2fs", value];
-    if (value < 60) return [NSString stringWithFormat:@"%.1fs", value];
-    return BCClock(value);
-}
-
 #pragma mark - 应用行（自定义 cell）
 
 // PSStaticTextCell 在偏好设置框架里被当成不可选中的静态文本，
@@ -621,7 +629,9 @@ static NSString *BCShortClock(double value) {
         } else {
             text = @"—";
         }
-    } else if (isOther && sec < 1.0) {
+    } else if (isOther) {
+        // 「其他进程」是所有后台进程运行时长叠加出来的数，几十个进程相加没有参考意义，
+        // 这里只保留入口作用，不再显示时长。
         text = @"—";
     } else {
         text = row ? BCClock(sec) : @"—";
@@ -633,6 +643,7 @@ static NSString *BCShortClock(double value) {
     double frac = 0;
     if (row) {
         if (powerMode) frac = (pct >= 0) ? MIN(1.0, MAX(0.0, pct)) : 0;
+        else if (isOther) frac = 0;   // 时间不显示，进度条也不画
         else frac = (maxSeconds > 0) ? MIN(1.0, sec / maxSeconds) : 0;
     }
     self.barFill.backgroundColor = isOther ? [UIColor systemGray3Color] : BCOrange();
@@ -685,68 +696,49 @@ static NSString *BCShortClock(double value) {
 
 static const NSInteger BCTagProcName  = 9301;
 static const NSInteger BCTagProcValue = 9302;
-static const NSInteger BCTagProcSub   = 9303;
 
 @implementation BCProcessController
 
 - (void)loadRows {
     NSDictionary *d = BCReadState();
-    NSDictionary *appCPU = [d[@"appCPU"] isKindOfClass:NSDictionary.class] ? d[@"appCPU"] : @{};
     NSDictionary *appRun = [d[@"appRun"] isKindOfClass:NSDictionary.class] ? d[@"appRun"] : @{};
     NSDictionary *appSeen = [d[@"appSeen"] isKindOfClass:NSDictionary.class] ? d[@"appSeen"] : @{};
     NSDictionary *appNames = [d[@"appNames"] isKindOfClass:NSDictionary.class] ? d[@"appNames"] : @{};
-    NSDictionary *appCPUOK = [d[@"appCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"appCPUOK"] : @{};
-    NSDictionary *procCPU = [d[@"procCPU"] isKindOfClass:NSDictionary.class] ? d[@"procCPU"] : @{};
     NSDictionary *procRun = [d[@"procRun"] isKindOfClass:NSDictionary.class] ? d[@"procRun"] : @{};
     NSDictionary *procSeen = [d[@"procSeen"] isKindOfClass:NSDictionary.class] ? d[@"procSeen"] : @{};
-    NSDictionary *procCPUOK = [d[@"procCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"procCPUOK"] : @{};
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
 
-    // 运行时长每 5 秒才真正采一次（SpringBoard 侧），这里按「上次累加时刻」把
-    // 最近这几秒补上，页面每秒刷新时数字就在走。补的上限是 5 秒；
+    // 只按运行时长排。运行时长每 5 秒才真正采一次（SpringBoard 侧），这里按
+    // 「上次累加时刻」把最近这几秒补上，页面每秒刷新时数字就在走。补的上限是 5 秒；
     // 进程已经死掉时戳会变旧，超过 6.5 秒就不再补，避免给死进程续命。
     NSMutableArray *list = [NSMutableArray array];
 
-    // 应用进程：用 bundle 的累计 CPU + 运行时长，名称取显示名。
-    NSMutableSet *bids = [NSMutableSet setWithArray:appRun.allKeys];
-    [bids addObjectsFromArray:appCPU.allKeys];
-    for (NSString *bid in bids) {
+    for (NSString *bid in appRun) {
         double run = [appRun[bid] doubleValue];
         double stamp = [appSeen[bid] doubleValue];
         if (stamp > 0 && run > 0.5) {
             double age = now - stamp;
             if (age > 0 && age < 6.5) run += MIN(5.0, age);
         }
-        NSNumber *cpuNum = appCPU[bid];
-        NSNumber *ok = appCPUOK[bid];
-        double cpu = (ok && !ok.boolValue) ? -1 : (cpuNum ? cpuNum.doubleValue : -1);
-        if (run < 1.0 && cpu < 0.01) continue;
+        if (run < 1.0) continue;
         NSString *name = [appNames[bid] isKindOfClass:NSString.class] ? appNames[bid] : bid;
         [list addObject:@{@"key": [@"app:" stringByAppendingString:bid],
-                          @"name": name, @"cpu": @(cpu), @"run": @(run), @"app": @YES}];
+                          @"name": name, @"run": @(run), @"app": @YES}];
     }
 
-    // 未归到应用的进程（系统守护进程、扩展宿主等）。root 进程 CPU 读不到，
-    // procCPUOK 为 NO，cpu 保持 -1，界面显示「—」而不是 0。
-    NSMutableSet *names = [NSMutableSet setWithArray:procRun.allKeys];
-    [names addObjectsFromArray:procCPU.allKeys];
-    for (NSString *name in names) {
+    for (NSString *name in procRun) {
         double run = [procRun[name] doubleValue];
         double stamp = [procSeen[name] doubleValue];
         if (stamp > 0 && run > 0.5) {
             double age = now - stamp;
             if (age > 0 && age < 6.5) run += MIN(5.0, age);
         }
-        NSNumber *ok = procCPUOK[name];
-        double cpu = (ok && !ok.boolValue) ? -1 : [procCPU[name] doubleValue];
-        if (run < 1.0 && cpu < 0.01) continue;
+        if (run < 1.0) continue;
         [list addObject:@{@"key": [@"proc:" stringByAppendingString:name],
-                          @"name": name, @"cpu": @(cpu), @"run": @(run), @"app": @NO}];
+                          @"name": name, @"run": @(run), @"app": @NO}];
     }
 
     [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        double ca = [a[@"cpu"] doubleValue], cb = [b[@"cpu"] doubleValue];
-        if (ca != cb) return ca > cb ? NSOrderedAscending : NSOrderedDescending;
         double ra = [a[@"run"] doubleValue], rb = [b[@"run"] doubleValue];
         if (ra != rb) return ra > rb ? NSOrderedAscending : NSOrderedDescending;
         return [a[@"name"] localizedCompare:b[@"name"]];
@@ -762,9 +754,7 @@ static const NSInteger BCTagProcSub   = 9303;
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程"];
     [group setProperty:@"右侧是本轮累计运行时长，每秒刷新（按最近一次采样外推）。"
-                      @"左侧副标题是累计 CPU 时间（用户态 + 内核态），每 5 秒采一次。"
-                      @"应用进程的 CPU 可以读到；root 系统守护进程受沙盒限制，显示「—」而不是 0。"
-                      @"CPU 低并不代表没在跑，播放、下载这类进程大多在等 I/O。"
+                      @"按运行时长从长到短排，点「其他进程」可返回上一页。"
                 forKey:@"footerText"];
     [items addObject:group];
 
@@ -868,25 +858,9 @@ static const NSInteger BCTagProcSub   = 9303;
     value.text = row ? BCClock([row[@"run"] doubleValue]) : @"—";
     value.textColor = [UIColor labelColor];
     [value sizeToFit];
-    value.frame = CGRectMake(W - 32 - value.frame.size.width, (H - 18) / 2.0, value.frame.size.width, 18);
+    value.frame = CGRectMake(W - 32 - value.frame.size.width, (H - 18) / 2.0 - 3, value.frame.size.width, 18);
 
-    UILabel *sub = [content viewWithTag:BCTagProcSub];
-    if (!sub) {
-        sub = [UILabel new];
-        sub.tag = BCTagProcSub;
-        sub.font = [UIFont systemFontOfSize:12];
-        sub.textColor = [UIColor secondaryLabelColor];
-        [content addSubview:sub];
-    }
-    double cpuSec = row ? [row[@"cpu"] doubleValue] : -1;
-    if (cpuSec < 0) {
-        sub.text = [row[@"app"] boolValue] ? @"CPU —（读不到）" : @"CPU —（系统进程受限）";
-    } else {
-        sub.text = [NSString stringWithFormat:@"CPU %@", BCShortClock(cpuSec)];
-    }
-    sub.frame = CGRectMake(32, H / 2.0 + 2, MAX(60, value.frame.origin.x - 32 - 8), 15);
-
-    name.frame = CGRectMake(32, H / 2.0 - 19, MAX(60, value.frame.origin.x - 32 - 8), 18);
+    name.frame = CGRectMake(32, (H - 18) / 2.0 - 3, MAX(60, value.frame.origin.x - 32 - 8), 18);
 }
 
 @end
@@ -938,11 +912,25 @@ static const NSInteger BCTagDot   = 9104;
     }
 
     [self buildAppRows];
+    PSSpecifier *sortGroup = [PSSpecifier groupSpecifierWithName:@"排序"];
+    [sortGroup setProperty:@"点这一行，在「按使用时间」和「按耗电」之间切换。只改列表顺序，不影响统计。"
+                forKey:@"footerText"];
+    [items addObject:sortGroup];
+    PSSpecifier *sortSpec = [PSSpecifier preferenceSpecifierNamed:@"排序方式"
+                                                           target:self
+                                                              set:NULL
+                                                              get:NULL
+                                                           detail:Nil
+                                                             cell:PSLinkCell
+                                                             edit:Nil];
+    [sortSpec setProperty:@"sortMode" forKey:@"BatteryCycleKey"];
+    [items addObject:sortSpec];
+
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
     NSString *footer =
         @"只要应用还在运行就计入，不看前台后台：锁屏听歌、后台下载、分屏双开都会照常累计。\n"
         @"这段时长独立于亮屏与熄屏，不从屏幕时间里扣。点按任意一行，可在使用时间与耗电（百分比 / mAh）之间切换；"
-        @"点「其他进程」查看各进程的运行时长与 CPU 时间。";
+        @"点「其他进程」查看各进程的运行时长。";
     [appGroup setProperty:footer forKey:@"footerText"];
     [items addObject:appGroup];
     if (self.appRows.count == 0) {
@@ -993,15 +981,15 @@ static const NSInteger BCTagDot   = 9104;
         @"② 亮屏、熄屏按实测的屏幕状态分别累加，二者之和即本轮合计。\n"
         @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始。\n"
         @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新并把最近几秒补上，所以秒数连续跳动。\n"
-        @"⑤ 应用时长按进程存活累计，每秒刷新；CPU 时间每 5 秒采一次。\n"
+        @"⑤ 应用时长按进程存活累计，每秒刷新；列表可在「按时间」和「按耗电」之间切换排序。\n"
         @"⑥ 耗电优先用剩余 mAh 差值，读不到按电量百分比差 × 电池容量。\n"
         @"⑦ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。";
     [help setProperty:rules forKey:@"footerText"];
     [items addObject:help];
 
     PSSpecifier *diag = [PSSpecifier groupSpecifierWithName:@"诊断"];
-    [diag setProperty:@"这一组用于反馈问题：CPU 采集显示 rusage4 / taskinfo 才说明应用 CPU 可读；"
-                      @"root 系统进程受沙盒限制，CPU 会显示「—」。PowerLog 一行会给出实际表名、时间基准和节点行数。"
+    [diag setProperty:@"这一组用于反馈问题：CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读（仅用于耗电兜底折算）。"
+                      @"PowerLog 一行会给出实际表名、时间基准和节点行数。"
                 forKey:@"footerText"];
     [items addObject:diag];
     for (NSArray *row in @[@[@"diagVersion", @"插件版本"],
@@ -1222,6 +1210,27 @@ static const NSInteger BCTagDot   = 9104;
                           @"mah": @(mah)}];
     }
 
+    // 排序只作用于应用行，「其他进程」永远固定在最后。
+    // 按耗电排时，mAh 优先；只有百分比没有 mAh 的排在后面（-1 兜底）。
+    if (BCReadSortMode() == 1) {
+        [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ma = [a[@"mah"] doubleValue], mb = [b[@"mah"] doubleValue];
+            double pa = [a[@"power"] doubleValue], pb = [b[@"power"] doubleValue];
+            double va = ma >= 0 ? ma : pa;
+            double vb = mb >= 0 ? mb : pb;
+            if (va != vb) return va > vb ? NSOrderedAscending : NSOrderedDescending;
+            double sa = [a[@"sec"] doubleValue], sb = [b[@"sec"] doubleValue];
+            if (sa != sb) return sa > sb ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+    } else {
+        [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double sa = [a[@"sec"] doubleValue], sb = [b[@"sec"] doubleValue];
+            if (sa != sb) return sa > sb ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+    }
+
     // 「其他进程」：未归类到应用的运行时长，同时是进入进程明细页的入口。
     double otherSec = [d[@"otherRun"] doubleValue];
     double otherStamp = [d[@"otherSeen"] doubleValue];
@@ -1380,7 +1389,10 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStart": @{@"t": @"本轮开始", @"v": [self stringForDate:d[@"cycleStart"]], @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.1-1", @"c": [UIColor secondaryLabelColor]},
+        @"sortMode": @{@"t": @"排序方式",
+                       @"v": (BCReadSortMode() == 1 ? @"按耗电" : @"按时间"),
+                       @"c": [UIColor systemBlueColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.2-1", @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
         @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
@@ -1463,6 +1475,18 @@ static const NSInteger BCTagDot   = 9104;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    if ([key isEqualToString:@"sortMode"]) {
+        BCWriteSortMode(BCReadSortMode() == 1 ? 0 : 1);
+        [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        [self buildAppRows];
+        _specifiers = nil;                 // 行顺序变了，整页重建
+        [self reloadSpecifiers];
+        self.specifierAppCount = self.appRows.count;
+        [self refreshValues];
+        return;
+    }
     // 应用行的点击由 cell 自己处理，这里只负责取消高亮
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
 }
@@ -1484,7 +1508,12 @@ static const NSInteger BCTagDot   = 9104;
     NSDictionary *info = key ? self.values[key] : nil;
     if (!info) return;
 
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    // 排序行要能点：显示箭头、保留选中高亮，数值列右移给它让位。
+    BOOL tappable = [key isEqualToString:@"sortMode"];
+    cell.selectionStyle = tappable ? UITableViewCellSelectionStyleDefault
+                                   : UITableViewCellSelectionStyleNone;
+    cell.accessoryType = tappable ? UITableViewCellAccessoryDisclosureIndicator
+                                  : UITableViewCellAccessoryNone;
     cell.separatorInset = UIEdgeInsetsMake(0, 32, 0, 0);
     if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
 
@@ -1514,7 +1543,8 @@ static const NSInteger BCTagDot   = 9104;
     value.textColor = info[@"c"];
     [value sizeToFit];
 
-    CGFloat vx = W - 32 - value.frame.size.width;
+    CGFloat trailing = tappable ? 44.0 : 32.0;
+    CGFloat vx = W - trailing - value.frame.size.width;
     value.frame = CGRectMake(vx, (H - value.frame.size.height) / 2.0, value.frame.size.width, value.frame.size.height);
 
     // 状态色点：紧贴数值左侧，数值本身仍与其它行右对齐
