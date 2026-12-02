@@ -1,7 +1,7 @@
 name: Build DEB
 on:
   push:
-    branches: [main, fix/1.1-117]
+    branches: [main, fix/1.1-118]
     paths-ignore:
       - 'dist/**'
   workflow_dispatch:
@@ -90,11 +90,11 @@ jobs:
             echo "--- packages ---"
             ls -l packages
             DEB="$(ls packages/*.deb | head -n 1)"
-            cp "$DEB" "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_rootless.deb"
+            cp "$DEB" "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_rootless.deb"
             echo "--- control ---"
-            dpkg-deb -I "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_rootless.deb"
+            dpkg-deb -I "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_rootless.deb"
             echo "--- contents ---"
-            dpkg-deb -c "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_rootless.deb"
+            dpkg-deb -c "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_rootless.deb"
             echo "--- verify native arm64 + arm64e outputs ---"
             TWEAK=".theos/obj/PerfectGrabber.dylib"
             PREFS=".theos/obj/PerfectGrabberSettings.bundle/PerfectGrabberSettings"
@@ -114,16 +114,16 @@ jobs:
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           export THEOS="$HOME/theos"
           {
-            ./roothide-repack.sh "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_rootless.deb" \
-                                 "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_roothide.deb"
+            ./roothide-repack.sh "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_rootless.deb" \
+                                 "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_roothide.deb"
             echo "--- roothide control ---"
-            dpkg-deb -I "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_roothide.deb"
+            dpkg-deb -I "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_roothide.deb"
             echo "--- roothide contents ---"
-            dpkg-deb -c "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_roothide.deb"
+            dpkg-deb -c "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_roothide.deb"
             echo "--- verify RootHide package metadata and architectures ---"
-            dpkg-deb -f "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_roothide.deb" Architecture Version
+            dpkg-deb -f "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_roothide.deb" Architecture Version
             mkdir -p /tmp/verify-roothide
-            dpkg-deb -x "dist/Ntonia-PreferenceLoader_${GITHUB_RUN_NUMBER}_roothide.deb" /tmp/verify-roothide
+            dpkg-deb -x "dist/Ntonia-GameCard_${GITHUB_RUN_NUMBER}_roothide.deb" /tmp/verify-roothide
             lipo /tmp/verify-roothide/Library/MobileSubstrate/DynamicLibraries/PerfectGrabber.dylib -verify_arch arm64 arm64e
             lipo /tmp/verify-roothide/Library/PreferenceBundles/PerfectGrabberSettings.bundle/PerfectGrabberSettings -verify_arch arm64 arm64e
             ls -l dist

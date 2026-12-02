@@ -543,7 +543,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
     // 实际装的是 114 的情况。
     NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
-    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-117";
+    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-118";
     header.subtitleLabel.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", version];
     [header setNeedsLayout];
     return header;

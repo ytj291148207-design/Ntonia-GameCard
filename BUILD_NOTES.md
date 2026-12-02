@@ -480,3 +480,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **卡片圆角滑块移到卡片高度下面**：`Root.plist` 与代码构建的 specifier 顺序同步调整（卡片宽度 → 卡片高度 → 卡片圆角 → 文字大小 → 文字粗细 → 透明度 → 模糊度）。
 - **修复后台回前台设置项空白**：新增 `UIApplicationDidBecomeActiveNotification` 监听，回前台时按入场逻辑恢复 specifier、补按钮 action、刷新标题与主题、重绘表格，并把停在空白处的 `contentOffset` 拉回顶部；`dealloc` 里移除监听。
 - **播放控制图标再缩小**：SF Symbol 21 → 18pt（仍 Semibold），按钮尺寸不变（46 / 41pt）。
+
+## 1.1-118（2026-12-02）
+
+- **媒体卡文字居中**：歌名 / 歌手 / 歌词三行改为居中对齐，文字块左右留相同边距，文字中线与播放按键、进度条的中轴重合；紧凑卡片与展开卡片两套布局同步修改。
+- **产物命名恢复 Ntonia-GameCard**：deb 文件名从 `Ntonia-PreferenceLoader_*` 改回 `Ntonia-GameCard_*`（`Package:` 标识 `com.netskao.perfectgrabber` 自原始版本起未改动）。

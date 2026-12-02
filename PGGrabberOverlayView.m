@@ -921,10 +921,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         CGFloat artMax = expandedLayout ? (controlsY - 6.0 * scale - albumY) : (height - albumY - 8.0 * scale);
         CGFloat art = MAX(0.0, MIN(64.0 * scale, artMax));
         CGFloat albumInset = pad + PGFrameInset(albumY, albumY + art, height, radius);
-        CGFloat albumTextW = MAX(0.0, width - albumInset * 2.0 - art - 10.0 * scale);
-        CGFloat albumGroupW = art + 10.0 * scale + albumTextW;
-        CGFloat albumX = (width - albumGroupW) * 0.5;
-        self.artworkView.frame = CGRectMake(albumX, albumY, art, art);
+        self.artworkView.frame = CGRectMake(albumInset, albumY, art, art);
         // 专辑封面默认圆形。
         self.artworkView.layer.cornerRadius = art * 0.5;
         self.artworkView.layer.borderWidth = 1.0 / MAX(UIScreen.mainScreen.scale, 1.0);
@@ -934,6 +931,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.artworkView.hidden = NO;
         self.artworkFallbackLabel.hidden = (self.artworkView.image != nil);
         CGFloat textX = CGRectGetMaxX(self.artworkView.frame) + 10.0 * scale;
+        // 文字块左右留同样的边距：文字中线 = 卡片中轴，和居中的播放按键、进度条对齐。
+        CGFloat albumTextW = MAX(0.0, width - textX * 2.0);
         CGFloat lineH = MIN(18.0 * scale, art * 0.45);
         CGFloat textY = albumY + MAX(0.0, (art - lineH * 2.0) * 0.5);
         self.titleLabel.frame = CGRectMake(textX, textY, albumTextW, lineH);
@@ -942,6 +941,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         self.artistLabel.font = [self configuredFontWithSize:10.0 weight:UIFontWeightRegular];
         self.titleLabel.textAlignment = NSTextAlignmentCenter;
         self.artistLabel.textAlignment = NSTextAlignmentCenter;
+        self.lyricsLabel.textAlignment = NSTextAlignmentCenter;
         self.titleLabel.adjustsFontSizeToFitWidth = YES;
         self.artistLabel.adjustsFontSizeToFitWidth = YES;
         self.titleLabel.minimumScaleFactor = 0.70;
@@ -1067,7 +1067,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.artworkFallbackLabel.frame = self.artworkView.frame;
 
     CGFloat textX = CGRectGetMaxX(self.artworkView.frame) + 10.0 * scale;
-    CGFloat textWidth = MAX(0.0, width - pad - textX);
+    // 与紧凑布局一致：文字块左右边距相等，歌名/歌手/歌词的中点落在卡片中轴上，
+    // 视觉上和下面居中的播放按键、进度条是一条线。
+    CGFloat textWidth = MAX(0.0, width - textX * 2.0);
     CGFloat titleHeight = 19.0 * scale;
     CGFloat artistHeight = 16.0 * scale;
     CGFloat lyricsHeight = 15.0 * scale;
@@ -1076,6 +1078,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.titleLabel.frame = CGRectMake(textX, textY, textWidth, titleHeight);
     self.artistLabel.frame = CGRectMake(textX, textY + titleHeight, textWidth, artistHeight);
     self.lyricsLabel.frame = CGRectMake(textX, textY + titleHeight + artistHeight, textWidth, lyricsHeight);
+    self.titleLabel.textAlignment = NSTextAlignmentCenter;
+    self.artistLabel.textAlignment = NSTextAlignmentCenter;
+    self.lyricsLabel.textAlignment = NSTextAlignmentCenter;
     if (self.isExpanded) {
         // Place the seek rail below, never across, the transport button row.
         CGFloat controlsY = CGRectGetMaxY(self.previousButton.frame);
