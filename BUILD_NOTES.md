@@ -485,3 +485,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 
 - **媒体卡文字居中**：歌名 / 歌手 / 歌词三行改为居中对齐，文字块左右留相同边距，文字中线与播放按键、进度条的中轴重合；紧凑卡片与展开卡片两套布局同步修改。
 - **产物命名恢复 Ntonia-GameCard**：deb 文件名从 `Ntonia-PreferenceLoader_*` 改回 `Ntonia-GameCard_*`（`Package:` 标识 `com.netskao.perfectgrabber` 自原始版本起未改动）。
+
+## 1.1-119（2026-12-02）
+
+- **点击封面回到播放器**：媒体卡的专辑封面加单击手势，取 `PGNowPlaying.bundleIdentifier`（MediaRemote 记录的正在播放客户端），用 `LSApplicationWorkspace openApplicationWithBundleID:` 把音乐 App 拉到前台，成功后卡片自动收起；取不到来源 App 时只给警告震动，不猜也不跳。
+- **仓库改名同步**：仓库 `Ntonia-PreferenceLoader` → `Ntonia-GameCard`，`control` 的 icon 链接与歌词查询的 User-Agent 一并换到新仓库名。

@@ -7,6 +7,7 @@
 #import "PerfectGrabberPreferences.h"
 #import <QuartzCore/QuartzCore.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <objc/message.h>
 #import <math.h>
 #import <float.h>
 
@@ -138,6 +139,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
 @property (nonatomic, strong) UIButton *dismissButton; // xmark: remove the card
 @property (nonatomic, strong) UIImageView *artworkView;
 @property (nonatomic, strong) UILabel *artworkFallbackLabel;
+/// 点击封面 → 回到正在播放的音乐 App。
+@property (nonatomic, strong) UITapGestureRecognizer *artworkTap;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *artistLabel;
 @property (nonatomic, strong) UILabel *lyricsLabel;
@@ -353,7 +356,14 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     _artworkView.contentMode = UIViewContentModeScaleAspectFill;
     _artworkView.clipsToBounds = YES;
     _artworkView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+    _artworkView.userInteractionEnabled = YES;
+    _artworkView.isAccessibilityElement = YES;
+    _artworkView.accessibilityLabel = @"打开播放器";
+    _artworkView.accessibilityTraits = UIAccessibilityTraitButton;
     [self addSubview:_artworkView];
+    _artworkTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleArtworkTap:)];
+    _artworkTap.numberOfTapsRequired = 1;
+    [_artworkView addGestureRecognizer:_artworkTap];
     _artworkFallbackLabel = [self newLabelWithWeight:UIFontWeightRegular alignment:NSTextAlignmentCenter];
     _artworkFallbackLabel.text = @"♫";
     [self addSubview:_artworkFallbackLabel];
@@ -1403,6 +1413,73 @@ static NSString *PGTimedLyricAtTime(NSString *lrc, double seconds) {
     if (self.cardMode != PGCardModeControls) return;
     [self tapHaptic];
     [self toggleCardMode];
+}
+
+#pragma mark - 点击封面回到播放器
+
+/// 封面就是"回到正在播放的 App"的入口：点一下把音乐 App 拉到前台，卡片随之收起。
+- (void)handleArtworkTap:(UITapGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateRecognized) return;
+    NSString *bundleIdentifier = [PGNowPlaying sharedInstance].bundleIdentifier;
+    if (bundleIdentifier.length == 0) {
+        // 拿不到来源 App（视频/直播/系统面板）时不猜，给一次警告震动。
+        UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+        [feedback notificationOccurred:UINotificationFeedbackTypeWarning];
+        return;
+    }
+
+    [self tapHaptic];
+    // 按压缩放：先给"按下去"的反馈，再执行跳转，避免 App 切换动画把反馈吃掉。
+    [UIView animateWithDuration:0.10 delay:0.0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.artworkView.transform = CGAffineTransformMakeScale(0.88, 0.88);
+        self.artworkFallbackLabel.transform = CGAffineTransformMakeScale(0.88, 0.88);
+    } completion:nil];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PGGrabberOverlayView *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [UIView animateWithDuration:0.16 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            strongSelf.artworkView.transform = CGAffineTransformIdentity;
+            strongSelf.artworkFallbackLabel.transform = CGAffineTransformIdentity;
+        } completion:nil];
+
+        if ([strongSelf pgOpenApplicationWithBundleIdentifier:bundleIdentifier]) {
+            if (strongSelf.onClose) strongSelf.onClose();
+        } else {
+            UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+            [feedback notificationOccurred:UINotificationFeedbackTypeError];
+        }
+    });
+}
+
+/// SpringBoard 进程内拉起指定 App。返回 YES 只代表调用被接受。
+- (BOOL)pgOpenApplicationWithBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return NO;
+
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    if ([workspaceClass respondsToSelector:@selector(defaultWorkspace)]) {
+        id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, @selector(defaultWorkspace));
+        if ([workspace respondsToSelector:@selector(openApplicationWithBundleID:)]) {
+            if (((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, @selector(openApplicationWithBundleID:), bundleIdentifier)) {
+                return YES;
+            }
+        }
+        if ([workspace respondsToSelector:@selector(openApplicationWithBundleID:withOptions:)]) {
+            if (((BOOL (*)(id, SEL, id, id))objc_msgSend)(workspace, @selector(openApplicationWithBundleID:withOptions:), bundleIdentifier, @{})) {
+                return YES;
+            }
+        }
+    }
+
+    // 兜底：个别系统版本上 LSApplicationWorkspace 不可用，退回旧接口。
+    UIApplication *application = UIApplication.sharedApplication;
+    SEL legacySelector = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+    if ([application respondsToSelector:legacySelector]) {
+        ((void (*)(id, SEL, id, BOOL))objc_msgSend)(application, legacySelector, bundleIdentifier, NO);
+        return YES;
+    }
+    return NO;
 }
 
 #pragma mark - 快速调节面板（双指长按）
