@@ -831,7 +831,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"② 亮屏、熄屏按实测的屏幕状态分别累加，两者之和就是本轮合计。",
             @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始新的一轮。",
             @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新，并把最近几秒补上，所以秒数连续跳动。",
-            @"⑤ 应用时长按进程存活累计，每秒刷新；「应用使用」第一行可在按时间 / 按耗电之间排序。",
+            @"⑤ 应用时长按进程存活累计，每秒刷新；只要进程还在跑就算，不看前台后台 —— 锁屏听歌、后台下载、分屏双开都照常累计。这段时长独立于亮屏与熄屏，不从屏幕时间里扣。",
             @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不做估算。",
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
@@ -840,13 +840,18 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"PowerLog 读不到时，按应用累计 CPU 时间占全部进程 CPU 时间的比例，分摊本轮总放电量。",
             @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换显示。"
         ]},
+        @{@"h": @"应用列表怎么操作", @"b": @[
+            @"列表第一行可在「按时间 / 按耗电」之间切换：按时间看本轮跑了多久，按耗电看本轮用了多少电。",
+            @"点按任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换显示。",
+            @"点「其他进程」进入进程排行，看每个进程的时长与耗电。"
+        ]},
         @{@"h": @"进程页看什么", @"b": @[
             @"「其他进程」点进去是本轮所有进程的排行，可以切「按时长 / 按耗电」。",
             @"耗电列按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量。它回答的是「谁最费 CPU」，不是精确电量。",
             @"以 root 运行的系统守护进程，SpringBoard 无权读取 CPU，只能显示运行时长，耗电列显示「—」。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
-            @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读，这份数据只用于耗电兜底折算。",
+            @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"本轮放电：拔线时电量与当前电量的百分比差乘电池容量。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
@@ -1670,12 +1675,6 @@ static const NSInteger BCTagDot   = 9104;
 
     [self buildAppRows];
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
-    NSString *footer =
-        @"只要应用还在运行就计入，不看前台后台：锁屏听歌、后台下载、分屏双开都会照常累计。\n"
-        @"这段时长独立于亮屏与熄屏，不从屏幕时间里扣。\n"
-        @"列表第一行可在「按时间 / 按耗电」之间切换；点按任意应用行，在看时长与看耗电（百分比 / mAh）之间切换；"
-        @"点「其他进程」查看各进程的时长与耗电排行。";
-    [appGroup setProperty:footer forKey:@"footerText"];
     [items addObject:appGroup];
 
     // 排序：自绘胶囊控件放在「应用使用」第一行，点哪边切哪边。
@@ -2137,7 +2136,9 @@ static const NSInteger BCTagDot   = 9104;
     NSDictionary *cpuDiag = [d[@"cpuDiag"] isKindOfClass:NSDictionary.class] ? d[@"cpuDiag"] : nil;
     NSString *cpuText = @"不可用";
     if (cpuDiag) {
-        cpuText = [NSString stringWithFormat:@"%@ · 成功 %@ / 失败 %@ / 受限 %@",
+        // 这一行以前写「成功 309 / 失败 0 / 受限 0」，长度超过半屏，
+        // 会和左边的「CPU 采集」压在一起并冲出卡片。改成 成功/失败/受限 三段数字。
+        cpuText = [NSString stringWithFormat:@"%@ · %@/%@/%@",
                    cpuDiag[@"source"] ?: @"none", cpuDiag[@"ok"] ?: @0,
                    cpuDiag[@"fail"] ?: @0, cpuDiag[@"denied"] ?: @0];
     }
@@ -2202,7 +2203,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.6-3", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.6-4", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
@@ -2441,7 +2442,17 @@ static const NSInteger BCTagDot   = 9104;
     }
     title.text = info[@"t"];
     title.textColor = [UIColor labelColor];
+    // 标题过长时先缩字，再不行就截断，绝不让它把数值挤出卡片。
+    title.adjustsFontSizeToFitWidth = YES;
+    title.minimumScaleFactor = 0.8;
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    title.numberOfLines = 1;
     [title sizeToFit];
+
+    // 标题起点：有图标从 72 开始，没图标从 32 开始。下面给数值算可用宽度时
+    // 必须用这个真实起点 —— 以前按 0 算，长数值会往左顶进标题，并冲出卡片。
+    BOOL bcHasIcon = ([spec propertyForKey:@"BatteryCycleIcon"] != nil);
+    CGFloat bcTitleX = bcHasIcon ? 72.0 : 32.0;
 
     UILabel *value = [content viewWithTag:BCTagValue];
     if (!value) {
@@ -2460,12 +2471,17 @@ static const NSInteger BCTagDot   = 9104;
     value.lineBreakMode = NSLineBreakByTruncatingTail;
     value.numberOfLines = 1;
 
+    // 标题最多占卡片 46%，剩下留给数值，中间固定留 12pt 间距。
     CGFloat titleW = title.frame.size.width;
-    CGFloat maxVW = MAX(60.0, W - 32 - titleW - 16);
+    CGFloat titleBudget = MIN(titleW, W * 0.46);
+    CGFloat maxVW = MAX(64.0, W - 32 - (bcTitleX + titleBudget) - 12);
     CGSize fit = [value sizeThatFits:CGSizeMake(maxVW, H)];
     CGFloat vw = MIN(fit.width, maxVW);
     CGFloat vx = W - 32 - vw;
     value.frame = CGRectMake(vx, (H - fit.height) / 2.0, vw, fit.height);
+
+    // 标题最终宽度：到数值左边再留 8pt 为止，超出部分缩字/截断，不会压住数值。
+    CGFloat bcTitleW = MIN(titleW, MAX(0, vx - bcTitleX - 8));
 
     // 状态色点：紧贴数值左侧，数值本身仍与其它行右对齐
     UIView *dot = [content viewWithTag:BCTagDot];
@@ -2505,10 +2521,10 @@ static const NSInteger BCTagDot   = 9104;
         UIImageView *iv = [iconBox viewWithTag:BCTagIcon + 1];
         iv.image = [UIImage systemImageNamed:symbol];
         iv.frame = CGRectInset(iconBox.bounds, 6, 6);
-        title.frame = CGRectMake(72, (H - title.frame.size.height) / 2.0, title.frame.size.width, title.frame.size.height);
+        title.frame = CGRectMake(72, (H - title.frame.size.height) / 2.0, bcTitleW, title.frame.size.height);
     } else {
         if (iconBox) iconBox.hidden = YES;
-        title.frame = CGRectMake(32, (H - title.frame.size.height) / 2.0, title.frame.size.width, title.frame.size.height);
+        title.frame = CGRectMake(32, (H - title.frame.size.height) / 2.0, bcTitleW, title.frame.size.height);
     }
 }
 @end
