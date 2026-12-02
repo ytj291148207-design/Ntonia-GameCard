@@ -516,3 +516,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 
 - 实测 Sileo 读本地 control 的 `Description` 时不做 Debian 的 ` .` 空行转换，也不解析 `**`，导致点号字面显示、段落粘连。
 - 改为 `SileoDepiction` 指向单 tab 描绘（`depiction/depiction.json`），由 `DepictionMarkdownView` 负责换行与粗体；`Description` 退回纯文本单行作为加载失败时的兜底。
+
+## 2.0（2026-12-03）
+
+- 版本号从 1.0 升到 2.0。
+- 详情页文案：首句「在游戏横屏状态下即可呼出」；「功能使用说明」粗体标题 + 5 条细体列表；空行后「**2.0：新增点击专辑跳转播放器**」整行粗体。
