@@ -38,20 +38,30 @@ static NSDictionary *BCReadState(void) {
     return [dict isKindOfClass:NSDictionary.class] ? dict : @{};
 }
 
-// 排序方式存在设置页自己的域里，不能塞进 state.plist：
+// 排序方式存在设置页自己的地方，不能塞进 state.plist：
 // 那个文件由 SpringBoard 每 5 秒整体重写一次，写进去会被下一轮采样冲掉。
-// 0 = 按使用时间，1 = 按耗电。
+// 0 = 按使用时间，1 = 按耗电。文件写一份、NSUserDefaults 写一份，哪边能读就用哪边。
 static NSString * const BCSortDefaultsSuite = @"com.ytj.batterycycletime";
 static NSString * const BCSortModeKey       = @"sortMode";
+static NSString * const BCSortPath          = @"/var/mobile/Library/Preferences/BatteryCycleTime/sort.plist";
 
 static NSInteger BCReadSortMode(void) {
+    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:BCSortPath];
+    NSNumber *mode = dict[@"mode"];
+    if ([mode isKindOfClass:NSNumber.class]) return mode.integerValue == 1 ? 1 : 0;
+
     NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:BCSortDefaultsSuite];
     return [defaults integerForKey:BCSortModeKey] == 1 ? 1 : 0;
 }
 
 static void BCWriteSortMode(NSInteger mode) {
+    NSInteger value = (mode == 1 ? 1 : 0);
+    [[NSFileManager defaultManager] createDirectoryAtPath:[BCSortPath stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@{@"mode": @(value)} writeToFile:BCSortPath atomically:YES];
+
     NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:BCSortDefaultsSuite];
-    [defaults setInteger:(mode == 1 ? 1 : 0) forKey:BCSortModeKey];
+    [defaults setInteger:value forKey:BCSortModeKey];
     [defaults synchronize];
 }
 
@@ -912,27 +922,31 @@ static const NSInteger BCTagDot   = 9104;
     }
 
     [self buildAppRows];
-    PSSpecifier *sortGroup = [PSSpecifier groupSpecifierWithName:@"排序"];
-    [sortGroup setProperty:@"点这一行，在「按使用时间」和「按耗电」之间切换。只改列表顺序，不影响统计。"
-                forKey:@"footerText"];
-    [items addObject:sortGroup];
-    PSSpecifier *sortSpec = [PSSpecifier preferenceSpecifierNamed:@"排序方式"
-                                                           target:self
-                                                              set:NULL
-                                                              get:NULL
-                                                           detail:Nil
-                                                             cell:PSLinkCell
-                                                             edit:Nil];
-    [sortSpec setProperty:@"sortMode" forKey:@"BatteryCycleKey"];
-    [items addObject:sortSpec];
-
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
     NSString *footer =
         @"只要应用还在运行就计入，不看前台后台：锁屏听歌、后台下载、分屏双开都会照常累计。\n"
-        @"这段时长独立于亮屏与熄屏，不从屏幕时间里扣。点按任意一行，可在使用时间与耗电（百分比 / mAh）之间切换；"
+        @"这段时长独立于亮屏与熄屏，不从屏幕时间里扣。\n"
+        @"列表第一行可在「按时间 / 按耗电」之间切换；点按任意应用行，在看时长与看耗电（百分比 / mAh）之间切换；"
         @"点「其他进程」查看各进程的运行时长。";
     [appGroup setProperty:footer forKey:@"footerText"];
     [items addObject:appGroup];
+
+    // 排序做成原生分段控件，放在列表第一行：点「按时间 / 按耗电」直接切，
+    // 不依赖整行点击（PSLinkCell 在偏好设置里经常吞掉 didSelect）。
+    PSSpecifier *sortSpec = [PSSpecifier preferenceSpecifierNamed:@"排序"
+                                                           target:self
+                                                              set:@selector(setSortMode:forSpecifier:)
+                                                              get:@selector(getSortModeForSpecifier:)
+                                                           detail:Nil
+                                                             cell:PSSegmentCell
+                                                             edit:Nil];
+    [sortSpec setProperty:@[@0, @1] forKey:@"validValues"];
+    [sortSpec setProperty:@[@"按时间", @"按耗电"] forKey:@"validTitles"];
+    [sortSpec setProperty:@[@0, @1] forKey:@"values"];
+    [sortSpec setProperty:@[@"按时间", @"按耗电"] forKey:@"titles"];
+    [sortSpec setProperty:@44 forKey:@"height"];
+    [items addObject:sortSpec];
+
     if (self.appRows.count == 0) {
         PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有应用运行记录"
                                                             target:self
@@ -1133,6 +1147,28 @@ static const NSInteger BCTagDot   = 9104;
         }
     }
     return _batteryCapacityMah >= 100 ? _batteryCapacityMah : 0;
+}
+
+#pragma mark - 排序
+
+- (id)getSortModeForSpecifier:(PSSpecifier *)spec {
+    return @(BCReadSortMode());
+}
+
+- (void)setSortMode:(id)value forSpecifier:(PSSpecifier *)spec {
+    BCWriteSortMode([value integerValue]);
+    // 分段控件在回调里改自己的选中态，这里延后一拍再重建列表，
+    // 避免把正在处理的控件连同 cell 一起释放。
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf buildAppRows];
+        strongSelf->_specifiers = nil;
+        [strongSelf reloadSpecifiers];
+        strongSelf.specifierAppCount = strongSelf.appRows.count;
+        [strongSelf refreshValues];
+    });
 }
 
 - (void)buildAppRows {
@@ -1389,10 +1425,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStart": @{@"t": @"本轮开始", @"v": [self stringForDate:d[@"cycleStart"]], @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"sortMode": @{@"t": @"排序方式",
-                       @"v": (BCReadSortMode() == 1 ? @"按耗电" : @"按时间"),
-                       @"c": [UIColor systemBlueColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.2-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.3-1", @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
         @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
@@ -1475,18 +1508,6 @@ static const NSInteger BCTagDot   = 9104;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
-    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
-    if ([key isEqualToString:@"sortMode"]) {
-        BCWriteSortMode(BCReadSortMode() == 1 ? 0 : 1);
-        [tableView deselectRowAtIndexPath:indexPath animated:YES];
-        [self buildAppRows];
-        _specifiers = nil;                 // 行顺序变了，整页重建
-        [self reloadSpecifiers];
-        self.specifierAppCount = self.appRows.count;
-        [self refreshValues];
-        return;
-    }
     // 应用行的点击由 cell 自己处理，这里只负责取消高亮
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
 }
@@ -1494,6 +1515,9 @@ static const NSInteger BCTagDot   = 9104;
 
 - (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    // 分段控件由 Preferences 自己排版，别在上面叠自定义 label
+    if (spec.cellType == PSSegmentCell) return;
+
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
     if ([key hasPrefix:@"app:"] && [cell isKindOfClass:[BCAppCell class]]) {
         BCAppCell *appCell = (BCAppCell *)cell;
@@ -1508,12 +1532,8 @@ static const NSInteger BCTagDot   = 9104;
     NSDictionary *info = key ? self.values[key] : nil;
     if (!info) return;
 
-    // 排序行要能点：显示箭头、保留选中高亮，数值列右移给它让位。
-    BOOL tappable = [key isEqualToString:@"sortMode"];
-    cell.selectionStyle = tappable ? UITableViewCellSelectionStyleDefault
-                                   : UITableViewCellSelectionStyleNone;
-    cell.accessoryType = tappable ? UITableViewCellAccessoryDisclosureIndicator
-                                  : UITableViewCellAccessoryNone;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.accessoryType = UITableViewCellAccessoryNone;
     cell.separatorInset = UIEdgeInsetsMake(0, 32, 0, 0);
     if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
 
@@ -1543,8 +1563,7 @@ static const NSInteger BCTagDot   = 9104;
     value.textColor = info[@"c"];
     [value sizeToFit];
 
-    CGFloat trailing = tappable ? 44.0 : 32.0;
-    CGFloat vx = W - trailing - value.frame.size.width;
+    CGFloat vx = W - 32 - value.frame.size.width;
     value.frame = CGRectMake(vx, (H - value.frame.size.height) / 2.0, value.frame.size.width, value.frame.size.height);
 
     // 状态色点：紧贴数值左侧，数值本身仍与其它行右对齐
