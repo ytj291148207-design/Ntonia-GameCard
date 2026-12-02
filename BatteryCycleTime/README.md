@@ -1,10 +1,19 @@
-# 电池周期-屏幕使用情况统计（0.4.4）
+# 电池周期-屏幕使用情况统计（0.4.5）
 
 > 拔掉充电器之后，手机到底亮屏了多久、熄屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 0.4.5-1 更新
+
+- **状态信息并进顶部卡片**：圆环改小（半径 33 / 线宽 8，原 50 / 11），卡片高度从 176 降到约 280 且内含 6 行状态（统计状态、采样状态、电源状态、本轮开始、拔电电量、本轮结束），原来单独占一个分组的「状态与时间」整块删掉，一屏能多看 4 行。
+- **圆环卡片宽度对齐**：白色背景不再由 `BCRingsView` 自己画（它的宽度和分组卡片对不上），改由外层 `BCHeaderView` 统一绘制，左右边距取 `table.layoutMargins`，圆角与 cell 卡片同为 10。
+- **排序点了不生效（真因）**：设置 App 的沙盒写不进 `/var/mobile/Library/Preferences/BatteryCycleTime/sort.plist`，`BCReadSortMode` 每次读回旧值，于是重建列表顺序也不变。现在内存里存一份唯一真相（`gSortMode`），磁盘只做备份，并额外写入设置 App 自己的容器偏好。
+- **「说明」独立成页**：主页面原来的「统计规则」7 条和诊断分组的大段 footer 全部搬进新的说明页，主页面只留「关于 → 说明」一行。
+- **`didSelect` 吞掉导航**：覆盖了 `tableView:didSelectRowAtIndexPath:` 却只做取消高亮、没调 `super`，导致所有 `PSLinkCell` 点进去都没反应 —— 这也是 0.4.2 排序行点了没反应的真正原因。现在导航行交回 `PSListController` 处理。
+- **PowerLog 读不到就不显示**：这台机器 `/var/mobile/Library/BatteryLife` 不存在（errno 260 = `NSFileReadNoSuchFileError`，之前被当成未知错误原样打印）。现在探测不到就不生成这一行，也不再出现在界面上。
 
 ## 0.4.4-1 更新
 
