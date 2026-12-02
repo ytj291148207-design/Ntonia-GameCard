@@ -1,6 +1,6 @@
 Package: com.netskao.batterycycletime
-Name: 电池周期-屏幕使用情况统计
-Version: 0.4.6-1
+Name: 电池周期
+Version: 0.4.6-2
 Architecture: iphoneos-arm64
 Description: 它只干一件事：记下你拔掉充电器以后，手机亮屏多久、熄屏多久，哪个应用跑了多久、耗了多少电。
  什么时候开始：电量充满后拔线开始计时，插回充电器就冻结本轮，下次拔线重新开始。

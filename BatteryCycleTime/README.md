@@ -1,10 +1,16 @@
-# 电池周期-屏幕使用情况统计（0.4.6）
+# 电池周期（0.4.6）
 
 > 拔掉充电器之后，手机到底亮屏了多久、熄屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 0.4.6-2 更新（修安全模式）
+
+- **安全模式原因**：0.4.6-1 的 arm64e 切片是本地 Linux 工具链（clang 13 + ld64.lld 13）链接的，chained fixups 写成 `DYLD_CHAINED_PTR_ARM64E`（pointer_format 1），而 0.4.5 由 GitHub Actions 的 Xcode 工具链产出的是 `DYLD_CHAINED_PTR_ARM64E_USERLAND24`（pointer_format 12）；同时 fat 头里的 arm64e capabilities 从 `0x80` 退化成 `0x0`。iOS 16 的 dyld 在加载 SpringBoard 时按这份错误的 fixups 修补指针会直接崩，表现出来就是开机进安全模式。
+- **修法**：这版**只出 arm64 切片**。arm64 代码在 arm64e 设备上原生运行（dyld 正常加载），链接格式退回经典 `LC_DYLD_INFO_ONLY`，不碰 chained fixups，也就没有 ABI 与指针格式的坑。插件是采样与界面统计，架构差异没有性能影响。
+- **包名改成「电池周期」**，版本号写进包名与文件名：`BatteryCycleTime_0.4.6-2_roothide.deb` / `..._rootless.deb`，设置页「插件版本」同步显示 `0.4.6-2`。
 
 ## 0.4.6-1 更新
 
