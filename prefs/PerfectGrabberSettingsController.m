@@ -387,6 +387,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
 @implementation PerfectGrabberSettingsController {
     NSMutableArray *_pgCachedSpecifiers;
+    BOOL _pgObservingForeground;
 }
 
 + (void)load {
@@ -450,6 +451,15 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     }
     PGAppendSettingsLog([NSString stringWithFormat:@"viewDidLoad：specifier 数量 %lu",
                          (unsigned long)loaded.count]);
+    // 从后台回前台时 viewWillAppear 不会再走一遍，部分系统会把表格内容丢掉，
+    // 页面只剩页头、下面一片空白（退出重进才恢复）。这里补一个前台回调。
+    if (!_pgObservingForeground) {
+        _pgObservingForeground = YES;
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(pgApplicationDidBecomeActive:)
+                                                   name:UIApplicationDidBecomeActiveNotification
+                                                 object:nil];
+    }
     [self pgWireButtonActions];
     [self pgRefreshDynamicTitles];
     [self pgApplyTheme];
@@ -477,6 +487,42 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     });
 }
 
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+/// 后台回前台：系统不会重走 viewWillAppear，而 PSListController 的表格有时会
+/// 只留下页头、设置行全白。这里按入场逻辑恢复一次数据 + 重绘，并把因内容高度
+/// 变化而停在空白处的 contentOffset 拉回顶部。
+- (void)pgApplicationDidBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    if (!self.isViewLoaded || !self.view.window) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.isViewLoaded || !self.view.window) return;
+        NSArray *loaded = [super specifiers];
+        if (loaded.count == 0) {
+            NSMutableArray *restored = [self loadSpecifiersFromPlistName:@"Root" target:self];
+            if (restored.count == 0) restored = [self pgBuildSpecifiers];
+            if (restored.count) [self setSpecifiers:restored];
+        }
+        // 标题、按钮 action、主题、页头宽度全部按入场时再对一遍。
+        [self pgWireButtonActions];
+        [self pgRefreshDynamicTitles];
+        [self pgApplyTheme];
+        UITableView *table = self.table ?: self.tableView;
+        if (!table) return;
+        [table reloadData];
+        [table layoutIfNeeded];
+        CGFloat minY = -table.contentInset.top;
+        CGFloat maxY = MAX(minY, table.contentSize.height - CGRectGetHeight(table.bounds) + table.contentInset.bottom);
+        CGFloat y = table.contentOffset.y;
+        if (y < minY - 1.0 || y > maxY + 1.0) {
+            [table setContentOffset:CGPointMake(0.0, minY) animated:NO];
+        }
+        PGAppendSettingsLog(@"回到前台：已恢复设置项并重绘");
+    });
+}
+
 #pragma mark - 深色霓虹主题
 
 /// 顶部品牌区：插件图标 + 名称 + 版本/作者，背后一团蓝色径向光。
@@ -497,7 +543,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
     // 实际装的是 114 的情况。
     NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
-    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-116";
+    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-117";
     header.subtitleLabel.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", version];
     [header setNeedsLayout];
     return header;
@@ -677,12 +723,13 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
+        // 卡片圆角紧跟卡片高度：两个都是"卡片外形"尺寸，放一起更好找。
         @{@"title":@"卡片高度", @"key":@"CardHeightScale", @"value":@100.0, @"min":@20.0, @"max":@100.0},
+        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@160.0},
         @{@"title":@"文字大小", @"key":@"FontSize", @"value":@15.0, @"min":@9.0, @"max":@50.0},
         @{@"title":@"文字粗细", @"key":@"FontWeight", @"value":@60.0, @"min":@0.0, @"max":@100.0},
         @{@"title":@"透明度", @"key":@"CardOpacity", @"value":@32.0, @"min":@5.0, @"max":@100.0},
-        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@82.0, @"min":@0.0, @"max":@100.0},
-        @{@"title":@"卡片圆角", @"key":@"CardCornerRadius", @"value":@34.0, @"min":@0.0, @"max":@160.0}
+        @{@"title":@"模糊度", @"key":@"CardBlur", @"value":@82.0, @"min":@0.0, @"max":@100.0}
     ];
     for (NSDictionary *option in sliderOptions) {
         [items addObject:[self sliderSpecifierWithTitle:option[@"title"]

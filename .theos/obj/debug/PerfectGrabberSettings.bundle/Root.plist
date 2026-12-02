@@ -91,6 +91,32 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>label</key>
+			<string>卡片圆角</string>
+			<key>key</key>
+			<string>CardCornerRadius</string>
+			<key>defaults</key>
+			<string>com.netskao.perfectgrabber</string>
+			<key>default</key>
+			<real>34.0</real>
+			<key>min</key>
+			<real>0.0</real>
+			<key>max</key>
+			<real>160.0</real>
+			<key>height</key>
+			<integer>46</integer>
+			<key>isContinuous</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.netskao.perfectgrabber.settingschanged</string>
+			<key>get</key>
+			<string>readPreferenceValue:</string>
+			<key>set</key>
+			<string>setPreferenceValue:specifier:</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>label</key>
 			<string>文字大小</string>
 			<key>key</key>
 			<string>FontSize</string>
@@ -180,32 +206,6 @@
 			<integer>0</integer>
 			<key>max</key>
 			<integer>100</integer>
-			<key>height</key>
-			<integer>46</integer>
-			<key>isContinuous</key>
-			<true/>
-			<key>PostNotification</key>
-			<string>com.netskao.perfectgrabber.settingschanged</string>
-			<key>get</key>
-			<string>readPreferenceValue:</string>
-			<key>set</key>
-			<string>setPreferenceValue:specifier:</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>label</key>
-			<string>卡片圆角</string>
-			<key>key</key>
-			<string>CardCornerRadius</string>
-			<key>defaults</key>
-			<string>com.netskao.perfectgrabber</string>
-			<key>default</key>
-			<real>34.0</real>
-			<key>min</key>
-			<real>0.0</real>
-			<key>max</key>
-			<real>160.0</real>
 			<key>height</key>
 			<integer>46</integer>
 			<key>isContinuous</key>

@@ -473,3 +473,10 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
   - 极简细线（3pt 细轨、纯色填充、无把手无光晕）
   - 霓虹灯管（9pt 粗轨、深→亮渐变 + 外发光、末端竖立灯条）
 - **修复左端圆头「被啃掉一块」**：把手/灯条圆心 clamp 到轨道左右圆角半径之内，并在进度 0→8% 之间 smoothstep 淡入；GPU 着色器与 CA 回退同步，起播瞬间不再有光斑压在圆头上。
+
+## 1.1-117（2026-12-02）
+
+- **修复霓虹→流体切换后灯条残留**：`_neonCapLayer` 是直接挂在 `self.layer` 上的，之前只在霓虹样式布局里设置显隐；GPU 图层接管后 `layoutLayers` 提前 return，白色灯条没人收，切回流体时一直留在进度条里。现在 `pgActivateFluidIfReady`、`layoutLayers` 的 GPU 分支、`pgApplyStyle` 三处都会收起它并清零透明度。
+- **卡片圆角滑块移到卡片高度下面**：`Root.plist` 与代码构建的 specifier 顺序同步调整（卡片宽度 → 卡片高度 → 卡片圆角 → 文字大小 → 文字粗细 → 透明度 → 模糊度）。
+- **修复后台回前台设置项空白**：新增 `UIApplicationDidBecomeActiveNotification` 监听，回前台时按入场逻辑恢复 specifier、补按钮 action、刷新标题与主题、重绘表格，并把停在空白处的 `contentOffset` 拉回顶部；`dealloc` 里移除监听。
+- **播放控制图标再缩小**：SF Symbol 21 → 18pt（仍 Semibold），按钮尺寸不变（46 / 41pt）。

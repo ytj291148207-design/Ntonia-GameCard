@@ -488,6 +488,11 @@ static CGFloat PGProgressHeadFade(float progress) {
 }
 
 - (void)pgApplyStyle {
+    // 灯条只属于霓虹样式：一切换走就先收掉，等霓虹重新布局时再放出来。
+    if (_style != PGProgressStyleNeon) {
+        _neonCapLayer.hidden = YES;
+        _neonCapLayer.opacity = 0.0f;
+    }
     if (_style != PGProgressStyleFluid) {
         // 让 GPU 图层彻底退场，改由 CA 图层绘制（否则 _usingFluid 会一直 return）。
         if (_usingFluid) {
@@ -557,6 +562,11 @@ static CGFloat PGProgressHeadFade(float progress) {
     // GPU 接管后关掉 CA 版本的所有动画，省电也避免两套动效叠加。
     _trackContainer.hidden = YES;
     _thumbLayer.hidden = YES;
+    // 霓虹灯管的末端灯条是独立加在 self.layer 上的，不在 _trackContainer 里。
+    // 之前只藏了轨道和圆点，从霓虹切到流体后 GPU 图层接管、layoutLayers 提前 return，
+    // 这根白色灯条没人再收，就一直留在进度条里（截图里那截白条）。
+    _neonCapLayer.hidden = YES;
+    _neonCapLayer.opacity = 0.0f;
     [_sheenLayer removeAllAnimations];
     [_sparkLayer removeAllAnimations];
     [_fillLayer removeAllAnimations];
@@ -634,6 +644,14 @@ static CGFloat PGProgressHeadFade(float progress) {
     }
     if (_usingFluid) {
         // GPU 版本自己画轨道/填充/把手，CA 层全部让位；顺手保证动效在跑。
+        // 这里再兜一次：任何样式切换导致残留的 CA 元素都在这一帧收掉。
+        _trackContainer.hidden = YES;
+        _thumbLayer.hidden = YES;
+        _neonCapLayer.hidden = YES;
+        _neonCapLayer.opacity = 0.0f;
+        _sparkLayer.hidden = YES;
+        _sparkLayer.frame = CGRectZero;
+        _sheenLayer.frame = CGRectZero;
         [self pgStartDisplayLink];
         return;
     }

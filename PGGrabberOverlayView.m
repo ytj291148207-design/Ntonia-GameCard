@@ -473,7 +473,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     button.layer.cornerRadius = 0.0;
     button.layer.borderWidth = 0.0;
     if (@available(iOS 13.0, *)) {
-        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:21.0 weight:UIImageSymbolWeightSemibold];
+        // 图标再收一档：46pt 按钮里 21pt 的符号显得偏大，18pt 和缩小后的文字更协调。
+        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
         [button setPreferredSymbolConfiguration:configuration forImageInState:UIControlStateNormal];
     }
     button.accessibilityLabel = accessibility;

@@ -3,198 +3,201 @@ triple:          'arm64e-apple-darwin'
 binary-path:     '/root/.codebuddy/artifact/repo/.theos/obj/debug/arm64e/PerfectGrabberSettings.bundle/PerfectGrabberSettings'
 relocations:
   - { offset: 0x1E, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView initWithFrame:]', symObjAddr: 0x0, symBinAddr: 0x40B0, symSize: 0x13C }
-  - { offset: 0x37, size: 0x8, addend: 0x0, symName: _PGDomain, symObjAddr: 0xE588, symBinAddr: 0x1C098, symSize: 0x0 }
-  - { offset: 0xAF, size: 0x8, addend: 0x0, symName: _PGButtonValueProp, symObjAddr: 0xE590, symBinAddr: 0x1C0A0, symSize: 0x0 }
+  - { offset: 0x37, size: 0x8, addend: 0x0, symName: _PGDomain, symObjAddr: 0xEDB0, symBinAddr: 0x1C0A0, symSize: 0x0 }
+  - { offset: 0xAF, size: 0x8, addend: 0x0, symName: _PGButtonValueProp, symObjAddr: 0xEDB8, symBinAddr: 0x1C0A8, symSize: 0x0 }
   - { offset: 0xE3, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView drawRect:]', symObjAddr: 0x13C, symBinAddr: 0x41EC, symSize: 0x12F0 }
-  - { offset: 0x4BC, size: 0x8, addend: 0x0, symName: _PGGroupBoldKey, symObjAddr: 0x11488, symBinAddr: 0x201F0, symSize: 0x0 }
-  - { offset: 0x4CB, size: 0x8, addend: 0x0, symName: _PGAppendSettingsLog, symObjAddr: 0x2954, symBinAddr: 0x6A04, symSize: 0x230 }
-  - { offset: 0x4EE, size: 0x8, addend: 0x0, symName: _PGAppendSettingsLog.path, symObjAddr: 0xE5F8, symBinAddr: 0x1C108, symSize: 0x0 }
-  - { offset: 0x546, size: 0x8, addend: 0x0, symName: _PGSliderThemedKey, symObjAddr: 0x11490, symBinAddr: 0x201F8, symSize: 0x0 }
-  - { offset: 0x54F, size: 0x8, addend: 0x0, symName: _PGWriteValue, symObjAddr: 0x694C, symBinAddr: 0xA9FC, symSize: 0x148 }
-  - { offset: 0x572, size: 0x8, addend: 0x0, symName: _PGWriteValue.lastPost, symObjAddr: 0x2A798, symBinAddr: 0x22960, symSize: 0x0 }
-  - { offset: 0x588, size: 0x8, addend: 0x0, symName: _PGWriteValue.postScheduled, symObjAddr: 0x2A7A0, symBinAddr: 0x22968, symSize: 0x0 }
-  - { offset: 0x5FD, size: 0x8, addend: 0x0, symName: _PGSliderCellKey, symObjAddr: 0x11498, symBinAddr: 0x20200, symSize: 0x0 }
-  - { offset: 0x612, size: 0x8, addend: 0x0, symName: _PGSliderValueLabelKey, symObjAddr: 0x114A0, symBinAddr: 0x20208, symSize: 0x0 }
-  - { offset: 0x627, size: 0x8, addend: 0x0, symName: _PGSliderSpecifierKey, symObjAddr: 0x114A8, symBinAddr: 0x20210, symSize: 0x0 }
-  - { offset: 0x63C, size: 0x8, addend: 0x0, symName: _PGSliderStepKey, symObjAddr: 0x114B0, symBinAddr: 0x20218, symSize: 0x0 }
-  - { offset: 0x651, size: 0x8, addend: 0x0, symName: _PGSliderConfiguredKey, symObjAddr: 0x114B8, symBinAddr: 0x20220, symSize: 0x0 }
-  - { offset: 0x666, size: 0x8, addend: 0x0, symName: _PGSliderLastStepKey, symObjAddr: 0x114C0, symBinAddr: 0x20228, symSize: 0x0 }
-  - { offset: 0x3FA4, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView initWithFrame:]', symObjAddr: 0x0, symBinAddr: 0x40B0, symSize: 0x13C }
-  - { offset: 0x4030, size: 0x8, addend: 0x0, symName: _CGRectMake, symObjAddr: 0x142C, symBinAddr: 0x54DC, symSize: 0x4C }
-  - { offset: 0x4096, size: 0x8, addend: 0x0, symName: _CGPointMake, symObjAddr: 0x1478, symBinAddr: 0x5528, symSize: 0x2C }
-  - { offset: 0x40DE, size: 0x8, addend: 0x0, symName: _PGNeonTrackCyan, symObjAddr: 0x14A4, symBinAddr: 0x5554, symSize: 0x3C }
-  - { offset: 0x40F7, size: 0x8, addend: 0x0, symName: _PGNeonTrackBlue, symObjAddr: 0x14E0, symBinAddr: 0x5590, symSize: 0x3C }
-  - { offset: 0x4110, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView slider]', symObjAddr: 0x151C, symBinAddr: 0x55CC, symSize: 0x34 }
-  - { offset: 0x4146, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView setSlider:]', symObjAddr: 0x1550, symBinAddr: 0x5600, symSize: 0x3C }
-  - { offset: 0x4184, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView .cxx_destruct]', symObjAddr: 0x158C, symBinAddr: 0x563C, symSize: 0x34 }
-  - { offset: 0x41B6, size: 0x8, addend: 0x0, symName: '-[PGHeaderView initWithFrame:]', symObjAddr: 0x15C0, symBinAddr: 0x5670, symSize: 0x774 }
-  - { offset: 0x41FD, size: 0x8, addend: 0x0, symName: _PGNeonTitle, symObjAddr: 0x1D34, symBinAddr: 0x5DE4, symSize: 0x44 }
-  - { offset: 0x4216, size: 0x8, addend: 0x0, symName: _PGNeonFaint, symObjAddr: 0x1D78, symBinAddr: 0x5E28, symSize: 0x40 }
-  - { offset: 0x422F, size: 0x8, addend: 0x0, symName: '-[PGHeaderView layoutSubviews]', symObjAddr: 0x1DB8, symBinAddr: 0x5E68, symSize: 0x2D4 }
-  - { offset: 0x428D, size: 0x8, addend: 0x0, symName: '-[PGHeaderView glowLayer]', symObjAddr: 0x208C, symBinAddr: 0x613C, symSize: 0x24 }
-  - { offset: 0x42C3, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setGlowLayer:]', symObjAddr: 0x20B0, symBinAddr: 0x6160, symSize: 0x3C }
-  - { offset: 0x4301, size: 0x8, addend: 0x0, symName: '-[PGHeaderView iconView]', symObjAddr: 0x20EC, symBinAddr: 0x619C, symSize: 0x24 }
-  - { offset: 0x4337, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setIconView:]', symObjAddr: 0x2110, symBinAddr: 0x61C0, symSize: 0x3C }
-  - { offset: 0x4375, size: 0x8, addend: 0x0, symName: '-[PGHeaderView titleLabel]', symObjAddr: 0x214C, symBinAddr: 0x61FC, symSize: 0x24 }
-  - { offset: 0x43AB, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setTitleLabel:]', symObjAddr: 0x2170, symBinAddr: 0x6220, symSize: 0x3C }
-  - { offset: 0x43E9, size: 0x8, addend: 0x0, symName: '-[PGHeaderView subtitleLabel]', symObjAddr: 0x21AC, symBinAddr: 0x625C, symSize: 0x24 }
-  - { offset: 0x441F, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setSubtitleLabel:]', symObjAddr: 0x21D0, symBinAddr: 0x6280, symSize: 0x3C }
-  - { offset: 0x445D, size: 0x8, addend: 0x0, symName: '-[PGHeaderView .cxx_destruct]', symObjAddr: 0x220C, symBinAddr: 0x62BC, symSize: 0x88 }
-  - { offset: 0x448F, size: 0x8, addend: 0x0, symName: '+[PerfectGrabberSettingsController load]', symObjAddr: 0x2294, symBinAddr: 0x6344, symSize: 0x2C }
-  - { offset: 0x44C2, size: 0x8, addend: 0x0, symName: _PGHandleSettingsException, symObjAddr: 0x22C0, symBinAddr: 0x6370, symSize: 0x12C }
-  - { offset: 0x44E8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController boldGroupNamed:]', symObjAddr: 0x23EC, symBinAddr: 0x649C, symSize: 0xEC }
-  - { offset: 0x453D, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController preferenceNamed:key:defaultValue:cell:]', symObjAddr: 0x24D8, symBinAddr: 0x6588, symSize: 0x188 }
-  - { offset: 0x45BF, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController buttonNamed:action:]', symObjAddr: 0x2660, symBinAddr: 0x6710, symSize: 0xD0 }
-  - { offset: 0x4623, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController viewDidLoad]', symObjAddr: 0x2730, symBinAddr: 0x67E0, symSize: 0x224 }
-  - { offset: 0x46AD, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController viewWillAppear:]', symObjAddr: 0x2B84, symBinAddr: 0x6C34, symSize: 0x240 }
-  - { offset: 0x4747, size: 0x8, addend: 0x0, symName: '___51-[PerfectGrabberSettingsController viewWillAppear:]_block_invoke', symObjAddr: 0x2DC4, symBinAddr: 0x6E74, symSize: 0x17C }
-  - { offset: 0x47A4, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s, symObjAddr: 0x2F40, symBinAddr: 0x6FF0, symSize: 0x38 }
-  - { offset: 0x47C8, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s, symObjAddr: 0x2F78, symBinAddr: 0x7028, symSize: 0x2C }
-  - { offset: 0x47E4, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgHeaderView]', symObjAddr: 0x2FA4, symBinAddr: 0x7054, symSize: 0x4F0 }
-  - { offset: 0x48C4, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgApplyTheme]', symObjAddr: 0x3494, symBinAddr: 0x7544, symSize: 0x4E0 }
-  - { offset: 0x4926, size: 0x8, addend: 0x0, symName: _PGNeonBackground, symObjAddr: 0x3974, symBinAddr: 0x7A24, symSize: 0x40 }
-  - { offset: 0x493F, size: 0x8, addend: 0x0, symName: _PGNeonAccent, symObjAddr: 0x39B4, symBinAddr: 0x7A64, symSize: 0x3C }
-  - { offset: 0x4958, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgSyncHeaderWidth]', symObjAddr: 0x39F0, symBinAddr: 0x7AA0, symSize: 0x2D8 }
-  - { offset: 0x49C9, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController viewDidLayoutSubviews]', symObjAddr: 0x3CC8, symBinAddr: 0x7D78, symSize: 0x54 }
-  - { offset: 0x49FC, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgThemeSlider:]', symObjAddr: 0x3D1C, symBinAddr: 0x7DCC, symSize: 0x210 }
-  - { offset: 0x4A4D, size: 0x8, addend: 0x0, symName: _PGNeonThumbImage, symObjAddr: 0x3F2C, symBinAddr: 0x7FDC, symSize: 0x14C }
-  - { offset: 0x4AA4, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgStyleSwitchesInView:]', symObjAddr: 0x4078, symBinAddr: 0x8128, symSize: 0x260 }
-  - { offset: 0x4B1D, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgWireButtonActions]', symObjAddr: 0x42D8, symBinAddr: 0x8388, symSize: 0x330 }
-  - { offset: 0x4BA6, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgRefreshDynamicTitles]', symObjAddr: 0x4608, symBinAddr: 0x86B8, symSize: 0x6B0 }
-  - { offset: 0x4C65, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgReloadSpecifiers]', symObjAddr: 0x4CB8, symBinAddr: 0x8D68, symSize: 0x54C }
-  - { offset: 0x4D21, size: 0x8, addend: 0x0, symName: '___54-[PerfectGrabberSettingsController pgReloadSpecifiers]_block_invoke', symObjAddr: 0x5204, symBinAddr: 0x92B4, symSize: 0x17C }
-  - { offset: 0x4D7E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgBuildSpecifiers]', symObjAddr: 0x5380, symBinAddr: 0x9430, symSize: 0x1028 }
-  - { offset: 0x4E15, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController sliderSpecifierWithTitle:key:default:min:max:]', symObjAddr: 0x63A8, symBinAddr: 0xA458, symSize: 0x168 }
-  - { offset: 0x4EA6, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundButtonTitle]', symObjAddr: 0x6510, symBinAddr: 0xA5C0, symSize: 0x1C }
-  - { offset: 0x4EDD, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundValueText]', symObjAddr: 0x652C, symBinAddr: 0xA5DC, symSize: 0x1A4 }
-  - { offset: 0x4F3B, size: 0x8, addend: 0x0, symName: _PGReadValue, symObjAddr: 0x66D0, symBinAddr: 0xA780, symSize: 0xD0 }
-  - { offset: 0x4FA1, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cornerStyleButtonTitle]', symObjAddr: 0x67A0, symBinAddr: 0xA850, symSize: 0x1C }
-  - { offset: 0x4FD8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cornerStyleValueText]', symObjAddr: 0x67BC, symBinAddr: 0xA86C, symSize: 0xA8 }
-  - { offset: 0x501E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cycleCornerStyle]', symObjAddr: 0x6864, symBinAddr: 0xA914, symSize: 0xE8 }
-  - { offset: 0x5060, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundModeButtonTitle]', symObjAddr: 0x6A94, symBinAddr: 0xAB44, symSize: 0x1C }
-  - { offset: 0x5097, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundModeValueText]', symObjAddr: 0x6AB0, symBinAddr: 0xAB60, symSize: 0xD0 }
-  - { offset: 0x50DD, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressColorButtonTitle]', symObjAddr: 0x6B80, symBinAddr: 0xAC30, symSize: 0x1C }
-  - { offset: 0x5114, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressColorValueText]', symObjAddr: 0x6B9C, symBinAddr: 0xAC4C, symSize: 0x1A4 }
-  - { offset: 0x515A, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cycleBackgroundMode]', symObjAddr: 0x6D40, symBinAddr: 0xADF0, symSize: 0xF8 }
-  - { offset: 0x51AB, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressStyleButtonTitle]', symObjAddr: 0x6E38, symBinAddr: 0xAEE8, symSize: 0x1C }
-  - { offset: 0x51E2, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressStyleValueText]', symObjAddr: 0x6E54, symBinAddr: 0xAF04, symSize: 0x108 }
-  - { offset: 0x5228, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cycleProgressStyle]', symObjAddr: 0x6F5C, symBinAddr: 0xB00C, symSize: 0xF8 }
-  - { offset: 0x5279, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController readPreferenceValue:]', symObjAddr: 0x7054, symBinAddr: 0xB104, symSize: 0xDC }
-  - { offset: 0x52CE, size: 0x8, addend: 0x0, symName: _PGSliderReadValue, symObjAddr: 0x7130, symBinAddr: 0xB1E0, symSize: 0x15C }
-  - { offset: 0x5316, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController setPreferenceValue:specifier:]', symObjAddr: 0x728C, symBinAddr: 0xB33C, symSize: 0xDC }
-  - { offset: 0x5376, size: 0x8, addend: 0x0, symName: _PGSliderStoredValue, symObjAddr: 0x7368, symBinAddr: 0xB418, symSize: 0x104 }
-  - { offset: 0x53AF, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController tableView:willDisplayCell:forRowAtIndexPath:]', symObjAddr: 0x746C, symBinAddr: 0xB51C, symSize: 0x7F4 }
-  - { offset: 0x5454, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgDecorateButtonCell:value:]', symObjAddr: 0x7C60, symBinAddr: 0xBD10, symSize: 0x664 }
-  - { offset: 0x5570, size: 0x8, addend: 0x0, symName: _CGSizeMake, symObjAddr: 0x82C4, symBinAddr: 0xC374, symSize: 0x2C }
-  - { offset: 0x55B8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgStyleGroupCell:]', symObjAddr: 0x82F0, symBinAddr: 0xC3A0, symSize: 0x7AC }
-  - { offset: 0x56AF, size: 0x8, addend: 0x0, symName: _PGNeonSection, symObjAddr: 0x8A9C, symBinAddr: 0xCB4C, symSize: 0x3C }
-  - { offset: 0x56C8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgFindSliderInView:]', symObjAddr: 0x8AD8, symBinAddr: 0xCB88, symSize: 0x2FC }
-  - { offset: 0x573D, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgFindNumericLabelInView:excluding:]', symObjAddr: 0x8DD4, symBinAddr: 0xCE84, symSize: 0x930 }
-  - { offset: 0x5844, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgUpdateSliderValueLabel:]', symObjAddr: 0x9704, symBinAddr: 0xD7B4, symSize: 0x1F4 }
-  - { offset: 0x58A4, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgConfigureSlider:specifier:]', symObjAddr: 0x98F8, symBinAddr: 0xD9A8, symSize: 0x3FC }
-  - { offset: 0x5933, size: 0x8, addend: 0x0, symName: _PGSliderSnapStep, symObjAddr: 0x9CF4, symBinAddr: 0xDDA4, symSize: 0x1B8 }
-  - { offset: 0x595D, size: 0x8, addend: 0x0, symName: _PGSliderSnappedValue, symObjAddr: 0x9EAC, symBinAddr: 0xDF5C, symSize: 0x2CC }
-  - { offset: 0x5A97, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgSliderTouchDown:]', symObjAddr: 0xA178, symBinAddr: 0xE228, symSize: 0xCC }
-  - { offset: 0x5AE8, size: 0x8, addend: 0x0, symName: _PGSliderStepIndex, symObjAddr: 0xA244, symBinAddr: 0xE2F4, symSize: 0xEC }
-  - { offset: 0x5B30, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgSliderChanged:]', symObjAddr: 0xA330, symBinAddr: 0xE3E0, symSize: 0x2DC }
-  - { offset: 0x5BDE, size: 0x8, addend: 0x0, symName: _PGSliderUsesPercentUnits, symObjAddr: 0xA60C, symBinAddr: 0xE6BC, symSize: 0xEC }
-  - { offset: 0x5C06, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgDecorateSliderCell:specifier:]', symObjAddr: 0xA6F8, symBinAddr: 0xE7A8, symSize: 0x4F8 }
-  - { offset: 0x5CD1, size: 0x8, addend: 0x0, symName: '___67-[PerfectGrabberSettingsController pgDecorateSliderCell:specifier:]_block_invoke', symObjAddr: 0xABF0, symBinAddr: 0xECA0, symSize: 0xF68 }
-  - { offset: 0x5EB4, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40w, symObjAddr: 0xBB58, symBinAddr: 0xFC08, symSize: 0x54 }
-  - { offset: 0x5ED8, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40w, symObjAddr: 0xBBAC, symBinAddr: 0xFC5C, symSize: 0x3C }
-  - { offset: 0x5EF4, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorForHex:fallback:]', symObjAddr: 0xBBE8, symBinAddr: 0xFC98, symSize: 0x2A4 }
-  - { offset: 0x5F87, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController hexForColor:]', symObjAddr: 0xBE8C, symBinAddr: 0xFF3C, symSize: 0x128 }
-  - { offset: 0x6009, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController showColorPickerForKey:fallback:]', symObjAddr: 0xBFB4, symBinAddr: 0x10064, symSize: 0x190 }
-  - { offset: 0x60A5, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController chooseBackgroundColor]', symObjAddr: 0xC144, symBinAddr: 0x101F4, symSize: 0xC4 }
-  - { offset: 0x60E7, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController chooseProgressColor]', symObjAddr: 0xC208, symBinAddr: 0x102B8, symSize: 0xCC }
-  - { offset: 0x6129, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController storeSelectedColor:]', symObjAddr: 0xC2D4, symBinAddr: 0x10384, symSize: 0x10C }
-  - { offset: 0x616B, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorPickerViewController:didSelectColor:continuously:]', symObjAddr: 0xC3E0, symBinAddr: 0x10490, symSize: 0x90 }
-  - { offset: 0x61CB, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorPickerViewControllerDidSelectColor:]', symObjAddr: 0xC470, symBinAddr: 0x10520, symSize: 0x8C }
-  - { offset: 0x620D, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorPickerViewControllerDidFinish:]', symObjAddr: 0xC4FC, symBinAddr: 0x105AC, symSize: 0xB0 }
-  - { offset: 0x624F, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController onResetSettings]', symObjAddr: 0xC5AC, symBinAddr: 0x1065C, symSize: 0x2C4 }
-  - { offset: 0x62B2, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController jailbreakRoot]', symObjAddr: 0xC870, symBinAddr: 0x10920, symSize: 0x14C }
-  - { offset: 0x6307, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController onRespring]', symObjAddr: 0xC9BC, symBinAddr: 0x10A6C, symSize: 0x3D4 }
-  - { offset: 0x63C8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController activeColorKey]', symObjAddr: 0xCD90, symBinAddr: 0x10E40, symSize: 0x24 }
-  - { offset: 0x63FF, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController setActiveColorKey:]', symObjAddr: 0xCDB4, symBinAddr: 0x10E64, symSize: 0x3C }
-  - { offset: 0x643E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController .cxx_destruct]', symObjAddr: 0xCDF0, symBinAddr: 0x10EA0, symSize: 0x58 }
-  - { offset: 0x6471, size: 0x8, addend: 0x0, symName: ___PGNeonThumbImage_block_invoke, symObjAddr: 0xCE48, symBinAddr: 0x10EF8, symSize: 0x4F0 }
-  - { offset: 0x654C, size: 0x8, addend: 0x0, symName: _PGPostChanged, symObjAddr: 0xD338, symBinAddr: 0x113E8, symSize: 0x2C }
-  - { offset: 0x6562, size: 0x8, addend: 0x0, symName: ___PGWriteValue_block_invoke, symObjAddr: 0xD364, symBinAddr: 0x11414, symSize: 0x3C }
-  - { offset: 0x7DE5, size: 0x8, addend: 0x0, symName: '-[PGSliderCell initWithStyle:reuseIdentifier:specifier:]', symObjAddr: 0x0, symBinAddr: 0x11450, symSize: 0x1C4 }
-  - { offset: 0xA2E8, size: 0x8, addend: 0x0, symName: '-[PGSliderCell initWithStyle:reuseIdentifier:specifier:]', symObjAddr: 0x0, symBinAddr: 0x11450, symSize: 0x1C4 }
-  - { offset: 0xA390, size: 0x8, addend: 0x0, symName: '-[PGSliderCell refreshCellContentsWithSpecifier:]', symObjAddr: 0x1C4, symBinAddr: 0x11614, symSize: 0x518 }
-  - { offset: 0xA49C, size: 0x8, addend: 0x0, symName: '-[PGSliderCell pgPrepareAppearance]', symObjAddr: 0x6DC, symBinAddr: 0x11B2C, symSize: 0x2B4 }
-  - { offset: 0xA4DC, size: 0x8, addend: 0x0, symName: '___35-[PGSliderCell pgPrepareAppearance]_block_invoke', symObjAddr: 0x990, symBinAddr: 0x11DE0, symSize: 0x48 }
-  - { offset: 0xA523, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32w, symObjAddr: 0x9D8, symBinAddr: 0x11E28, symSize: 0x34 }
-  - { offset: 0xA547, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32w, symObjAddr: 0xA0C, symBinAddr: 0x11E5C, symSize: 0x28 }
-  - { offset: 0xA563, size: 0x8, addend: 0x0, symName: '-[PGSliderCell commitValue:]', symObjAddr: 0xA34, symBinAddr: 0x11E84, symSize: 0xFC }
-  - { offset: 0xA5B7, size: 0x8, addend: 0x0, symName: '-[PGSliderCell layoutSubviews]', symObjAddr: 0xB30, symBinAddr: 0x11F80, symSize: 0x1DC }
-  - { offset: 0xA66E, size: 0x8, addend: 0x0, symName: _CGRectMake, symObjAddr: 0xD0C, symBinAddr: 0x1215C, symSize: 0x4C }
-  - { offset: 0xA6D4, size: 0x8, addend: 0x0, symName: '-[PGSliderCell .cxx_destruct]', symObjAddr: 0xD58, symBinAddr: 0x121A8, symSize: 0x38 }
-  - { offset: 0xA86C, size: 0x8, addend: 0x0, symName: _PGSliderPrepareHaptic, symObjAddr: 0x0, symBinAddr: 0x121E0, symSize: 0x60 }
-  - { offset: 0xA879, size: 0x8, addend: 0x0, symName: _PGSliderSharedHapticGenerator, symObjAddr: 0x60, symBinAddr: 0x12240, symSize: 0x74 }
-  - { offset: 0xA89E, size: 0x8, addend: 0x0, symName: _PGSliderSharedHapticGenerator.generator, symObjAddr: 0x11ED0, symBinAddr: 0x22970, symSize: 0x0 }
-  - { offset: 0xA8B3, size: 0x8, addend: 0x0, symName: _PGSliderSharedHapticGenerator.once, symObjAddr: 0x11ED8, symBinAddr: 0x22978, symSize: 0x0 }
-  - { offset: 0xA959, size: 0x8, addend: 0x0, symName: _PGSliderPlayTickSound, symObjAddr: 0x158, symBinAddr: 0x12338, symSize: 0x60 }
-  - { offset: 0xA97A, size: 0x8, addend: 0x0, symName: _PGSliderPlayTickSound.lastPlayedAt, symObjAddr: 0x11EE0, symBinAddr: 0x22980, symSize: 0x0 }
-  - { offset: 0xD628, size: 0x8, addend: 0x0, symName: _PGSliderPrepareHaptic, symObjAddr: 0x0, symBinAddr: 0x121E0, symSize: 0x60 }
-  - { offset: 0xD6CD, size: 0x8, addend: 0x0, symName: _PGSliderImpactHaptic, symObjAddr: 0xD4, symBinAddr: 0x122B4, symSize: 0x84 }
-  - { offset: 0xD6F1, size: 0x8, addend: 0x0, symName: '-[PGSliderBar initWithFrame:]', symObjAddr: 0x1B8, symBinAddr: 0x12398, symSize: 0x164 }
-  - { offset: 0xD735, size: 0x8, addend: 0x0, symName: '-[PGSliderBar buildSubviews]', symObjAddr: 0x31C, symBinAddr: 0x124FC, symSize: 0x738 }
-  - { offset: 0xD767, size: 0x8, addend: 0x0, symName: _PGSliderTrackImage, symObjAddr: 0xA54, symBinAddr: 0x12C34, symSize: 0x190 }
-  - { offset: 0xD7B9, size: 0x8, addend: 0x0, symName: _PGSliderThumbImage, symObjAddr: 0xBE4, symBinAddr: 0x12DC4, symSize: 0x148 }
-  - { offset: 0xD819, size: 0x8, addend: 0x0, symName: '-[PGSliderBar applyStyle]', symObjAddr: 0xD2C, symBinAddr: 0x12F0C, symSize: 0xB00 }
-  - { offset: 0xD8EA, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setContentScale:]', symObjAddr: 0x182C, symBinAddr: 0x13A0C, symSize: 0xD4 }
-  - { offset: 0xD97E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setDarkStyle:]', symObjAddr: 0x1900, symBinAddr: 0x13AE0, symSize: 0x4C }
-  - { offset: 0xD9BE, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setCompact:]', symObjAddr: 0x194C, symBinAddr: 0x13B2C, symSize: 0xD4 }
-  - { offset: 0xD9FE, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setMinimumValue:]', symObjAddr: 0x1A20, symBinAddr: 0x13C00, symSize: 0x1AC }
-  - { offset: 0xDA3E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setMaximumValue:]', symObjAddr: 0x1BCC, symBinAddr: 0x13DAC, symSize: 0x1AC }
-  - { offset: 0xDAC6, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setStepInterval:]', symObjAddr: 0x1D78, symBinAddr: 0x13F58, symSize: 0x1B8 }
-  - { offset: 0xDB5D, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepIndexForValue:]', symObjAddr: 0x1F30, symBinAddr: 0x14110, symSize: 0x9C }
-  - { offset: 0xDBA1, size: 0x8, addend: 0x0, symName: '-[PGSliderBar quantizedValue:]', symObjAddr: 0x1FCC, symBinAddr: 0x141AC, symSize: 0x368 }
-  - { offset: 0xDD36, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setShowsPercent:]', symObjAddr: 0x2334, symBinAddr: 0x14514, symSize: 0xB4 }
-  - { offset: 0xDD76, size: 0x8, addend: 0x0, symName: '-[PGSliderBar value]', symObjAddr: 0x23E8, symBinAddr: 0x145C8, symSize: 0x5C }
-  - { offset: 0xDDAC, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setValue:]', symObjAddr: 0x2444, symBinAddr: 0x14624, symSize: 0x40 }
-  - { offset: 0xDDEC, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setValue:animated:]', symObjAddr: 0x2484, symBinAddr: 0x14664, symSize: 0xB8 }
-  - { offset: 0xDE48, size: 0x8, addend: 0x0, symName: '-[PGSliderBar valueText]', symObjAddr: 0x253C, symBinAddr: 0x1471C, symSize: 0x10C }
-  - { offset: 0xDEAB, size: 0x8, addend: 0x0, symName: '-[PGSliderBar updateValueText]', symObjAddr: 0x2648, symBinAddr: 0x14828, symSize: 0x78 }
-  - { offset: 0xDEDE, size: 0x8, addend: 0x0, symName: '-[PGSliderBar sliderTouchDown:]', symObjAddr: 0x26C0, symBinAddr: 0x148A0, symSize: 0xE8 }
-  - { offset: 0xDF20, size: 0x8, addend: 0x0, symName: '-[PGSliderBar sliderTouchUp:]', symObjAddr: 0x27A8, symBinAddr: 0x14988, symSize: 0xA4 }
-  - { offset: 0xDF62, size: 0x8, addend: 0x0, symName: '-[PGSliderBar sliderChanged:]', symObjAddr: 0x284C, symBinAddr: 0x14A2C, symSize: 0x15C }
-  - { offset: 0xDFC2, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepBy:]', symObjAddr: 0x29A8, symBinAddr: 0x14B88, symSize: 0x164 }
-  - { offset: 0xE022, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepDown]', symObjAddr: 0x2B0C, symBinAddr: 0x14CEC, symSize: 0x34 }
-  - { offset: 0xE055, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepUp]', symObjAddr: 0x2B40, symBinAddr: 0x14D20, symSize: 0x34 }
-  - { offset: 0xE088, size: 0x8, addend: 0x0, symName: '-[PGSliderBar layoutSubviews]', symObjAddr: 0x2B74, symBinAddr: 0x14D54, symSize: 0x680 }
-  - { offset: 0xE1D4, size: 0x8, addend: 0x0, symName: _CGRectMake, symObjAddr: 0x31F4, symBinAddr: 0x153D4, symSize: 0x4C }
-  - { offset: 0xE23A, size: 0x8, addend: 0x0, symName: '-[PGSliderBar minimumValue]', symObjAddr: 0x3240, symBinAddr: 0x15420, symSize: 0x24 }
-  - { offset: 0xE270, size: 0x8, addend: 0x0, symName: '-[PGSliderBar maximumValue]', symObjAddr: 0x3264, symBinAddr: 0x15444, symSize: 0x24 }
-  - { offset: 0xE2A6, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepInterval]', symObjAddr: 0x3288, symBinAddr: 0x15468, symSize: 0x24 }
-  - { offset: 0xE2DC, size: 0x8, addend: 0x0, symName: '-[PGSliderBar showsPercent]', symObjAddr: 0x32AC, symBinAddr: 0x1548C, symSize: 0x2C }
-  - { offset: 0xE312, size: 0x8, addend: 0x0, symName: '-[PGSliderBar darkStyle]', symObjAddr: 0x32D8, symBinAddr: 0x154B8, symSize: 0x2C }
-  - { offset: 0xE348, size: 0x8, addend: 0x0, symName: '-[PGSliderBar contentScale]', symObjAddr: 0x3304, symBinAddr: 0x154E4, symSize: 0x24 }
-  - { offset: 0xE37E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar compact]', symObjAddr: 0x3328, symBinAddr: 0x15508, symSize: 0x2C }
-  - { offset: 0xE3B4, size: 0x8, addend: 0x0, symName: '-[PGSliderBar onValueChanged]', symObjAddr: 0x3354, symBinAddr: 0x15534, symSize: 0x24 }
-  - { offset: 0xE3EA, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setOnValueChanged:]', symObjAddr: 0x3378, symBinAddr: 0x15558, symSize: 0x3C }
-  - { offset: 0xE428, size: 0x8, addend: 0x0, symName: '-[PGSliderBar onEditingChanged]', symObjAddr: 0x33B4, symBinAddr: 0x15594, symSize: 0x24 }
-  - { offset: 0xE45E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setOnEditingChanged:]', symObjAddr: 0x33D8, symBinAddr: 0x155B8, symSize: 0x3C }
-  - { offset: 0xE49C, size: 0x8, addend: 0x0, symName: '-[PGSliderBar capsuleView]', symObjAddr: 0x3414, symBinAddr: 0x155F4, symSize: 0x24 }
-  - { offset: 0xE4D2, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setCapsuleView:]', symObjAddr: 0x3438, symBinAddr: 0x15618, symSize: 0x3C }
-  - { offset: 0xE510, size: 0x8, addend: 0x0, symName: '-[PGSliderBar minusButton]', symObjAddr: 0x3474, symBinAddr: 0x15654, symSize: 0x24 }
-  - { offset: 0xE546, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setMinusButton:]', symObjAddr: 0x3498, symBinAddr: 0x15678, symSize: 0x3C }
-  - { offset: 0xE584, size: 0x8, addend: 0x0, symName: '-[PGSliderBar plusButton]', symObjAddr: 0x34D4, symBinAddr: 0x156B4, symSize: 0x24 }
-  - { offset: 0xE5BA, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setPlusButton:]', symObjAddr: 0x34F8, symBinAddr: 0x156D8, symSize: 0x3C }
-  - { offset: 0xE5F8, size: 0x8, addend: 0x0, symName: '-[PGSliderBar slider]', symObjAddr: 0x3534, symBinAddr: 0x15714, symSize: 0x24 }
-  - { offset: 0xE62E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setSlider:]', symObjAddr: 0x3558, symBinAddr: 0x15738, symSize: 0x3C }
-  - { offset: 0xE66C, size: 0x8, addend: 0x0, symName: '-[PGSliderBar valueLabel]', symObjAddr: 0x3594, symBinAddr: 0x15774, symSize: 0x24 }
-  - { offset: 0xE6A2, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setValueLabel:]', symObjAddr: 0x35B8, symBinAddr: 0x15798, symSize: 0x3C }
-  - { offset: 0xE6E0, size: 0x8, addend: 0x0, symName: '-[PGSliderBar didBuild]', symObjAddr: 0x35F4, symBinAddr: 0x157D4, symSize: 0x2C }
-  - { offset: 0xE716, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setDidBuild:]', symObjAddr: 0x3620, symBinAddr: 0x15800, symSize: 0x30 }
-  - { offset: 0xE754, size: 0x8, addend: 0x0, symName: '-[PGSliderBar lastStepIndex]', symObjAddr: 0x3650, symBinAddr: 0x15830, symSize: 0x24 }
-  - { offset: 0xE78A, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setLastStepIndex:]', symObjAddr: 0x3674, symBinAddr: 0x15854, symSize: 0x2C }
-  - { offset: 0xE7C8, size: 0x8, addend: 0x0, symName: '-[PGSliderBar .cxx_destruct]', symObjAddr: 0x36A0, symBinAddr: 0x15880, symSize: 0xD0 }
-  - { offset: 0xE7FA, size: 0x8, addend: 0x0, symName: ___PGSliderSharedHapticGenerator_block_invoke, symObjAddr: 0x3770, symBinAddr: 0x15950, symSize: 0x54 }
-  - { offset: 0xE822, size: 0x8, addend: 0x0, symName: _CGSizeMake, symObjAddr: 0x37C4, symBinAddr: 0x159A4, symSize: 0x2C }
-  - { offset: 0xE86A, size: 0x8, addend: 0x0, symName: ___PGSliderTrackImage_block_invoke, symObjAddr: 0x37F0, symBinAddr: 0x159D0, symSize: 0xD8 }
-  - { offset: 0xE8C2, size: 0x8, addend: 0x0, symName: _UIEdgeInsetsMake, symObjAddr: 0x38C8, symBinAddr: 0x15AA8, symSize: 0x4C }
-  - { offset: 0xE922, size: 0x8, addend: 0x0, symName: ___PGSliderThumbImage_block_invoke, symObjAddr: 0x3914, symBinAddr: 0x15AF4, symSize: 0x22C }
+  - { offset: 0x4BC, size: 0x8, addend: 0x0, symName: _PGGroupBoldKey, symObjAddr: 0x11E48, symBinAddr: 0x201F0, symSize: 0x0 }
+  - { offset: 0x4CB, size: 0x8, addend: 0x0, symName: _PGAppendSettingsLog, symObjAddr: 0x29D4, symBinAddr: 0x6A84, symSize: 0x230 }
+  - { offset: 0x4EE, size: 0x8, addend: 0x0, symName: _PGAppendSettingsLog.path, symObjAddr: 0xEE20, symBinAddr: 0x1C110, symSize: 0x0 }
+  - { offset: 0x546, size: 0x8, addend: 0x0, symName: _PGSliderThemedKey, symObjAddr: 0x11E50, symBinAddr: 0x201F8, symSize: 0x0 }
+  - { offset: 0x54F, size: 0x8, addend: 0x0, symName: _PGWriteValue, symObjAddr: 0x7154, symBinAddr: 0xB204, symSize: 0x148 }
+  - { offset: 0x572, size: 0x8, addend: 0x0, symName: _PGWriteValue.lastPost, symObjAddr: 0x2B830, symBinAddr: 0x22A18, symSize: 0x0 }
+  - { offset: 0x588, size: 0x8, addend: 0x0, symName: _PGWriteValue.postScheduled, symObjAddr: 0x2B838, symBinAddr: 0x22A20, symSize: 0x0 }
+  - { offset: 0x5FD, size: 0x8, addend: 0x0, symName: _PGSliderCellKey, symObjAddr: 0x11E58, symBinAddr: 0x20200, symSize: 0x0 }
+  - { offset: 0x612, size: 0x8, addend: 0x0, symName: _PGSliderValueLabelKey, symObjAddr: 0x11E60, symBinAddr: 0x20208, symSize: 0x0 }
+  - { offset: 0x627, size: 0x8, addend: 0x0, symName: _PGSliderSpecifierKey, symObjAddr: 0x11E68, symBinAddr: 0x20210, symSize: 0x0 }
+  - { offset: 0x63C, size: 0x8, addend: 0x0, symName: _PGSliderStepKey, symObjAddr: 0x11E70, symBinAddr: 0x20218, symSize: 0x0 }
+  - { offset: 0x651, size: 0x8, addend: 0x0, symName: _PGSliderConfiguredKey, symObjAddr: 0x11E78, symBinAddr: 0x20220, symSize: 0x0 }
+  - { offset: 0x666, size: 0x8, addend: 0x0, symName: _PGSliderLastStepKey, symObjAddr: 0x11E80, symBinAddr: 0x20228, symSize: 0x0 }
+  - { offset: 0x3FB2, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView initWithFrame:]', symObjAddr: 0x0, symBinAddr: 0x40B0, symSize: 0x13C }
+  - { offset: 0x403E, size: 0x8, addend: 0x0, symName: _CGRectMake, symObjAddr: 0x142C, symBinAddr: 0x54DC, symSize: 0x4C }
+  - { offset: 0x40A4, size: 0x8, addend: 0x0, symName: _CGPointMake, symObjAddr: 0x1478, symBinAddr: 0x5528, symSize: 0x2C }
+  - { offset: 0x40EC, size: 0x8, addend: 0x0, symName: _PGNeonTrackCyan, symObjAddr: 0x14A4, symBinAddr: 0x5554, symSize: 0x3C }
+  - { offset: 0x4105, size: 0x8, addend: 0x0, symName: _PGNeonTrackBlue, symObjAddr: 0x14E0, symBinAddr: 0x5590, symSize: 0x3C }
+  - { offset: 0x411E, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView slider]', symObjAddr: 0x151C, symBinAddr: 0x55CC, symSize: 0x34 }
+  - { offset: 0x4154, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView setSlider:]', symObjAddr: 0x1550, symBinAddr: 0x5600, symSize: 0x3C }
+  - { offset: 0x4192, size: 0x8, addend: 0x0, symName: '-[PGNeonTrackView .cxx_destruct]', symObjAddr: 0x158C, symBinAddr: 0x563C, symSize: 0x34 }
+  - { offset: 0x41C4, size: 0x8, addend: 0x0, symName: '-[PGHeaderView initWithFrame:]', symObjAddr: 0x15C0, symBinAddr: 0x5670, symSize: 0x774 }
+  - { offset: 0x420B, size: 0x8, addend: 0x0, symName: _PGNeonTitle, symObjAddr: 0x1D34, symBinAddr: 0x5DE4, symSize: 0x44 }
+  - { offset: 0x4224, size: 0x8, addend: 0x0, symName: _PGNeonFaint, symObjAddr: 0x1D78, symBinAddr: 0x5E28, symSize: 0x40 }
+  - { offset: 0x423D, size: 0x8, addend: 0x0, symName: '-[PGHeaderView layoutSubviews]', symObjAddr: 0x1DB8, symBinAddr: 0x5E68, symSize: 0x2D4 }
+  - { offset: 0x429B, size: 0x8, addend: 0x0, symName: '-[PGHeaderView glowLayer]', symObjAddr: 0x208C, symBinAddr: 0x613C, symSize: 0x24 }
+  - { offset: 0x42D1, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setGlowLayer:]', symObjAddr: 0x20B0, symBinAddr: 0x6160, symSize: 0x3C }
+  - { offset: 0x430F, size: 0x8, addend: 0x0, symName: '-[PGHeaderView iconView]', symObjAddr: 0x20EC, symBinAddr: 0x619C, symSize: 0x24 }
+  - { offset: 0x4345, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setIconView:]', symObjAddr: 0x2110, symBinAddr: 0x61C0, symSize: 0x3C }
+  - { offset: 0x4383, size: 0x8, addend: 0x0, symName: '-[PGHeaderView titleLabel]', symObjAddr: 0x214C, symBinAddr: 0x61FC, symSize: 0x24 }
+  - { offset: 0x43B9, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setTitleLabel:]', symObjAddr: 0x2170, symBinAddr: 0x6220, symSize: 0x3C }
+  - { offset: 0x43F7, size: 0x8, addend: 0x0, symName: '-[PGHeaderView subtitleLabel]', symObjAddr: 0x21AC, symBinAddr: 0x625C, symSize: 0x24 }
+  - { offset: 0x442D, size: 0x8, addend: 0x0, symName: '-[PGHeaderView setSubtitleLabel:]', symObjAddr: 0x21D0, symBinAddr: 0x6280, symSize: 0x3C }
+  - { offset: 0x446B, size: 0x8, addend: 0x0, symName: '-[PGHeaderView .cxx_destruct]', symObjAddr: 0x220C, symBinAddr: 0x62BC, symSize: 0x88 }
+  - { offset: 0x449D, size: 0x8, addend: 0x0, symName: '+[PerfectGrabberSettingsController load]', symObjAddr: 0x2294, symBinAddr: 0x6344, symSize: 0x2C }
+  - { offset: 0x44D0, size: 0x8, addend: 0x0, symName: _PGHandleSettingsException, symObjAddr: 0x22C0, symBinAddr: 0x6370, symSize: 0x12C }
+  - { offset: 0x44F6, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController boldGroupNamed:]', symObjAddr: 0x23EC, symBinAddr: 0x649C, symSize: 0xEC }
+  - { offset: 0x454B, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController preferenceNamed:key:defaultValue:cell:]', symObjAddr: 0x24D8, symBinAddr: 0x6588, symSize: 0x188 }
+  - { offset: 0x45CD, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController buttonNamed:action:]', symObjAddr: 0x2660, symBinAddr: 0x6710, symSize: 0xD0 }
+  - { offset: 0x4631, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController viewDidLoad]', symObjAddr: 0x2730, symBinAddr: 0x67E0, symSize: 0x2A4 }
+  - { offset: 0x46BB, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController viewWillAppear:]', symObjAddr: 0x2C04, symBinAddr: 0x6CB4, symSize: 0x240 }
+  - { offset: 0x4755, size: 0x8, addend: 0x0, symName: '___51-[PerfectGrabberSettingsController viewWillAppear:]_block_invoke', symObjAddr: 0x2E44, symBinAddr: 0x6EF4, symSize: 0x17C }
+  - { offset: 0x47B2, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s, symObjAddr: 0x2FC0, symBinAddr: 0x7070, symSize: 0x38 }
+  - { offset: 0x47D6, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s, symObjAddr: 0x2FF8, symBinAddr: 0x70A8, symSize: 0x2C }
+  - { offset: 0x47F2, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController dealloc]', symObjAddr: 0x3024, symBinAddr: 0x70D4, symSize: 0x7C }
+  - { offset: 0x4825, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgApplicationDidBecomeActive:]', symObjAddr: 0x30A0, symBinAddr: 0x7150, symSize: 0x1DC }
+  - { offset: 0x487C, size: 0x8, addend: 0x0, symName: '___65-[PerfectGrabberSettingsController pgApplicationDidBecomeActive:]_block_invoke', symObjAddr: 0x327C, symBinAddr: 0x732C, symSize: 0x530 }
+  - { offset: 0x495E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgHeaderView]', symObjAddr: 0x37AC, symBinAddr: 0x785C, symSize: 0x4F0 }
+  - { offset: 0x4A3E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgApplyTheme]', symObjAddr: 0x3C9C, symBinAddr: 0x7D4C, symSize: 0x4E0 }
+  - { offset: 0x4AA0, size: 0x8, addend: 0x0, symName: _PGNeonBackground, symObjAddr: 0x417C, symBinAddr: 0x822C, symSize: 0x40 }
+  - { offset: 0x4AB9, size: 0x8, addend: 0x0, symName: _PGNeonAccent, symObjAddr: 0x41BC, symBinAddr: 0x826C, symSize: 0x3C }
+  - { offset: 0x4AD2, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgSyncHeaderWidth]', symObjAddr: 0x41F8, symBinAddr: 0x82A8, symSize: 0x2D8 }
+  - { offset: 0x4B43, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController viewDidLayoutSubviews]', symObjAddr: 0x44D0, symBinAddr: 0x8580, symSize: 0x54 }
+  - { offset: 0x4B76, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgThemeSlider:]', symObjAddr: 0x4524, symBinAddr: 0x85D4, symSize: 0x210 }
+  - { offset: 0x4BC7, size: 0x8, addend: 0x0, symName: _PGNeonThumbImage, symObjAddr: 0x4734, symBinAddr: 0x87E4, symSize: 0x14C }
+  - { offset: 0x4C1E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgStyleSwitchesInView:]', symObjAddr: 0x4880, symBinAddr: 0x8930, symSize: 0x260 }
+  - { offset: 0x4C97, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgWireButtonActions]', symObjAddr: 0x4AE0, symBinAddr: 0x8B90, symSize: 0x330 }
+  - { offset: 0x4D20, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgRefreshDynamicTitles]', symObjAddr: 0x4E10, symBinAddr: 0x8EC0, symSize: 0x6B0 }
+  - { offset: 0x4DDF, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgReloadSpecifiers]', symObjAddr: 0x54C0, symBinAddr: 0x9570, symSize: 0x54C }
+  - { offset: 0x4E9B, size: 0x8, addend: 0x0, symName: '___54-[PerfectGrabberSettingsController pgReloadSpecifiers]_block_invoke', symObjAddr: 0x5A0C, symBinAddr: 0x9ABC, symSize: 0x17C }
+  - { offset: 0x4EF8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgBuildSpecifiers]', symObjAddr: 0x5B88, symBinAddr: 0x9C38, symSize: 0x1028 }
+  - { offset: 0x4F8F, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController sliderSpecifierWithTitle:key:default:min:max:]', symObjAddr: 0x6BB0, symBinAddr: 0xAC60, symSize: 0x168 }
+  - { offset: 0x5020, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundButtonTitle]', symObjAddr: 0x6D18, symBinAddr: 0xADC8, symSize: 0x1C }
+  - { offset: 0x5057, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundValueText]', symObjAddr: 0x6D34, symBinAddr: 0xADE4, symSize: 0x1A4 }
+  - { offset: 0x50B5, size: 0x8, addend: 0x0, symName: _PGReadValue, symObjAddr: 0x6ED8, symBinAddr: 0xAF88, symSize: 0xD0 }
+  - { offset: 0x511B, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cornerStyleButtonTitle]', symObjAddr: 0x6FA8, symBinAddr: 0xB058, symSize: 0x1C }
+  - { offset: 0x5152, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cornerStyleValueText]', symObjAddr: 0x6FC4, symBinAddr: 0xB074, symSize: 0xA8 }
+  - { offset: 0x5198, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cycleCornerStyle]', symObjAddr: 0x706C, symBinAddr: 0xB11C, symSize: 0xE8 }
+  - { offset: 0x51DA, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundModeButtonTitle]', symObjAddr: 0x729C, symBinAddr: 0xB34C, symSize: 0x1C }
+  - { offset: 0x5211, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController backgroundModeValueText]', symObjAddr: 0x72B8, symBinAddr: 0xB368, symSize: 0xD0 }
+  - { offset: 0x5257, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressColorButtonTitle]', symObjAddr: 0x7388, symBinAddr: 0xB438, symSize: 0x1C }
+  - { offset: 0x528E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressColorValueText]', symObjAddr: 0x73A4, symBinAddr: 0xB454, symSize: 0x1A4 }
+  - { offset: 0x52D4, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cycleBackgroundMode]', symObjAddr: 0x7548, symBinAddr: 0xB5F8, symSize: 0xF8 }
+  - { offset: 0x5325, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressStyleButtonTitle]', symObjAddr: 0x7640, symBinAddr: 0xB6F0, symSize: 0x1C }
+  - { offset: 0x535C, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController progressStyleValueText]', symObjAddr: 0x765C, symBinAddr: 0xB70C, symSize: 0x108 }
+  - { offset: 0x53A2, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController cycleProgressStyle]', symObjAddr: 0x7764, symBinAddr: 0xB814, symSize: 0xF8 }
+  - { offset: 0x53F3, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController readPreferenceValue:]', symObjAddr: 0x785C, symBinAddr: 0xB90C, symSize: 0xDC }
+  - { offset: 0x5448, size: 0x8, addend: 0x0, symName: _PGSliderReadValue, symObjAddr: 0x7938, symBinAddr: 0xB9E8, symSize: 0x15C }
+  - { offset: 0x5490, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController setPreferenceValue:specifier:]', symObjAddr: 0x7A94, symBinAddr: 0xBB44, symSize: 0xDC }
+  - { offset: 0x54F0, size: 0x8, addend: 0x0, symName: _PGSliderStoredValue, symObjAddr: 0x7B70, symBinAddr: 0xBC20, symSize: 0x104 }
+  - { offset: 0x5529, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController tableView:willDisplayCell:forRowAtIndexPath:]', symObjAddr: 0x7C74, symBinAddr: 0xBD24, symSize: 0x7F4 }
+  - { offset: 0x55CE, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgDecorateButtonCell:value:]', symObjAddr: 0x8468, symBinAddr: 0xC518, symSize: 0x664 }
+  - { offset: 0x56EA, size: 0x8, addend: 0x0, symName: _CGSizeMake, symObjAddr: 0x8ACC, symBinAddr: 0xCB7C, symSize: 0x2C }
+  - { offset: 0x5732, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgStyleGroupCell:]', symObjAddr: 0x8AF8, symBinAddr: 0xCBA8, symSize: 0x7AC }
+  - { offset: 0x5829, size: 0x8, addend: 0x0, symName: _PGNeonSection, symObjAddr: 0x92A4, symBinAddr: 0xD354, symSize: 0x3C }
+  - { offset: 0x5842, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgFindSliderInView:]', symObjAddr: 0x92E0, symBinAddr: 0xD390, symSize: 0x2FC }
+  - { offset: 0x58B7, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgFindNumericLabelInView:excluding:]', symObjAddr: 0x95DC, symBinAddr: 0xD68C, symSize: 0x930 }
+  - { offset: 0x59BE, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgUpdateSliderValueLabel:]', symObjAddr: 0x9F0C, symBinAddr: 0xDFBC, symSize: 0x1F4 }
+  - { offset: 0x5A1E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgConfigureSlider:specifier:]', symObjAddr: 0xA100, symBinAddr: 0xE1B0, symSize: 0x3FC }
+  - { offset: 0x5AAD, size: 0x8, addend: 0x0, symName: _PGSliderSnapStep, symObjAddr: 0xA4FC, symBinAddr: 0xE5AC, symSize: 0x1B8 }
+  - { offset: 0x5AD7, size: 0x8, addend: 0x0, symName: _PGSliderSnappedValue, symObjAddr: 0xA6B4, symBinAddr: 0xE764, symSize: 0x2CC }
+  - { offset: 0x5C11, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgSliderTouchDown:]', symObjAddr: 0xA980, symBinAddr: 0xEA30, symSize: 0xCC }
+  - { offset: 0x5C62, size: 0x8, addend: 0x0, symName: _PGSliderStepIndex, symObjAddr: 0xAA4C, symBinAddr: 0xEAFC, symSize: 0xEC }
+  - { offset: 0x5CAA, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgSliderChanged:]', symObjAddr: 0xAB38, symBinAddr: 0xEBE8, symSize: 0x2DC }
+  - { offset: 0x5D58, size: 0x8, addend: 0x0, symName: _PGSliderUsesPercentUnits, symObjAddr: 0xAE14, symBinAddr: 0xEEC4, symSize: 0xEC }
+  - { offset: 0x5D80, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController pgDecorateSliderCell:specifier:]', symObjAddr: 0xAF00, symBinAddr: 0xEFB0, symSize: 0x4F8 }
+  - { offset: 0x5E4B, size: 0x8, addend: 0x0, symName: '___67-[PerfectGrabberSettingsController pgDecorateSliderCell:specifier:]_block_invoke', symObjAddr: 0xB3F8, symBinAddr: 0xF4A8, symSize: 0xF68 }
+  - { offset: 0x602E, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40w, symObjAddr: 0xC360, symBinAddr: 0x10410, symSize: 0x54 }
+  - { offset: 0x6052, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40w, symObjAddr: 0xC3B4, symBinAddr: 0x10464, symSize: 0x3C }
+  - { offset: 0x606E, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorForHex:fallback:]', symObjAddr: 0xC3F0, symBinAddr: 0x104A0, symSize: 0x2A4 }
+  - { offset: 0x6101, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController hexForColor:]', symObjAddr: 0xC694, symBinAddr: 0x10744, symSize: 0x128 }
+  - { offset: 0x6183, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController showColorPickerForKey:fallback:]', symObjAddr: 0xC7BC, symBinAddr: 0x1086C, symSize: 0x190 }
+  - { offset: 0x621F, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController chooseBackgroundColor]', symObjAddr: 0xC94C, symBinAddr: 0x109FC, symSize: 0xC4 }
+  - { offset: 0x6261, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController chooseProgressColor]', symObjAddr: 0xCA10, symBinAddr: 0x10AC0, symSize: 0xCC }
+  - { offset: 0x62A3, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController storeSelectedColor:]', symObjAddr: 0xCADC, symBinAddr: 0x10B8C, symSize: 0x10C }
+  - { offset: 0x62E5, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorPickerViewController:didSelectColor:continuously:]', symObjAddr: 0xCBE8, symBinAddr: 0x10C98, symSize: 0x90 }
+  - { offset: 0x6345, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorPickerViewControllerDidSelectColor:]', symObjAddr: 0xCC78, symBinAddr: 0x10D28, symSize: 0x8C }
+  - { offset: 0x6387, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController colorPickerViewControllerDidFinish:]', symObjAddr: 0xCD04, symBinAddr: 0x10DB4, symSize: 0xB0 }
+  - { offset: 0x63C9, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController onResetSettings]', symObjAddr: 0xCDB4, symBinAddr: 0x10E64, symSize: 0x2C4 }
+  - { offset: 0x642C, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController jailbreakRoot]', symObjAddr: 0xD078, symBinAddr: 0x11128, symSize: 0x14C }
+  - { offset: 0x6481, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController onRespring]', symObjAddr: 0xD1C4, symBinAddr: 0x11274, symSize: 0x3D4 }
+  - { offset: 0x6542, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController activeColorKey]', symObjAddr: 0xD598, symBinAddr: 0x11648, symSize: 0x24 }
+  - { offset: 0x6579, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController setActiveColorKey:]', symObjAddr: 0xD5BC, symBinAddr: 0x1166C, symSize: 0x3C }
+  - { offset: 0x65B8, size: 0x8, addend: 0x0, symName: '-[PerfectGrabberSettingsController .cxx_destruct]', symObjAddr: 0xD5F8, symBinAddr: 0x116A8, symSize: 0x58 }
+  - { offset: 0x65EB, size: 0x8, addend: 0x0, symName: ___PGNeonThumbImage_block_invoke, symObjAddr: 0xD650, symBinAddr: 0x11700, symSize: 0x4F0 }
+  - { offset: 0x66C6, size: 0x8, addend: 0x0, symName: _PGPostChanged, symObjAddr: 0xDB40, symBinAddr: 0x11BF0, symSize: 0x2C }
+  - { offset: 0x66DC, size: 0x8, addend: 0x0, symName: ___PGWriteValue_block_invoke, symObjAddr: 0xDB6C, symBinAddr: 0x11C1C, symSize: 0x3C }
+  - { offset: 0x8009, size: 0x8, addend: 0x0, symName: '-[PGSliderCell initWithStyle:reuseIdentifier:specifier:]', symObjAddr: 0x0, symBinAddr: 0x11C58, symSize: 0x1C4 }
+  - { offset: 0xA50C, size: 0x8, addend: 0x0, symName: '-[PGSliderCell initWithStyle:reuseIdentifier:specifier:]', symObjAddr: 0x0, symBinAddr: 0x11C58, symSize: 0x1C4 }
+  - { offset: 0xA5B4, size: 0x8, addend: 0x0, symName: '-[PGSliderCell refreshCellContentsWithSpecifier:]', symObjAddr: 0x1C4, symBinAddr: 0x11E1C, symSize: 0x518 }
+  - { offset: 0xA6C0, size: 0x8, addend: 0x0, symName: '-[PGSliderCell pgPrepareAppearance]', symObjAddr: 0x6DC, symBinAddr: 0x12334, symSize: 0x2B4 }
+  - { offset: 0xA700, size: 0x8, addend: 0x0, symName: '___35-[PGSliderCell pgPrepareAppearance]_block_invoke', symObjAddr: 0x990, symBinAddr: 0x125E8, symSize: 0x48 }
+  - { offset: 0xA747, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32w, symObjAddr: 0x9D8, symBinAddr: 0x12630, symSize: 0x34 }
+  - { offset: 0xA76B, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32w, symObjAddr: 0xA0C, symBinAddr: 0x12664, symSize: 0x28 }
+  - { offset: 0xA787, size: 0x8, addend: 0x0, symName: '-[PGSliderCell commitValue:]', symObjAddr: 0xA34, symBinAddr: 0x1268C, symSize: 0xFC }
+  - { offset: 0xA7DB, size: 0x8, addend: 0x0, symName: '-[PGSliderCell layoutSubviews]', symObjAddr: 0xB30, symBinAddr: 0x12788, symSize: 0x1DC }
+  - { offset: 0xA892, size: 0x8, addend: 0x0, symName: _CGRectMake, symObjAddr: 0xD0C, symBinAddr: 0x12964, symSize: 0x4C }
+  - { offset: 0xA8F8, size: 0x8, addend: 0x0, symName: '-[PGSliderCell .cxx_destruct]', symObjAddr: 0xD58, symBinAddr: 0x129B0, symSize: 0x38 }
+  - { offset: 0xAA90, size: 0x8, addend: 0x0, symName: _PGSliderPrepareHaptic, symObjAddr: 0x0, symBinAddr: 0x129E8, symSize: 0x60 }
+  - { offset: 0xAA9D, size: 0x8, addend: 0x0, symName: _PGSliderSharedHapticGenerator, symObjAddr: 0x60, symBinAddr: 0x12A48, symSize: 0x74 }
+  - { offset: 0xAAC2, size: 0x8, addend: 0x0, symName: _PGSliderSharedHapticGenerator.generator, symObjAddr: 0x11ED0, symBinAddr: 0x22A28, symSize: 0x0 }
+  - { offset: 0xAAD7, size: 0x8, addend: 0x0, symName: _PGSliderSharedHapticGenerator.once, symObjAddr: 0x11ED8, symBinAddr: 0x22A30, symSize: 0x0 }
+  - { offset: 0xAB7D, size: 0x8, addend: 0x0, symName: _PGSliderPlayTickSound, symObjAddr: 0x158, symBinAddr: 0x12B40, symSize: 0x60 }
+  - { offset: 0xAB9E, size: 0x8, addend: 0x0, symName: _PGSliderPlayTickSound.lastPlayedAt, symObjAddr: 0x11EE0, symBinAddr: 0x22A38, symSize: 0x0 }
+  - { offset: 0xD84C, size: 0x8, addend: 0x0, symName: _PGSliderPrepareHaptic, symObjAddr: 0x0, symBinAddr: 0x129E8, symSize: 0x60 }
+  - { offset: 0xD8F1, size: 0x8, addend: 0x0, symName: _PGSliderImpactHaptic, symObjAddr: 0xD4, symBinAddr: 0x12ABC, symSize: 0x84 }
+  - { offset: 0xD915, size: 0x8, addend: 0x0, symName: '-[PGSliderBar initWithFrame:]', symObjAddr: 0x1B8, symBinAddr: 0x12BA0, symSize: 0x164 }
+  - { offset: 0xD959, size: 0x8, addend: 0x0, symName: '-[PGSliderBar buildSubviews]', symObjAddr: 0x31C, symBinAddr: 0x12D04, symSize: 0x738 }
+  - { offset: 0xD98B, size: 0x8, addend: 0x0, symName: _PGSliderTrackImage, symObjAddr: 0xA54, symBinAddr: 0x1343C, symSize: 0x190 }
+  - { offset: 0xD9DD, size: 0x8, addend: 0x0, symName: _PGSliderThumbImage, symObjAddr: 0xBE4, symBinAddr: 0x135CC, symSize: 0x148 }
+  - { offset: 0xDA3D, size: 0x8, addend: 0x0, symName: '-[PGSliderBar applyStyle]', symObjAddr: 0xD2C, symBinAddr: 0x13714, symSize: 0xB00 }
+  - { offset: 0xDB0E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setContentScale:]', symObjAddr: 0x182C, symBinAddr: 0x14214, symSize: 0xD4 }
+  - { offset: 0xDBA2, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setDarkStyle:]', symObjAddr: 0x1900, symBinAddr: 0x142E8, symSize: 0x4C }
+  - { offset: 0xDBE2, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setCompact:]', symObjAddr: 0x194C, symBinAddr: 0x14334, symSize: 0xD4 }
+  - { offset: 0xDC22, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setMinimumValue:]', symObjAddr: 0x1A20, symBinAddr: 0x14408, symSize: 0x1AC }
+  - { offset: 0xDC62, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setMaximumValue:]', symObjAddr: 0x1BCC, symBinAddr: 0x145B4, symSize: 0x1AC }
+  - { offset: 0xDCEA, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setStepInterval:]', symObjAddr: 0x1D78, symBinAddr: 0x14760, symSize: 0x1B8 }
+  - { offset: 0xDD81, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepIndexForValue:]', symObjAddr: 0x1F30, symBinAddr: 0x14918, symSize: 0x9C }
+  - { offset: 0xDDC5, size: 0x8, addend: 0x0, symName: '-[PGSliderBar quantizedValue:]', symObjAddr: 0x1FCC, symBinAddr: 0x149B4, symSize: 0x368 }
+  - { offset: 0xDF5A, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setShowsPercent:]', symObjAddr: 0x2334, symBinAddr: 0x14D1C, symSize: 0xB4 }
+  - { offset: 0xDF9A, size: 0x8, addend: 0x0, symName: '-[PGSliderBar value]', symObjAddr: 0x23E8, symBinAddr: 0x14DD0, symSize: 0x5C }
+  - { offset: 0xDFD0, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setValue:]', symObjAddr: 0x2444, symBinAddr: 0x14E2C, symSize: 0x40 }
+  - { offset: 0xE010, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setValue:animated:]', symObjAddr: 0x2484, symBinAddr: 0x14E6C, symSize: 0xB8 }
+  - { offset: 0xE06C, size: 0x8, addend: 0x0, symName: '-[PGSliderBar valueText]', symObjAddr: 0x253C, symBinAddr: 0x14F24, symSize: 0x10C }
+  - { offset: 0xE0CF, size: 0x8, addend: 0x0, symName: '-[PGSliderBar updateValueText]', symObjAddr: 0x2648, symBinAddr: 0x15030, symSize: 0x78 }
+  - { offset: 0xE102, size: 0x8, addend: 0x0, symName: '-[PGSliderBar sliderTouchDown:]', symObjAddr: 0x26C0, symBinAddr: 0x150A8, symSize: 0xE8 }
+  - { offset: 0xE144, size: 0x8, addend: 0x0, symName: '-[PGSliderBar sliderTouchUp:]', symObjAddr: 0x27A8, symBinAddr: 0x15190, symSize: 0xA4 }
+  - { offset: 0xE186, size: 0x8, addend: 0x0, symName: '-[PGSliderBar sliderChanged:]', symObjAddr: 0x284C, symBinAddr: 0x15234, symSize: 0x15C }
+  - { offset: 0xE1E6, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepBy:]', symObjAddr: 0x29A8, symBinAddr: 0x15390, symSize: 0x164 }
+  - { offset: 0xE246, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepDown]', symObjAddr: 0x2B0C, symBinAddr: 0x154F4, symSize: 0x34 }
+  - { offset: 0xE279, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepUp]', symObjAddr: 0x2B40, symBinAddr: 0x15528, symSize: 0x34 }
+  - { offset: 0xE2AC, size: 0x8, addend: 0x0, symName: '-[PGSliderBar layoutSubviews]', symObjAddr: 0x2B74, symBinAddr: 0x1555C, symSize: 0x680 }
+  - { offset: 0xE3F8, size: 0x8, addend: 0x0, symName: _CGRectMake, symObjAddr: 0x31F4, symBinAddr: 0x15BDC, symSize: 0x4C }
+  - { offset: 0xE45E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar minimumValue]', symObjAddr: 0x3240, symBinAddr: 0x15C28, symSize: 0x24 }
+  - { offset: 0xE494, size: 0x8, addend: 0x0, symName: '-[PGSliderBar maximumValue]', symObjAddr: 0x3264, symBinAddr: 0x15C4C, symSize: 0x24 }
+  - { offset: 0xE4CA, size: 0x8, addend: 0x0, symName: '-[PGSliderBar stepInterval]', symObjAddr: 0x3288, symBinAddr: 0x15C70, symSize: 0x24 }
+  - { offset: 0xE500, size: 0x8, addend: 0x0, symName: '-[PGSliderBar showsPercent]', symObjAddr: 0x32AC, symBinAddr: 0x15C94, symSize: 0x2C }
+  - { offset: 0xE536, size: 0x8, addend: 0x0, symName: '-[PGSliderBar darkStyle]', symObjAddr: 0x32D8, symBinAddr: 0x15CC0, symSize: 0x2C }
+  - { offset: 0xE56C, size: 0x8, addend: 0x0, symName: '-[PGSliderBar contentScale]', symObjAddr: 0x3304, symBinAddr: 0x15CEC, symSize: 0x24 }
+  - { offset: 0xE5A2, size: 0x8, addend: 0x0, symName: '-[PGSliderBar compact]', symObjAddr: 0x3328, symBinAddr: 0x15D10, symSize: 0x2C }
+  - { offset: 0xE5D8, size: 0x8, addend: 0x0, symName: '-[PGSliderBar onValueChanged]', symObjAddr: 0x3354, symBinAddr: 0x15D3C, symSize: 0x24 }
+  - { offset: 0xE60E, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setOnValueChanged:]', symObjAddr: 0x3378, symBinAddr: 0x15D60, symSize: 0x3C }
+  - { offset: 0xE64C, size: 0x8, addend: 0x0, symName: '-[PGSliderBar onEditingChanged]', symObjAddr: 0x33B4, symBinAddr: 0x15D9C, symSize: 0x24 }
+  - { offset: 0xE682, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setOnEditingChanged:]', symObjAddr: 0x33D8, symBinAddr: 0x15DC0, symSize: 0x3C }
+  - { offset: 0xE6C0, size: 0x8, addend: 0x0, symName: '-[PGSliderBar capsuleView]', symObjAddr: 0x3414, symBinAddr: 0x15DFC, symSize: 0x24 }
+  - { offset: 0xE6F6, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setCapsuleView:]', symObjAddr: 0x3438, symBinAddr: 0x15E20, symSize: 0x3C }
+  - { offset: 0xE734, size: 0x8, addend: 0x0, symName: '-[PGSliderBar minusButton]', symObjAddr: 0x3474, symBinAddr: 0x15E5C, symSize: 0x24 }
+  - { offset: 0xE76A, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setMinusButton:]', symObjAddr: 0x3498, symBinAddr: 0x15E80, symSize: 0x3C }
+  - { offset: 0xE7A8, size: 0x8, addend: 0x0, symName: '-[PGSliderBar plusButton]', symObjAddr: 0x34D4, symBinAddr: 0x15EBC, symSize: 0x24 }
+  - { offset: 0xE7DE, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setPlusButton:]', symObjAddr: 0x34F8, symBinAddr: 0x15EE0, symSize: 0x3C }
+  - { offset: 0xE81C, size: 0x8, addend: 0x0, symName: '-[PGSliderBar slider]', symObjAddr: 0x3534, symBinAddr: 0x15F1C, symSize: 0x24 }
+  - { offset: 0xE852, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setSlider:]', symObjAddr: 0x3558, symBinAddr: 0x15F40, symSize: 0x3C }
+  - { offset: 0xE890, size: 0x8, addend: 0x0, symName: '-[PGSliderBar valueLabel]', symObjAddr: 0x3594, symBinAddr: 0x15F7C, symSize: 0x24 }
+  - { offset: 0xE8C6, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setValueLabel:]', symObjAddr: 0x35B8, symBinAddr: 0x15FA0, symSize: 0x3C }
+  - { offset: 0xE904, size: 0x8, addend: 0x0, symName: '-[PGSliderBar didBuild]', symObjAddr: 0x35F4, symBinAddr: 0x15FDC, symSize: 0x2C }
+  - { offset: 0xE93A, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setDidBuild:]', symObjAddr: 0x3620, symBinAddr: 0x16008, symSize: 0x30 }
+  - { offset: 0xE978, size: 0x8, addend: 0x0, symName: '-[PGSliderBar lastStepIndex]', symObjAddr: 0x3650, symBinAddr: 0x16038, symSize: 0x24 }
+  - { offset: 0xE9AE, size: 0x8, addend: 0x0, symName: '-[PGSliderBar setLastStepIndex:]', symObjAddr: 0x3674, symBinAddr: 0x1605C, symSize: 0x2C }
+  - { offset: 0xE9EC, size: 0x8, addend: 0x0, symName: '-[PGSliderBar .cxx_destruct]', symObjAddr: 0x36A0, symBinAddr: 0x16088, symSize: 0xD0 }
+  - { offset: 0xEA1E, size: 0x8, addend: 0x0, symName: ___PGSliderSharedHapticGenerator_block_invoke, symObjAddr: 0x3770, symBinAddr: 0x16158, symSize: 0x54 }
+  - { offset: 0xEA46, size: 0x8, addend: 0x0, symName: _CGSizeMake, symObjAddr: 0x37C4, symBinAddr: 0x161AC, symSize: 0x2C }
+  - { offset: 0xEA8E, size: 0x8, addend: 0x0, symName: ___PGSliderTrackImage_block_invoke, symObjAddr: 0x37F0, symBinAddr: 0x161D8, symSize: 0xD8 }
+  - { offset: 0xEAE6, size: 0x8, addend: 0x0, symName: _UIEdgeInsetsMake, symObjAddr: 0x38C8, symBinAddr: 0x162B0, symSize: 0x4C }
+  - { offset: 0xEB46, size: 0x8, addend: 0x0, symName: ___PGSliderThumbImage_block_invoke, symObjAddr: 0x3914, symBinAddr: 0x162FC, symSize: 0x22C }
 ...
