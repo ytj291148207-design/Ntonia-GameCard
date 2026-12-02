@@ -511,3 +511,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - 首句改为「在游戏横屏状态下即可呼出」。
 - 功能说明改为粗体标题 + 细体列表（4 条），不再整块加粗。
 - 版本条目仍为粗体。
+
+### 1.0 描述渲染方式修正
+
+- 实测 Sileo 读本地 control 的 `Description` 时不做 Debian 的 ` .` 空行转换，也不解析 `**`，导致点号字面显示、段落粘连。
+- 改为 `SileoDepiction` 指向单 tab 描绘（`depiction/depiction.json`），由 `DepictionMarkdownView` 负责换行与粗体；`Description` 退回纯文本单行作为加载失败时的兜底。
