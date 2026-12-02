@@ -462,3 +462,14 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **设置页顶栏未居中**：`pgHeaderView` 用 `self.view.bounds.width` 一次性算好 frame 塞进 `tableHeaderView`，首次布局 view 只有 320pt，表格撑到 430pt 后子视图不跟随（实测偏左 54pt）。新增 `PGHeaderView` 在 `layoutSubviews` 按自身 bounds 重新居中，并用 `viewDidLayoutSubviews + pgSyncHeaderWidth` 让页头宽度实时跟随。
 - **滑块拉满胶囊没填满**：`trackRectForBounds:` 返回整个 bounds，并不给把手让半径，而把手圆心两端各内缩 13pt。轨道两端改为按 `thumbRectForBounds:trackRect:value:`（最小/最大值）的把手圆心来画，填充末端 = 把手圆心 = 轨道末端。
 - 版本号统一到 `1.1-115`，页头版本改为从 bundle 读取。
+
+## 1.1-116（2026-12-02）
+
+- **删除「滑块音效」开关**：设置项与 Root.plist 同步移除，音效本身保留并常开（35ms 防连发）；重置默认的键列表同步清理。
+- **播放控制按键缩小**：竖屏 52→46pt、横屏 46→41pt，SF Symbol 24→21pt（仍 Semibold），按钮间距 34/36→31/33，比例重新对齐。
+- **设置项顺序调整**：滑块区之后先排「点按切换」类（圆角模式 / 卡片质感 / 进度条样式），颜色选择（卡片背景颜色 / 进度条颜色）排到最后。
+- **进度条新增三种样式**（设置页「进度条样式」循环切换，均沿用自定义进度条颜色）：
+  - 流体光带（默认，Metal 流体 + 流光 + 发光圆点）
+  - 极简细线（3pt 细轨、纯色填充、无把手无光晕）
+  - 霓虹灯管（9pt 粗轨、深→亮渐变 + 外发光、末端竖立灯条）
+- **修复左端圆头「被啃掉一块」**：把手/灯条圆心 clamp 到轨道左右圆角半径之内，并在进度 0→8% 之间 smoothstep 淡入；GPU 着色器与 CA 回退同步，起播瞬间不再有光斑压在圆头上。

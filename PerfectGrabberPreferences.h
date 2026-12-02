@@ -31,6 +31,8 @@ FOUNDATION_EXPORT NSString *const PGPreferencesChangedNotification;
 @property (nonatomic, readonly) BOOL edgeSnap;
 /// 进度条流体主色（键 ProgressColor，默认 #0D6BF2 深蓝）。
 @property (nonatomic, readonly) UIColor *progressColor;
+/// 进度条外观样式（键 ProgressStyle，0 流体光带 / 1 极简细线 / 2 霓虹灯管）。
+@property (nonatomic, readonly) NSInteger progressStyle;
 
 + (instancetype)sharedPreferences;
 + (UIColor *)colorFromHexString:(NSString *)value fallback:(UIColor *)fallback;

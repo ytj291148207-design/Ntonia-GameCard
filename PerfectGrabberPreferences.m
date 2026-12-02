@@ -23,6 +23,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
 @property (nonatomic, readwrite) NSInteger backgroundMode;
 @property (nonatomic, readwrite) BOOL edgeSnap;
 @property (nonatomic, readwrite) UIColor *progressColor;
+@property (nonatomic, readwrite) NSInteger progressStyle;
 @end
 
 @implementation PerfectGrabberPreferences
@@ -89,6 +90,7 @@ NSString *const PGPreferencesChangedNotification = @"com.netskao.perfectgrabber.
     self.progressColor = [PerfectGrabberPreferences colorFromHexString:
                           [self valueForKey:@"ProgressColor" fallback:@"#0D6BF2"]
                           fallback:[UIColor colorWithRed:0.05 green:0.42 blue:0.95 alpha:1.0]];
+    self.progressStyle = MAX(0, MIN(2, [[self valueForKey:@"ProgressStyle" fallback:@0] integerValue]));
 }
 
 @end

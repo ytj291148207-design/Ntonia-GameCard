@@ -37,22 +37,6 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>label</key>
-			<string>滑块音效</string>
-			<key>key</key>
-			<string>SliderSoundEnabled</string>
-			<key>defaults</key>
-			<string>com.netskao.perfectgrabber</string>
-			<key>default</key>
-			<true/>
-			<key>PostNotification</key>
-			<string>com.netskao.perfectgrabber.settingschanged</string>
-			<key>height</key>
-			<integer>38</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>label</key>
 			<string>卡片宽度</string>
@@ -247,6 +231,26 @@
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
+			<string>卡片质感</string>
+			<key>action</key>
+			<string>cycleBackgroundMode</string>
+			<key>height</key>
+			<integer>46</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>进度条样式</string>
+			<key>action</key>
+			<string>cycleProgressStyle</string>
+			<key>height</key>
+			<integer>46</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
 			<string>卡片背景颜色</string>
 			<key>action</key>
 			<string>chooseBackgroundColor</string>
@@ -260,16 +264,6 @@
 			<string>进度条颜色</string>
 			<key>action</key>
 			<string>chooseProgressColor</string>
-			<key>height</key>
-			<integer>46</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>卡片质感</string>
-			<key>action</key>
-			<string>cycleBackgroundMode</string>
 			<key>height</key>
 			<integer>46</integer>
 		</dict>

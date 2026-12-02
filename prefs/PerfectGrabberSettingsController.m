@@ -497,7 +497,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
     // 实际装的是 114 的情况。
     NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
-    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-115";
+    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-116";
     header.subtitleLabel.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", version];
     [header setNeedsLayout];
     return header;
@@ -626,6 +626,9 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         } else if ([name isEqualToString:@"cycleBackgroundMode"]) {
             title = [self backgroundModeButtonTitle];
             value = [self backgroundModeValueText];
+        } else if ([name isEqualToString:@"cycleProgressStyle"]) {
+            title = [self progressStyleButtonTitle];
+            value = [self progressStyleValueText];
         }
         if (title.length) {
             specifier.name = title;
@@ -671,7 +674,6 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
     [items addObject:[self preferenceNamed:@"启动插件" key:@"EnabledPerfectGrabber" defaultValue:@NO cell:PSSwitchCell]];
-    [items addObject:[self preferenceNamed:@"滑块音效" key:@"SliderSoundEnabled" defaultValue:@YES cell:PSSwitchCell]];
 
     NSArray<NSDictionary *> *sliderOptions = @[
         @{@"title":@"卡片宽度", @"key":@"CardWidth", @"value":@460.0, @"min":@240.0, @"max":@900.0},
@@ -689,10 +691,13 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
                                                     min:option[@"min"]
                                                     max:option[@"max"]]];
     }
+    // 滑块下面先放「点一下就换」的开关型设置（圆角模式 / 卡片质感 / 进度条样式），
+    // 颜色选择排在最后：它们要弹取色器，放在中间会把同类的切换项拆散。
     [items addObject:[self buttonNamed:[self cornerStyleButtonTitle] action:@selector(cycleCornerStyle)]];
+    [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
+    [items addObject:[self buttonNamed:[self progressStyleButtonTitle] action:@selector(cycleProgressStyle)]];
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
-    [items addObject:[self buttonNamed:[self backgroundModeButtonTitle] action:@selector(cycleBackgroundMode)]];
 
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
@@ -772,6 +777,27 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     NSInteger mode = [PGReadValue(@"BackgroundMode", @1) integerValue];
     NSInteger next = (mode + 1) % 3;
     PGWriteValue(@"BackgroundMode", @(next));
+    [self pgReloadSpecifiers];
+}
+
+/// 进度条样式：0 流体光带 / 1 极简细线 / 2 霓虹灯管。
+- (NSString *)progressStyleButtonTitle {
+    return @"进度条样式";
+}
+
+- (NSString *)progressStyleValueText {
+    NSInteger style = [PGReadValue(@"ProgressStyle", @0) integerValue];
+    switch (style) {
+        case 1: return @"极简细线";
+        case 2: return @"霓虹灯管";
+        default: return @"流体光带";
+    }
+}
+
+- (void)cycleProgressStyle {
+    NSInteger style = [PGReadValue(@"ProgressStyle", @0) integerValue];
+    NSInteger next = (style + 1) % 3;
+    PGWriteValue(@"ProgressStyle", @(next));
     [self pgReloadSpecifiers];
 }
 
@@ -1258,7 +1284,7 @@ static double PGSliderSnappedValue(UISlider *slider, double value) {
 }
 
 - (void)onResetSettings {
-    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback", @"SliderSoundEnabled",
+    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback",
                       @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
                       @"CardHeightScale",
                       @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",

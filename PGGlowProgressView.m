@@ -85,7 +85,8 @@ static NSString *const PGFluidShaderSource =
     "    float luma = dot(fill, float3(0.299f, 0.587f, 0.114f));\n"
     "    fill = clamp(mix(float3(luma), fill, 1.26f), 0.0f, 1.0f);\n"
     "    // Soft outer glow hugging the played section (no detached shadow).\n"
-    "    float halo = exp(-max(dist, 0.0f) * 2.6f) * fillMask * visible;\n"
+    "    float headFade = smoothstep(0.0f, 0.08f, progress);\n"
+    "    float halo = exp(-max(dist, 0.0f) * 2.6f) * fillMask * visible * headFade;\n"
     "    float3 color = float3(0.86f, 0.90f, 0.98f);\n"
     "    float alpha = trackMask * 0.16f;\n"
     "    color = mix(color, mix(deep, aqua, 0.75f) * 1.15f, clamp(halo * 0.62f, 0.0f, 1.0f));\n"
@@ -93,11 +94,10 @@ static NSString *const PGFluidShaderSource =
     "    color = mix(color, fill, fillMask * trackMask);\n"
     "    alpha = max(alpha, trackMask * fillMask);\n"
     "    // Head: white-hot core with a same-hue bloom clipped to the rail height.\n"
-    "    // Fade the head in over the first ~1-4% so it never sits on (and hides) the\n"
+    "    // Fade the head in over the first 0-8% so it never sits on (and hides) the\n"
     "    // left rounded cap right after playback starts.\n"
     "    float2 hq = p - float2(headX, trackY);\n"
     "    float hd = length(hq);\n"
-    "    float headFade = smoothstep(0.012f, 0.045f, progress);\n"
     "    float core = (1.0f - smoothstep(r * 0.45f, r * 1.15f, hd)) * visible * headFade;\n"
     "    float bloom = exp(-(hd * hd) / max(r * r * 3.4f, 0.001f)) * visible * headFade;\n"
     "    color = mix(color, float3(1.0f), clamp(core * 0.62f + bloom * 0.30f, 0.0f, 1.0f));\n"
@@ -249,6 +249,11 @@ typedef struct {
 
 #pragma mark - 进度条
 
+@interface PGGlowProgressView ()
+- (void)pgApplyFillAppearance;
+- (void)pgApplyStyle;
+@end
+
 @implementation PGGlowProgressView {
     CAGradientLayer *_trackLayer;
     CAGradientLayer *_fillLayer;
@@ -257,6 +262,7 @@ typedef struct {
     CAGradientLayer *_sparkLayer;
     CALayer *_sparkMask;
     CALayer *_thumbLayer;
+    CALayer *_neonCapLayer;
     CALayer *_trackContainer;
     CAMetalLayer *_fluidLayer;
     CADisplayLink *_displayLink;
@@ -267,6 +273,7 @@ typedef struct {
     BOOL _tracking;
     BOOL _usingFluid;
     float _progress;
+    PGProgressStyle _style;
 }
 
 /// 设置页里存的是 #RRGGBB / #AARRGGBB 字符串，这里自己解析，避免依赖单例缓存。
@@ -299,6 +306,15 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     if (![color getRed:&r green:&g blue:&b alpha:&a]) { r = 0.05; g = 0.42; b = 0.95; }
     return [UIColor colorWithRed:r + (1.0 - r) * amount green:g + (1.0 - g) * amount
                             blue:b + (1.0 - b) * amount alpha:1.0];
+}
+
+/// 把手/灯条的淡入曲线：0 → 8% 之间 smoothstep。
+/// 起播瞬间把手圆心正好在左端圆头上，直接显示会把圆头啃掉一块；
+/// 淡入之后进度 0 时看不到任何多余光斑，拉起来也不会越出轨道。
+static CGFloat PGProgressHeadFade(float progress) {
+    CGFloat t = (CGFloat)progress / 0.08;
+    t = MIN(1.0, MAX(0.0, t));
+    return t * t * (3.0 - 2.0 * t);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -383,6 +399,17 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     [_thumbLayer addSublayer:star];
     [self.layer addSublayer:_thumbLayer];
 
+    // 霓虹灯管的末端灯条：一根竖立的白色圆角线，靠自身 shadow 发光。
+    _neonCapLayer = [CALayer layer];
+    _neonCapLayer.backgroundColor = UIColor.whiteColor.CGColor;
+    _neonCapLayer.cornerRadius = 2.0;
+    _neonCapLayer.shadowColor = [UIColor colorWithWhite:1.0 alpha:1.0].CGColor;
+    _neonCapLayer.shadowRadius = 6.0;
+    _neonCapLayer.shadowOpacity = 0.95;
+    _neonCapLayer.shadowOffset = CGSizeZero;
+    _neonCapLayer.hidden = YES;
+    [self.layer addSublayer:_neonCapLayer];
+
     [self reloadFluidColorFromPreferences];
     [[PGFluidRenderer sharedRenderer] prepareInBackground];
     [self setProgress:0.0 animated:NO];
@@ -408,14 +435,73 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     // CA 回退版本的填充同样跟着走（GPU 未就绪/不可用时看的也是这个颜色）。
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor, (id)PGLightenColor(aqua, 0.42).CGColor];
-    _fillLayer.shadowColor = PGLightenColor(_fluidColor, 0.24).CGColor;
-    _fillLayer.shadowRadius = 5.0;
-    _fillLayer.shadowOpacity = 0.85;
-    _fillLayer.locations = @[@0.0, @0.62, @1.0];
+    [self pgApplyFillAppearance];
     [CATransaction commit];
     // 用户选的颜色优先，关掉自动变色动画，避免把自定义色洗掉。
     [_fillLayer removeAnimationForKey:@"pg.hueShift"];
+}
+
+/// 按当前样式把已播放段的配色/发光重新铺一遍。
+/// 三种样式都只换"长相"，主色始终是设置页选的进度条颜色。
+- (void)pgApplyFillAppearance {
+    UIColor *deep = PGScaleColor(_fluidColor, 0.78);
+    UIColor *aqua = PGLightenColor(_fluidColor, 0.30);
+    switch (_style) {
+        case PGProgressStyleHairline:
+            // 极简：一整条纯色，不要渐变也不要辉光。
+            _fillLayer.colors = @[(id)_fluidColor.CGColor, (id)_fluidColor.CGColor];
+            _fillLayer.locations = @[@0.0, @1.0];
+            _fillLayer.shadowColor = _fluidColor.CGColor;
+            _fillLayer.shadowRadius = 0.0;
+            _fillLayer.shadowOpacity = 0.0;
+            break;
+        case PGProgressStyleNeon:
+            // 霓虹：深→亮两档 + 较宽的灯管辉光。
+            _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor];
+            _fillLayer.locations = @[@0.0, @1.0];
+            _fillLayer.shadowColor = PGLightenColor(_fluidColor, 0.18).CGColor;
+            _fillLayer.shadowRadius = 7.0;
+            _fillLayer.shadowOpacity = 0.90;
+            break;
+        default:
+            _fillLayer.colors = @[(id)deep.CGColor, (id)aqua.CGColor,
+                                  (id)PGLightenColor(aqua, 0.42).CGColor];
+            _fillLayer.locations = @[@0.0, @0.62, @1.0];
+            _fillLayer.shadowColor = PGLightenColor(_fluidColor, 0.24).CGColor;
+            _fillLayer.shadowRadius = 5.0;
+            _fillLayer.shadowOpacity = 0.85;
+            break;
+    }
+    _fillLayer.startPoint = CGPointMake(0.0, 0.5);
+    _fillLayer.endPoint = CGPointMake(1.0, 0.5);
+}
+
+#pragma mark - 样式
+
+- (PGProgressStyle)style { return _style; }
+
+- (void)setStyle:(PGProgressStyle)style {
+    NSInteger value = MAX((NSInteger)PGProgressStyleFluid, MIN((NSInteger)PGProgressStyleNeon, (NSInteger)style));
+    if ((NSInteger)_style == value) return;
+    _style = (PGProgressStyle)value;
+    [self pgApplyStyle];
+}
+
+- (void)pgApplyStyle {
+    if (_style != PGProgressStyleFluid) {
+        // 让 GPU 图层彻底退场，改由 CA 图层绘制（否则 _usingFluid 会一直 return）。
+        if (_usingFluid) {
+            _usingFluid = NO;
+            [self pgStopDisplayLink];
+            [_fluidLayer removeFromSuperlayer];
+            _fluidLayer = nil;
+        }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _trackContainer.hidden = NO;
+        [CATransaction commit];
+    }
+    [self setNeedsLayout];
 }
 
 - (void)reloadFluidColorFromPreferences {
@@ -449,6 +535,7 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 
 - (void)pgActivateFluidIfReady {
     if (_usingFluid) return;
+    if (_style != PGProgressStyleFluid) return;
     if (!PGFluidRenderer.sharedRenderer.ready) return;
     _usingFluid = YES;
 
@@ -517,7 +604,9 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
         _sheenRunning = NO;
         return;
     }
-    if (PGFluidRenderer.sharedRenderer.ready) [self pgActivateFluidIfReady];
+    if (_style == PGProgressStyleFluid && PGFluidRenderer.sharedRenderer.ready) {
+        [self pgActivateFluidIfReady];
+    }
     // 卡片被回收过再呼出时，displayLink 早已停止；这里必须重新开起来。
     if (_usingFluid) [self pgStartDisplayLink];
     [self setNeedsLayout];
@@ -533,7 +622,9 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     CGFloat height = CGRectGetHeight(self.bounds);
     if (width <= 1.0 || height <= 1.0) return;
 
-    if (!_usingFluid && PGFluidRenderer.sharedRenderer.ready) [self pgActivateFluidIfReady];
+    if (_style == PGProgressStyleFluid && !_usingFluid && PGFluidRenderer.sharedRenderer.ready) {
+        [self pgActivateFluidIfReady];
+    }
     if (_fluidLayer) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -550,16 +641,48 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    CGFloat trackHeight = MIN(6.0, MAX(4.0, height * 0.34));
+    CGFloat trackHeight;
+    CGFloat glowPad;
+    switch (_style) {
+        case PGProgressStyleHairline:
+            trackHeight = 3.0;
+            glowPad = 4.0;
+            break;
+        case PGProgressStyleNeon:
+            trackHeight = MIN(9.0, MAX(6.0, height * 0.42));
+            glowPad = 9.0;
+            break;
+        default:
+            trackHeight = MIN(6.0, MAX(4.0, height * 0.34));
+            glowPad = 5.0;
+            break;
+    }
     CGFloat trackY = floor((height - trackHeight) * 0.5);
-    _trackContainer.frame = CGRectMake(0.0, trackY - 5.0, width, trackHeight + 10.0);
-    _trackContainer.cornerRadius = (trackHeight + 10.0) * 0.5;
-    _trackLayer.frame = CGRectMake(0.0, 5.0, width, trackHeight);
+    _trackContainer.frame = CGRectMake(0.0, trackY - glowPad, width, trackHeight + glowPad * 2.0);
+    _trackContainer.cornerRadius = 0.0;
+    _trackLayer.frame = CGRectMake(0.0, glowPad, width, trackHeight);
     _trackLayer.cornerRadius = trackHeight * 0.5;
+    if (_style == PGProgressStyleHairline) {
+        _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.13].CGColor,
+                               (id)[UIColor colorWithWhite:1.0 alpha:0.16].CGColor];
+    } else if (_style == PGProgressStyleNeon) {
+        _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.055].CGColor,
+                               (id)[UIColor colorWithWhite:1.0 alpha:0.085].CGColor];
+    } else {
+        _trackLayer.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.06].CGColor,
+                               (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor];
+    }
+
+    [self pgApplyFillAppearance];
 
     // 已播放段从起点整段上色，不再只画一小截尾巴。
     CGFloat filled = MAX(0.0, width * _progress);
-    _fillLayer.frame = CGRectMake(0.0, 5.0, filled, trackHeight);
+    CGFloat radius = trackHeight * 0.5;
+    CGFloat headFade = PGProgressHeadFade(_progress);
+    // 把手圆心夹在轨道左右圆角半径之内：进度再小也不会压在左端圆头上。
+    CGFloat headCenter = MIN(MAX(filled, radius), MAX(radius, width - radius));
+
+    _fillLayer.frame = CGRectMake(0.0, glowPad, filled, trackHeight);
     _fillLayer.cornerRadius = trackHeight * 0.5;
     _fillMask.frame = CGRectMake(0.0, 0.0, filled, trackHeight);
 
@@ -568,16 +691,35 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _sparkLayer.frame = CGRectZero;
     _sparkMask.frame = CGRectZero;
 
-    // 把手（四角星 + 暖色光晕）只在真正开始播放后才出现：起播瞬间它正好落在轨道
-    // 左端的圆头上，把进度条的起点盖掉一角（真机上表现为「左边被挡了一块」）。
-    BOOL showHead = _progress > 0.02f;
-    CGFloat headSize = 16.0;
-    CGFloat headX = MIN(MAX(0.0, filled - headSize * 0.5), MAX(0.0, width - headSize));
-    _thumbLayer.frame = CGRectMake(headX, (height - headSize) * 0.5, headSize, headSize);
-    _thumbLayer.shadowOpacity = showHead ? 0.9 : 0.0;
-    _thumbLayer.hidden = !showHead;
-    CAShapeLayer *star = (CAShapeLayer *)_thumbLayer.sublayers.firstObject;
-    star.frame = CGRectMake((headSize - 13.0) * 0.5, (headSize - 13.0) * 0.5, 13.0, 13.0);
+    // 末端把手：0 → 8% 淡入。起播瞬间它正好落在轨道左端的圆头上，
+    // 直接显示会把圆头盖掉一块（真机上表现为「进度条左边被啃掉」）。
+    if (_style == PGProgressStyleNeon) {
+        CGFloat capW = 4.0;
+        CGFloat capH = trackHeight + 12.0;
+        _neonCapLayer.frame = CGRectMake(headCenter - capW * 0.5, (height - capH) * 0.5, capW, capH);
+        _neonCapLayer.cornerRadius = capW * 0.5;
+        _neonCapLayer.opacity = (float)headFade;
+        _neonCapLayer.hidden = headFade <= 0.01;
+        _thumbLayer.hidden = YES;
+    } else if (_style == PGProgressStyleHairline) {
+        _neonCapLayer.hidden = YES;
+        _thumbLayer.hidden = YES;
+    } else {
+        CGFloat headSize = 16.0;
+        _thumbLayer.frame = CGRectMake(headCenter - headSize * 0.5, (height - headSize) * 0.5, headSize, headSize);
+        _thumbLayer.opacity = (float)headFade;
+        _thumbLayer.shadowOpacity = (float)(0.9 * headFade);
+        _thumbLayer.hidden = headFade <= 0.01;
+        CAShapeLayer *star = (CAShapeLayer *)_thumbLayer.sublayers.firstObject;
+        star.frame = CGRectMake((headSize - 13.0) * 0.5, (headSize - 13.0) * 0.5, 13.0, 13.0);
+        _neonCapLayer.hidden = YES;
+    }
+    // 起点那段辉光同样淡入，进度 0 时轨道左端不会多出一圈亮斑。
+    if (_style == PGProgressStyleHairline) {
+        _fillLayer.shadowOpacity = 0.0;
+    } else {
+        _fillLayer.shadowOpacity = (float)(_fillLayer.shadowOpacity * headFade);
+    }
 
     [CATransaction commit];
 
@@ -587,6 +729,12 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
 - (void)updateSheenAnimationWithWidth:(CGFloat)width sheenWidth:(CGFloat)sheenWidth {
     (void)sheenWidth;
     if (_usingFluid || width <= 1.0) return;
+    if (_style != PGProgressStyleFluid) {
+        _sparkLayer.hidden = YES;
+        _sparkLayer.frame = CGRectZero;
+        _sparkLayer.shadowOpacity = 0.0;
+        return;
+    }
     // CPU fallback keeps the same progress-locked comet rather than sweeping
     // an unrelated sparkle across the entire track.
     // 起播时这团高光是一段 30–52pt 宽的白光带，中心贴在 width*progress 上，

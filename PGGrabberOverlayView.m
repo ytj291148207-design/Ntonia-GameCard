@@ -473,7 +473,7 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     button.layer.cornerRadius = 0.0;
     button.layer.borderWidth = 0.0;
     if (@available(iOS 13.0, *)) {
-        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:24.0 weight:UIImageSymbolWeightSemibold];
+        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:21.0 weight:UIImageSymbolWeightSemibold];
         [button setPreferredSymbolConfiguration:configuration forImageInState:UIControlStateNormal];
     }
     button.accessibilityLabel = accessibility;
@@ -785,8 +785,9 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.dismissButton.layer.borderWidth = 0.5;
     self.dismissButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
     [self.controlDeck applyTextColor:textColor scale:PGClamp(self.cardScale, 0.65, 1.60)];
-    // 进度条流体颜色跟随设置页（ProgressColor）。
+    // 进度条颜色与样式跟随设置页（ProgressColor / ProgressStyle）。
     [self.progressSlider reloadFluidColorFromPreferences];
+    self.progressSlider.style = (PGProgressStyle)PerfectGrabberPreferences.sharedPreferences.progressStyle;
     if (self.quickPanel) {
         [self.quickPanel applyTextColor:textColor scale:PGClamp(self.cardScale, 0.75, 1.35)];
     }
@@ -908,8 +909,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
         // 底部锚定：进度条与按钮行从卡片下沿往上排，封面只吃剩下的高度。
         // 旧写法是自上而下累加（封面 → 按钮 → 进度条），卡片一矮进度条就整个
         // 掉到卡片外面，被下方 8pt 处的快速调节面板盖住半截（真机上 0:00 只剩一半）。
-        CGFloat buttonSize = 46.0 * scale;
-        CGFloat buttonGap = 36.0 * scale;
+        CGFloat buttonSize = 41.0 * scale;
+        CGFloat buttonGap = 33.0 * scale;
         CGFloat sliderH = 22.0 * scale;
         // 底部留 18pt：进度条自身带 5pt 辉光，贴到圆角边缘会被裁掉一圈；
         // 14pt 时时间文字底边正好擦着胶囊弧线，真机上看着像被切掉半截。
@@ -1037,8 +1038,8 @@ static NSAttributedString *PGStatusItem(NSString *symbol, NSString *fallback, NS
     self.cpuLabel.frame = CGRectMake(cursor, top, cpuWidth, statusHeight);
 
     if (self.isExpanded) {
-        CGFloat buttonSize = 52.0 * scale;
-        CGFloat gap = 34.0 * scale;
+        CGFloat buttonSize = 46.0 * scale;
+        CGFloat gap = 31.0 * scale;
         CGFloat controlsWidth = buttonSize * 3.0 + gap * 2.0;
         // 底部同样留 18pt（进度条自带辉光，贴边会被圆角裁掉一圈；
         // 之前 14pt 时时间文字底边擦着胶囊弧线，横屏大卡上看着像被切掉半截）。
