@@ -674,6 +674,7 @@ static const CGFloat BCHeaderRingHeight = 96.0;
 
 @interface BCHeaderView : UIView
 @property(nonatomic,strong) BCRingsView *rings;
+@property(nonatomic,strong) UIView *separator;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *titles;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *values;
 - (void)updateRows:(NSArray<NSDictionary *> *)rows;
@@ -690,6 +691,10 @@ static const CGFloat BCHeaderRingHeight = 96.0;
 
     _rings = [[BCRingsView alloc] initWithFrame:CGRectZero];
     [self addSubview:_rings];
+
+    _separator = [UIView new];
+    _separator.backgroundColor = [UIColor separatorColor];
+    [self addSubview:_separator];
 
     _titles = [NSMutableArray array];
     _values = [NSMutableArray array];
@@ -736,7 +741,8 @@ static const CGFloat BCHeaderRingHeight = 96.0;
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
     self.rings.frame = CGRectMake(0, 4, w, BCHeaderRingHeight);
-    CGFloat y = 4 + BCHeaderRingHeight + 2;
+    self.separator.frame = CGRectMake(16, 4 + BCHeaderRingHeight, w - 32, 0.5);
+    CGFloat y = 4 + BCHeaderRingHeight + 6;
     CGFloat nameW = MIN(120.0, w * 0.42);
     for (NSInteger i = 0; i < self.titles.count; i++) {
         UILabel *t = self.titles[i];
@@ -1386,7 +1392,7 @@ static const NSInteger BCTagDot   = 9104;
 }
 
 - (CGFloat)bcHeaderCardHeight {
-    return 4 + BCHeaderRingHeight + 2 + 6 * BCHeaderRowHeight + 8;
+    return 4 + BCHeaderRingHeight + 6 + 6 * BCHeaderRowHeight + 8;
 }
 
 // 卡片左右边距跟着表格自己的 layoutMargins 走，和下面的分组卡片对齐，
