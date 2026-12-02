@@ -12,5 +12,6 @@ Description: 游戏界面下拉通知栏感受震动呼出卡片（再次下拉�
 Maintainer: Ntonia
 Author: Ntonia
 Section: Tweaks
+SileoDepiction: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-GameCard/main/depiction/depiction.json
 icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-GameCard/main/icon/NtoniaGameCard.png
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
