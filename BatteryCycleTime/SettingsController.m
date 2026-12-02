@@ -213,6 +213,10 @@ static const NSInteger BCSortTitleTag   = 9402;
     return self;
 }
 
+- (NSInteger)selectedIndex {
+    return _selected;
+}
+
 - (void)setSelectedIndex:(NSInteger)index {
     NSInteger count = (NSInteger)_labels.count;
     if (count == 0) return;
