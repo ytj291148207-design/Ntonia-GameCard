@@ -1,10 +1,21 @@
-# 电池周期-屏幕使用情况统计（0.3.3）
+# 电池周期-屏幕使用情况统计（0.4.0）
 
 > 拔掉充电器之后，手机到底亮屏了多久、熄屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 0.4.0-1 修复
+
+- **进程 CPU 恒为 0**：`gProcBase` 从未分配，所有进程每次都是「首次采样」，CPU 差值被永久算成 0；现在在启动时创建，并按 pid 清理死进程，避免 pid 复用污染基线。
+- **CPU 权限**：SpringBoard 是 mobile(501)，只能读同 uid 进程。应用进程改用 `proc_pid_rusage(V4) → V2 → proc_pidinfo(PROC_PIDTASKINFO)` 三级兜底；root 系统守护进程显示「—（系统进程受限）」，不再伪装成 0。
+- **CPU 显示**：`BCClock` 会截断小数秒，0.8 秒也显示 `0:00:00`；新增 `BCShortClock`，小于 1 分钟显示 `0.83s`。
+- **PowerLog 永远查空**：真机表 `PLAccountingOperator_EventNone_Nodes` 主键是 `ID` 而不是 `Z_PK`，节点名是裸 bundle id 而不是 `App:` 前缀，时间戳是 Unix 秒而不是 2001 参考时间；三处都改掉，并自动用 `MAX(timestamp)` 判断时间基准。
+- **每个应用 mAh**：PowerLog `RootNodeEnergy` 按 1/1000 mAh 换算，再用本轮总 mAh 校准；读不到 PowerLog 时按累计 CPU 占比折算。
+- **mAh 总口径**：SpringBoard 不再读 AppleSmartBattery（0.3.4 已证实部分机型会安全模式），改用 MobileGestalt `BatteryCurrentCapacity` 的剩余 mAh 差值；读不到再按「百分比差 × 容量」兜底，容量在设置页进程读 IOKit。
+- **进程明细**：合并应用进程与系统进程，按累计 CPU 排序；应用行显示真实 CPU，root 行显示受限。
+- 新增「诊断」分组：版本、心跳、CPU 来源/成功数、进程识别数、电池容量/剩余、PowerLog 表名/时间基准/行数、本轮放电来源。
 
 ## 图标含义
 
@@ -38,7 +49,7 @@
 
 **间隔**：采样 5 秒一次，设置页每秒刷新，并把「上次采样到现在」这一小段补到正在运行的应用上，所以每行秒数也是连续跳动的。
 
-**耗电与 mAh**：优先读系统 PowerLog（`CurrentPowerlog.PLSQL`）按真实能耗聚合出占用比；读不到时按各应用在本轮的 CPU 时间占比折算。mAh 以 `AppleRawCurrentCapacity`（电池剩余容量）的差值为主、瞬时电流积分为辅，再乘到各应用的占比上。页面底部会标明当前用的是哪种口径。两个来源都拿不到时显示 `—`，不编数字。
+**耗电与 mAh**：每个应用的占比与 mAh 来自 PowerLog 的 `PLAccountingOperator_Aggregate_RootNodeEnergy`，按节点名（裸 bundle id）聚合、按本轮时间窗过滤；读不到时按各应用累计 CPU 占比折算。整轮 mAh 以 MobileGestalt `BatteryCurrentCapacity` 的剩余容量差值为主，读不到时按「电量百分比差 × 电池容量」兜底，容量在设置页进程读 IOKit。页面底部会标明当前用的是哪种口径。两个来源都拿不到时显示 `—`，不编数字。
 
 **进程明细**：点「其他进程」进入下一页，列出本轮内各进程的累计 CPU 时间（用户态 + 内核态）与运行时长，数据用 `proc_listpids` + `proc_pidinfo` + `proc_pid_rusage` 采集，和 cocoatop 同一套接口。CPU 时间低不代表没在跑，播放、下载类进程大多在等 I/O。
 

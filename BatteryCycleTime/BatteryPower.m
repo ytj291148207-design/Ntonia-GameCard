@@ -20,6 +20,15 @@ static double BCNumberProperty(io_service_t service, CFStringRef key) {
     return value;
 }
 
+// 同一含义在不同机型/系统上 key 不一样，按优先级逐个试。
+static double BCFirstNumberProperty(io_service_t service, CFStringRef *keys, int count) {
+    for (int i = 0; i < count; i++) {
+        double value = BCNumberProperty(service, keys[i]);
+        if (value >= 0) return value;
+    }
+    return -1;
+}
+
 // 瞬时电流，单位 mA，放电为负值。读不到返回 -1。
 double BCCurrentMilliamps(void) {
     io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,
@@ -52,49 +61,36 @@ double BCCurrentMilliamps(void) {
 }
 
 // 电池当前剩余容量，单位 mAh。读不到返回 -1。
-// 与满充容量（AppleRawMaxCapacity）配套，用差值就能精确算出本轮用了多少 mAh，
-// 比瞬时电流积分更稳：电流字段在很多机型上只短暂出现、经常是 0 或读不到。
+// 不同机型 key 不完全一致：AppleRawCurrentCapacity / CurrentCapacity / NominalChargeCapacity。
 double BCCurrentCapacityMilliampHours(void) {
     io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,
                                                        IOServiceMatching("AppleSmartBattery"));
-    if (service) {
-        double value = BCNumberProperty(service, CFSTR("AppleRawCurrentCapacity"));
-        IOObjectRelease(service);
-        if (value >= 0) return value;
-    }
-    return -1;
+    if (!service) return -1;
+    CFStringRef keys[] = {
+        CFSTR("AppleRawCurrentCapacity"),
+        CFSTR("CurrentCapacity"),
+        CFSTR("AppleCurrentCapacity")
+    };
+    double value = BCFirstNumberProperty(service, keys, 3);
+    IOObjectRelease(service);
+    return value >= 0 ? value : -1;
 }
 
 // 电池满充容量，单位 mAh。读不到返回 -1。
+// 注意：IOPSCopyPowerSourcesInfo 的 kIOPSMaxCapacityKey 在 iOS 上是百分比（100），
+// 不能当 mAh 用；所以这里不再拿它兜底，避免把 100 当成容量。
 double BCCapacityMilliampHours(void) {
     io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,
                                                        IOServiceMatching("AppleSmartBattery"));
-    if (service) {
-        double value = BCNumberProperty(service, CFSTR("AppleRawMaxCapacity"));
-        if (value < 100) {
-            double nominal = BCNumberProperty(service, CFSTR("DesignCapacity"));
-            if (value < 100 && nominal >= 100) value = nominal;
-        }
-        IOObjectRelease(service);
-        if (value >= 100) return value;
-    }
-
-    double result = -1;
-    CFTypeRef blob = IOPSCopyPowerSourcesInfo();
-    if (blob) {
-        CFArrayRef list = IOPSCopyPowerSourcesList(blob);
-        if (list && CFArrayGetCount(list) > 0) {
-            CFDictionaryRef desc = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, 0));
-            if (desc) {
-                CFNumberRef num = (CFNumberRef)CFDictionaryGetValue(desc, CFSTR(kIOPSMaxCapacityKey));
-                if (num) {
-                    int x = 0;
-                    if (CFNumberGetValue(num, kCFNumberIntType, &x)) result = x;
-                }
-            }
-        }
-        if (list) CFRelease(list);
-        CFRelease(blob);
-    }
-    return result;
+    if (!service) return -1;
+    CFStringRef keys[] = {
+        CFSTR("AppleRawMaxCapacity"),
+        CFSTR("NominalChargeCapacity"),
+        CFSTR("DesignCapacity"),
+        CFSTR("MaxCapacity")
+    };
+    double value = BCFirstNumberProperty(service, keys, 4);
+    IOObjectRelease(service);
+    if (value >= 100) return value;
+    return -1;
 }

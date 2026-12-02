@@ -7,6 +7,8 @@
 #import <sys/sysctl.h>
 #import <sys/resource.h>
 #import <mach/mach_time.h>
+#import <dlfcn.h>
+#import <errno.h>
 
 // iOS SDK 没有公开 libproc.h，但这些符号都在 libSystem 里，按签名自行声明。
 // .xm 走 ObjC++，必须用 extern "C" 否则会被按 C++ 规则改编成 _Z13proc_listpids...
@@ -23,6 +25,9 @@ int proc_name(int pid, void *buffer, uint32_t buffersize);
 #endif
 #ifndef PROC_PIDTBSDINFO
 #define PROC_PIDTBSDINFO 3
+#endif
+#ifndef PROC_PIDTASKINFO
+#define PROC_PIDTASKINFO 4
 #endif
 #ifndef RUSAGE_INFO_V4
 #define RUSAGE_INFO_V4 4
@@ -58,6 +63,29 @@ struct bc_proc_bsdinfo {
     uint64_t pbi_start_tvusec;
 };
 
+// iOS SDK 同样没有 proc_taskinfo 头；PROC_PIDTASKINFO 是 proc_pid_rusage
+// 被沙盒拒绝时唯一还能读到 CPU 累计时间的兜底口子。
+struct bc_proc_taskinfo {
+    uint64_t pti_virtual_size;
+    uint64_t pti_resident_size;
+    uint64_t pti_total_user;
+    uint64_t pti_total_system;
+    uint64_t pti_threads_user;
+    uint64_t pti_threads_system;
+    int32_t  pti_policy;
+    int32_t  pti_faults;
+    int32_t  pti_pageins;
+    int32_t  pti_cow_faults;
+    int32_t  pti_messages_sent;
+    int32_t  pti_messages_received;
+    int32_t  pti_syscalls_mach;
+    int32_t  pti_syscalls_unix;
+    int32_t  pti_csw;
+    int32_t  pti_threadnum;
+    int32_t  pti_numrunning;
+    int32_t  pti_priority;
+};
+
 // BatteryCycleTime 0.3.2
 // SpringBoard 侧负责采样与累计；Preferences 侧只负责读取与展示。
 //
@@ -87,6 +115,8 @@ static NSTimeInterval gLastFlush = 0;
 static NSDate *gLastSampleDate = nil;      // 上一次采样时刻，用于电量积分
 static NSDate *gLastAppSample = nil;       // 上一次应用采样时刻，用于运行时长累加
 static NSMutableDictionary *gProcBase = nil; // pid -> 该进程上次采到的 CPU 秒数
+static NSString *gCPUSource = @"none";       // rusage4 / rusage2 / taskinfo / denied / none
+static NSString *gMAhSource = @"none";       // mobilegestalt / percent / none
 static NSDictionary *gBundlePathMap = nil;   // bundle 路径 -> bundle id
 static NSDictionary *gBundleNames = nil;     // bundle id -> 显示名
 static NSDate *gBundleMapDate = nil;
@@ -279,12 +309,46 @@ static NSString *BCDisplayNameOfBundleID(NSString *bid) {
     return nil;
 }
 
+#pragma mark - 电池剩余容量（MobileGestalt）
+
+// SpringBoard 里不能碰 AppleSmartBattery：0.3.4 已经踩过一次，部分机型会
+// 干扰电源管理直接安全模式。MobileGestalt 的 BatteryCurrentCapacity 是
+// 系统自己缓存的剩余 mAh，不需要 IOKit，也不需要 entitlement。
+// 运行时 dlsym，避免把 libMobileGestalt 写进依赖。
+typedef CFTypeRef (*BCMGCopyAnswerFn)(CFStringRef);
+static double BCMobileGestaltCapacityMah(void) {
+    static BCMGCopyAnswerFn copyAnswer = NULL;
+    static BOOL resolved = NO;
+    if (!resolved) {
+        resolved = YES;
+        void *handle = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_LAZY);
+        if (handle) copyAnswer = (BCMGCopyAnswerFn)dlsym(handle, "MGCopyAnswer");
+    }
+    if (!copyAnswer) return -1;
+
+    // iOS 16 同时接受明文 key 与混淆 key；两个都试，谁先返回就用谁。
+    CFStringRef keys[2] = {
+        CFSTR("BatteryCurrentCapacity"),
+        CFSTR("f2DlVMUVcV+MeWs/g2ku+g")
+    };
+    for (int i = 0; i < 2; i++) {
+        CFTypeRef value = copyAnswer(keys[i]);
+        if (!value) continue;
+        double result = -1;
+        if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+            int64_t x = 0;
+            if (CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &x)) result = (double)x;
+        }
+        CFRelease(value);
+        if (result > 0) return result;
+    }
+    return -1;
+}
+
 #pragma mark - 记账
 
 static NSInteger BCBatteryPercent(void);
 static BOOL BCIsCharging(UIDeviceBatteryState state);
-// BatteryPower.m 里的 IOKit 读取，提前声明，供 BCStartCycle 快照起点剩余容量。
-extern "C" double BCCurrentCapacityMilliampHours(void);
 
 // 把「上次结算点 -> now」这段时间记到当前屏幕状态对应的桶里。
 // 屏幕状态未知（gScreenOn < 0）时不记账，只推进结算点。
@@ -312,16 +376,23 @@ static void BCStartCycle(NSDate *now) {
     gState[@"screenOffSeconds"] = @0;
     gState[@"cycleMah"] = @0;
     gState[@"cycleStartPercent"] = @(BCBatteryPercent());
-    gState[@"cycleStartMah"] = @(BCCurrentCapacityMilliampHours());
+    double startMah = BCMobileGestaltCapacityMah();
+    gState[@"cycleStartMah"] = @(startMah);
     gState[@"lastRemainingMah"] = @(-1);
+    gState[@"firstPercentAfterStart"] = @(-1);
+    gMAhSource = (startMah >= 0) ? @"mobilegestalt" : @"percent";
+    gState[@"mAhSource"] = gMAhSource;
     for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appSeen", @"appCPU",
-                            @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames"]) {
+                            @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames",
+                            @"procCPUOK", @"appCPUOK", @"procCPUSource"]) {
         [gState removeObjectForKey:key];
     }
     gState[@"otherRun"] = @0;
     gState[@"otherSeen"] = @0;
     gState[@"otherCPU"] = @0;
     gState[@"cpuTotal"] = @0;
+    gState[@"cpuDiag"] = @{@"ok": @0, @"denied": @0, @"fail": @0, @"source": @"none"};
+    gCPUSource = @"none";
     [gProcBase removeAllObjects];
     gState[@"lastTick"] = now;
     gState[@"lastTickScreenOn"] = @(gScreenOn == 1);
@@ -400,37 +471,46 @@ static BOOL BCIsCharging(UIDeviceBatteryState state) {
     return state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull;
 }
 
-// 电源信息：瞬时电流（mA，放电为负）与电池满充容量（mAh）。取不到返回 -1。
-// 具体读取放在 BatteryPower.m，避免 IOKit 头在 ObjC++ 里的模块检查问题。
-extern "C" {
-double BCCurrentMilliamps(void);
-double BCCapacityMilliampHours(void);
-double BCCurrentCapacityMilliampHours(void);
-}
-
-static NSDictionary *BCPowerSourceInfo(void) {
-    double current = BCCurrentMilliamps();
-    double capacity = BCCapacityMilliampHours();
-    double remaining = BCCurrentCapacityMilliampHours();
-    if (current < 0 && capacity < 100 && remaining < 0) return nil;
-    return @{@"current": @(current), @"capacity": @(capacity), @"remaining": @(remaining)};
-}
-
 #pragma mark - 进程 CPU 时间
 
-// 进程累计 CPU 时间（秒）。proc_pid_rusage 返回的是 mach 绝对时间，需要按 timebase 折算。
-static double BCCPUTimeOfPid(pid_t pid, mach_timebase_info_data_t tb) {
+// 进程累计 CPU 时间（秒）。三个来源依次尝试：
+//   1. proc_pid_rusage(RUSAGE_INFO_V4)  最完整，iOS 15/16 可用；
+//   2. proc_pid_rusage(RUSAGE_INFO_V2)  老系统兜底；
+//   3. proc_pidinfo(PROC_PIDTASKINFO)   前两者被沙盒拒绝时仍能读到累计 tick。
+// 三者都失败通常意味着目标进程不属于当前 uid（root 系统守护进程），
+// 这种情况返回 -1，由上层显示「—」，而不是伪装成 0。
+static double BCCPUTimeOfPid(pid_t pid, mach_timebase_info_data_t tb,
+                             NSString **source, int *errorCode) {
     double scale = (double)tb.numer / (double)(tb.denom ? tb.denom : 1);
+
     struct rusage_info_v4 ri;
+    memset(&ri, 0, sizeof(ri));
     if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ri) == 0) {
         uint64_t ticks = ri.ri_user_time + ri.ri_system_time;
+        if (source) *source = @"rusage4";
         return (double)ticks * scale / 1e9;
     }
+    int err4 = errno;
+
     struct rusage_info_v2 r2;
+    memset(&r2, 0, sizeof(r2));
     if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&r2) == 0) {
         uint64_t ticks = r2.ri_user_time + r2.ri_system_time;
+        if (source) *source = @"rusage2";
         return (double)ticks * scale / 1e9;
     }
+    int err2 = errno;
+
+    struct bc_proc_taskinfo ti;
+    memset(&ti, 0, sizeof(ti));
+    int got = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, (int)sizeof(ti));
+    if (got == (int)sizeof(ti)) {
+        if (source) *source = @"taskinfo";
+        return (double)(ti.pti_total_user + ti.pti_total_system) * scale / 1e9;
+    }
+
+    if (source) *source = @"denied";
+    if (errorCode) *errorCode = errno ? errno : (err2 ? err2 : err4);
     return -1;
 }
 
@@ -471,6 +551,9 @@ static void BCSampleApps(NSDate *now) {
     NSMutableDictionary *names = BCMap(@"appNames");
     NSMutableDictionary *pRun = BCMap(@"procRun");
     NSMutableDictionary *pCPU = BCMap(@"procCPU");
+    NSMutableDictionary *pCPUOK = BCMap(@"procCPUOK");
+    NSMutableDictionary *appCPUOK = BCMap(@"appCPUOK");
+    if (!gProcBase) gProcBase = [NSMutableDictionary dictionary];
 
     NSMutableArray *running = [NSMutableArray array];
     // Multiple live PIDs can belong to one app (main process + extensions).
@@ -478,82 +561,117 @@ static void BCSampleApps(NSDate *now) {
     NSMutableSet<NSString *> *runtimeCountedBundles = [NSMutableSet set];
     NSMutableSet<NSString *> *runtimeCountedProcessNames = [NSMutableSet set];
     NSMutableSet<NSString *> *otherRuntimeCountedNames = [NSMutableSet set];
+    NSMutableSet<NSNumber *> *livePids = [NSMutableSet set];
     double otherRun = 0, otherCPU = 0, cpuTotal = 0;
+    NSInteger cpuOK = 0, cpuDenied = 0, cpuFail = 0;
 
     for (int i = 0; i < n; i++) {
-        pid_t pid = pids[i];
-        if (pid <= 0) continue;
+        @autoreleasepool {
+            pid_t pid = pids[i];
+            if (pid <= 0) continue;
 
-        struct bc_proc_bsdinfo info;
-        memset(&info, 0, sizeof(info));
-        if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) <= 0) continue;
-        if (info.pbi_status == BC_PROC_SZOMB || info.pbi_status == BC_PROC_SIDL) continue;
-        if (info.pbi_status == BC_PROC_SSTOP) continue;
+            struct bc_proc_bsdinfo info;
+            memset(&info, 0, sizeof(info));
+            if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) <= 0) continue;
+            [livePids addObject:@(pid)];
+            if (info.pbi_status == BC_PROC_SZOMB || info.pbi_status == BC_PROC_SIDL) continue;
+            if (info.pbi_status == BC_PROC_SSTOP) continue;
 
-        double cpu = BCCPUTimeOfPid(pid, tb);
-        double prev = [gProcBase[@(pid)] doubleValue];
-        BOOL firstSeen = (gProcBase[@(pid)] == nil);
-        gProcBase[@(pid)] = @(MAX(0.0, cpu));
-        double cpuDelta = (firstSeen || cpu < 0) ? 0 : MAX(0.0, cpu - prev);
+            // proc_pid_rusage / PROC_PIDTASKINFO 只对同 uid 进程有效。
+            // SpringBoard 是 mobile(501)，只对应用进程做 CPU 采集；root 守护进程
+            // 直接标记为不可读，界面上显示「—」，不再伪装成 0。
+            BOOL cpuReadable = (info.pbi_uid == 501);
+            double cpu = -1;
+            NSString *cpuSource = nil;
+            if (cpuReadable) {
+                cpu = BCCPUTimeOfPid(pid, tb, &cpuSource, NULL);
+            }
 
-        // 先查 SpringBoard 的运行列表（pid -> bundle id），拿不到再读进程路径反查
-        NSString *bid = pidMap[@(pid)];
-        if (!bid.length && info.pbi_uid == 501) {
-            char path[PATH_MAX] = {0};
-            if (proc_pidpath(pid, path, sizeof(path)) > 0) {
-                bid = BCBundleIDFromPath([NSString stringWithUTF8String:path]);
+            double prev = [gProcBase[@(pid)] doubleValue];
+            BOOL firstSeen = (gProcBase[@(pid)] == nil);
+            if (cpu >= 0) {
+                gProcBase[@(pid)] = @(cpu);
+                if (cpuSource.length && ![gCPUSource isEqualToString:cpuSource]) gCPUSource = cpuSource;
             }
-        }
+            double cpuDelta = (firstSeen || cpu < 0) ? 0 : MAX(0.0, cpu - prev);
+            if (cpuReadable && cpu >= 0) cpuOK++;
+            else if (cpuReadable) cpuFail++;
+            else cpuDenied++;
 
-        if (bid.length) {
-            if (active && delta > 0) {
-                if (![runtimeCountedBundles containsObject:bid]) {
-                    [runtimeCountedBundles addObject:bid];
-                    run[bid] = @([run[bid] doubleValue] + delta);
-                    seen[bid] = @(now.timeIntervalSince1970);
-                }
-                // CPU is process time, so continue summing every PID under this bundle.
-                cpus[bid] = @([cpus[bid] doubleValue] + cpuDelta);
-            }
-            if (![running containsObject:bid]) [running addObject:bid];
-            if (![names[bid] isKindOfClass:[NSString class]]) {
-                NSString *display = BCDisplayNameOfBundleID(bid);
-                if (display.length) names[bid] = display;
-            }
-            cpuTotal += cpuDelta;
-        } else {
-            // 系统进程、以及少数对不上 bundle 的进程：只做明细，不占应用时长
-            char nm[64] = {0};
-            NSString *name = nil;
-            if (proc_name(pid, nm, sizeof(nm)) > 0 && nm[0]) {
-                name = [NSString stringWithUTF8String:nm];
-            }
-            if (!name.length) name = [NSString stringWithFormat:@"pid %d", pid];
-            if (active && delta > 0) {
-                // Process details aggregate PIDs by name, so add wall time once
-                // per displayed name while retaining per-PID CPU totals.
-                if (![runtimeCountedProcessNames containsObject:name]) {
-                    [runtimeCountedProcessNames addObject:name];
-                    pRun[name] = @([pRun[name] doubleValue] + delta);
-                }
-                pCPU[name] = @([pCPU[name] doubleValue] + cpuDelta);
-                if (info.pbi_uid == 501 && ![otherRuntimeCountedNames containsObject:name]) {
-                    [otherRuntimeCountedNames addObject:name];
-                    otherRun += delta;
+            // 先查 SpringBoard 的运行列表（pid -> bundle id），拿不到再读进程路径反查
+            NSString *bid = pidMap[@(pid)];
+            if (!bid.length && info.pbi_uid == 501) {
+                char path[PATH_MAX] = {0};
+                if (proc_pidpath(pid, path, sizeof(path)) > 0) {
+                    bid = BCBundleIDFromPath([NSString stringWithUTF8String:path]);
                 }
             }
-            otherCPU += cpuDelta;
-            cpuTotal += cpuDelta;
+
+            if (bid.length) {
+                if (active && delta > 0) {
+                    if (![runtimeCountedBundles containsObject:bid]) {
+                        [runtimeCountedBundles addObject:bid];
+                        run[bid] = @([run[bid] doubleValue] + delta);
+                        seen[bid] = @(now.timeIntervalSince1970);
+                    }
+                    // CPU is process time, so continue summing every PID under this bundle.
+                    cpus[bid] = @([cpus[bid] doubleValue] + cpuDelta);
+                }
+                if (![running containsObject:bid]) [running addObject:bid];
+                if (![names[bid] isKindOfClass:[NSString class]]) {
+                    NSString *display = BCDisplayNameOfBundleID(bid);
+                    if (display.length) names[bid] = display;
+                }
+                if (cpu >= 0) appCPUOK[bid] = @YES;
+                else if (!appCPUOK[bid]) appCPUOK[bid] = @NO;
+                cpuTotal += cpuDelta;
+            } else {
+                // 系统进程、以及少数对不上 bundle 的进程：只做明细，不占应用时长
+                char nm[64] = {0};
+                NSString *name = nil;
+                if (proc_name(pid, nm, sizeof(nm)) > 0 && nm[0]) {
+                    name = [NSString stringWithUTF8String:nm];
+                }
+                if (!name.length) name = [NSString stringWithFormat:@"pid %d", pid];
+                if (active && delta > 0) {
+                    // Process details aggregate PIDs by name, so add wall time once
+                    // per displayed name while retaining per-PID CPU totals.
+                    if (![runtimeCountedProcessNames containsObject:name]) {
+                        [runtimeCountedProcessNames addObject:name];
+                        pRun[name] = @([pRun[name] doubleValue] + delta);
+                    }
+                    pCPU[name] = @([pCPU[name] doubleValue] + cpuDelta);
+                    if (cpu >= 0) pCPUOK[name] = @YES;
+                    else if (!pCPUOK[name]) pCPUOK[name] = @NO;
+                    if (info.pbi_uid == 501 && ![otherRuntimeCountedNames containsObject:name]) {
+                        [otherRuntimeCountedNames addObject:name];
+                        otherRun += delta;
+                    }
+                }
+                otherCPU += cpuDelta;
+                cpuTotal += cpuDelta;
+            }
         }
     }
     free(pids);
 
+    // pid 会被复用；死掉的进程基线必须清掉，否则新进程会继承旧 pid 的 CPU 起点。
+    if (gProcBase.count) {
+        for (NSNumber *key in gProcBase.allKeys) {
+            if (![livePids containsObject:key]) [gProcBase removeObjectForKey:key];
+        }
+    }
+
     if (active) {
         gState[@"appRunning"] = running;
-        gState[@"otherRun"] = @(otherRun);
+        gState[@"otherRun"] = @(BCNumber(@"otherRun") + otherRun);
         gState[@"otherSeen"] = @(now.timeIntervalSince1970);
-        gState[@"otherCPU"] = @(otherCPU);
-        gState[@"cpuTotal"] = @(cpuTotal);
+        gState[@"otherCPU"] = @(BCNumber(@"otherCPU") + otherCPU);
+        gState[@"cpuTotal"] = @(BCNumber(@"cpuTotal") + cpuTotal);
+        gState[@"cpuDiag"] = @{@"ok": @(cpuOK), @"denied": @(cpuDenied),
+                               @"fail": @(cpuFail), @"source": gCPUSource ?: @"none"};
+        gState[@"appCount"] = @(running.count);
+        gState[@"procCount"] = @(n);
         gDirty = YES;
     }
 }
@@ -598,39 +716,38 @@ static void BCSample(void) {
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
     // 4) 本轮放电量（mAh）。
-    //    主口径：AppleSmartBattery 的剩余容量（AppleRawCurrentCapacity）差值，稳定可靠；
-    //    剩余容量读不到时退回瞬时电流积分（放电时 Current 为负值）。
-    NSDictionary *ps = BCPowerSourceInfo();
-    if (ps) {
-        double capacity = [ps[@"capacity"] doubleValue];
-        if (capacity > 100) gState[@"batteryCapacityMah"] = @(capacity);
-        double remaining = [ps[@"remaining"] doubleValue];
-        double current = [ps[@"current"] doubleValue];
-        if (BCFlag(@"active") && !charging) {
-            if (remaining >= 0) {
-                double startMah = BCNumber(@"cycleStartMah");
-                if (startMah < 0) {
-                    // 起点快照缺失（例如首次采样没读到），就地补一个
-                    gState[@"cycleStartMah"] = @(remaining);
-                } else {
-                    double used = startMah - remaining;
-                    if (used >= 0) {
-                        gState[@"cycleMah"] = @(MAX(BCNumber(@"cycleMah"), used));
-                        gDirty = YES;
-                    }
-                }
-                gState[@"lastRemainingMah"] = @(remaining);
-            } else if (current < -1 && gLastSampleDate) {
-                NSTimeInterval dt = [now timeIntervalSinceDate:gLastSampleDate];
-                if (dt > 0 && dt < 60) {
-                    gState[@"cycleMah"] = @(BCNumber(@"cycleMah") + fabs(current) * dt / 3600.0);
+    //    SpringBoard 侧不读 AppleSmartBattery（会触发部分机型安全模式），
+    //    改用 MobileGestalt 的 BatteryCurrentCapacity（剩余 mAh）做起点差值；
+    //    读不到时只记百分比，由设置页按「百分比差 × 电池容量」兜底。
+    double remainingMah = BCMobileGestaltCapacityMah();
+    if (BCFlag(@"active") && !charging) {
+        if (percent >= 0 && BCNumber(@"cycleStartPercent") <= 0) {
+            gState[@"cycleStartPercent"] = @(percent);
+        }
+        if (percent >= 0 && BCNumber(@"firstPercentAfterStart") <= 0) {
+            gState[@"firstPercentAfterStart"] = @(percent);
+        }
+        if (remainingMah >= 0) {
+            double startMah = BCNumber(@"cycleStartMah");
+            if (startMah < 0) {
+                gState[@"cycleStartMah"] = @(remainingMah);
+            } else {
+                double used = startMah - remainingMah;
+                if (used >= 0) {
+                    gState[@"cycleMah"] = @(MAX(BCNumber(@"cycleMah"), used));
                     gDirty = YES;
                 }
             }
-        } else if (remaining >= 0) {
-            gState[@"lastRemainingMah"] = @(remaining);
+            gState[@"lastRemainingMah"] = @(remainingMah);
+            gMAhSource = @"mobilegestalt";
+        } else {
+            gMAhSource = @"percent";
         }
+    } else if (remainingMah >= 0) {
+        gState[@"lastRemainingMah"] = @(remainingMah);
+        if (gMAhSource.length == 0 || [gMAhSource isEqualToString:@"none"]) gMAhSource = @"mobilegestalt";
     }
+    gState[@"mAhSource"] = gMAhSource;
     gLastSampleDate = now;
 
     // 5) 应用运行时长：与屏幕状态无关，独立累计
@@ -661,6 +778,7 @@ static void BCStartTracker(void) {
     if (gReady) return;
     gReady = YES;
     gState = BCLoadState();
+    gProcBase = [NSMutableDictionary dictionary];
     UIDevice.currentDevice.batteryMonitoringEnabled = YES;
 
     notify_register_check("com.apple.iokit.hid.displayStatus", &gDisplayCheckToken);

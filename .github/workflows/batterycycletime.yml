@@ -1,7 +1,7 @@
 name: Build BatteryCycleTime DEBs
 on:
   push:
-    branches: [battery-cycle-time]
+    branches: [battery-cycle-time, fix/battery-0.4]
     paths:
       - 'BatteryCycleTime/**'
       - '.github/workflows/batterycycletime.yml'

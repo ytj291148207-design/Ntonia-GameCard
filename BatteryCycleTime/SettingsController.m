@@ -11,6 +11,21 @@ static NSString * const BCStatePath       = @"/var/mobile/Library/Preferences/Ba
 static NSString * const BCLegacyStatePath = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
 static NSString * const BCPowerLogPath    = @"/var/mobile/Library/BatteryLife/CurrentPowerlog.PLSQL";
 
+// BatteryPower.m 编进设置 bundle，绝不在 SpringBoard 里读 AppleSmartBattery。
+extern double BCCapacityMilliampHours(void);
+extern double BCCurrentCapacityMilliampHours(void);
+
+static double BCCachedCapacityMah(void) {
+    static double cached = -1;
+    static NSTimeInterval lastTry = 0;
+    NSTimeInterval now = [NSDate.date timeIntervalSince1970];
+    if (cached < 100 && now - lastTry > 60) {
+        lastTry = now;
+        cached = BCCapacityMilliampHours();
+    }
+    return cached >= 100 ? cached : -1;
+}
+
 static UIColor *BCOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1.0]; }
 static UIColor *BCBlue(void)   { return [UIColor colorWithRed:0.33 green:0.43 blue:0.84 alpha:1.0]; }
 static UIColor *BCNeutral(void){ return [UIColor colorWithWhite:0.47 alpha:1.0]; }
@@ -80,6 +95,13 @@ static UIImage *BCAppIcon(NSString *bid) {
 
 #pragma mark - 耗电（PowerLog）
 
+// PowerLog 的真实 schema（iOS 15/16）：
+//   PLAccountingOperator_EventNone_Nodes(ID, Name, ...)
+//   PLAccountingOperator_Aggregate_RootNodeEnergy(ID, timestamp, Energy, NodeID, RootNodeID, ...)
+// 0.3.3 要求节点表有 Z_PK、时间按 2001 参考时间算、节点名必须带 "App:" 前缀，
+// 三个条件在真机上都不成立，所以永远查不出任何应用。
+// 这里改成按真实列名识别，并用表内 MAX(timestamp) 自动判断时间基准。
+
 static NSArray *BCAllTables(sqlite3 *db) {
     NSMutableArray *tables = [NSMutableArray array];
     const char *sql = "SELECT name FROM sqlite_master WHERE type='table'";
@@ -94,9 +116,14 @@ static NSArray *BCAllTables(sqlite3 *db) {
     return tables;
 }
 
+static NSString *BCQuotedIdentifier(NSString *name) {
+    return [NSString stringWithFormat:@"\"%@\"",
+            [name stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""]];
+}
+
 static NSArray *BCTableColumns(sqlite3 *db, NSString *table) {
     NSMutableArray *cols = [NSMutableArray array];
-    NSString *sql = [NSString stringWithFormat:@"PRAGMA table_info(\"%@\")", table];
+    NSString *sql = [NSString stringWithFormat:@"PRAGMA table_info(%@)", BCQuotedIdentifier(table)];
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
         while (sqlite3_step(stmt) == SQLITE_ROW) {
@@ -108,96 +135,235 @@ static NSArray *BCTableColumns(sqlite3 *db, NSString *table) {
     return cols;
 }
 
-static NSString *BCColumnContaining(NSArray *cols, NSString *key) {
+static NSString *BCColumnExact(NSArray *cols, NSString *name) {
     for (NSString *c in cols) {
-        if ([c.lowercaseString containsString:key]) return c;
+        if ([c caseInsensitiveCompare:name] == NSOrderedSame) return c;
     }
     return nil;
 }
 
-// 节点名形如 App:com.tencent.xin，取出 bundle id
+static NSString *BCColumnContaining(NSArray *cols, NSString *key, NSArray<NSString *> *exclude) {
+    for (NSString *c in cols) {
+        NSString *lower = c.lowercaseString;
+        if (![lower containsString:key]) continue;
+        BOOL blocked = NO;
+        for (NSString *e in exclude) {
+            if ([lower containsString:e]) { blocked = YES; break; }
+        }
+        if (!blocked) return c;
+    }
+    return nil;
+}
+
+// 节点名形如 App:com.tencent.xin、Application:com.tencent.xin:123，
+// 但真机上大多数就是裸 bundle id；三种都要认。
 static NSString *BCBundleFromNode(NSString *node) {
     if (![node isKindOfClass:NSString.class]) return nil;
+    NSString *s = [node stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!s.length) return nil;
     for (NSString *prefix in @[@"App:", @"Application:", @"app:"]) {
-        if ([node hasPrefix:prefix]) {
-            NSString *rest = [node substringFromIndex:prefix.length];
+        if ([s hasPrefix:prefix]) {
+            NSString *rest = [s substringFromIndex:prefix.length];
             NSRange colon = [rest rangeOfString:@":"];
             if (colon.location != NSNotFound) rest = [rest substringToIndex:colon.location];
             return rest.length ? rest : nil;
         }
     }
-    return nil;
+    if (s.length < 3 || s.length > 200) return nil;
+    if ([s containsString:@" "] || [s containsString:@"/"]) return nil;
+    if ([s hasPrefix:@"RootNode"] || [s hasPrefix:@"root"] || [s hasPrefix:@"Node"]) return nil;
+    if (![s containsString:@"."]) return nil;
+    if ([s rangeOfCharacterFromSet:[NSCharacterSet letterCharacterSet]].location == NSNotFound) return nil;
+    return s;
 }
 
-// 返回 bundle id -> 占总耗电比例（0~1）。读不到就返回 nil，由界面显示 “—”。
+static BOOL gPLSchemaReady = NO;
+static BOOL gPLSchemaValid = NO;
+static NSTimeInterval gPLSchemaStamp = 0;
+static NSString *gPLEnergyTable = nil, *gPLEnergyCol = nil, *gPLTimeCol = nil, *gPLNodeFK = nil;
+static NSString *gPLNodeTable = nil, *gPLNodePK = nil, *gPLNameCol = nil;
+static NSString *gPLSchemaError = nil;
+
+static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
+    NSTimeInterval now = [NSDate.date timeIntervalSince1970];
+    if (gPLSchemaReady && now - gPLSchemaStamp < 300) return gPLSchemaValid;
+    gPLSchemaReady = YES;
+    gPLSchemaStamp = now;
+    gPLSchemaValid = NO;
+    gPLSchemaError = nil;
+
+    NSString *bestEnergyTable = nil, *bestEnergyCol = nil, *bestTimeCol = nil, *bestNodeFK = nil;
+    NSString *bestNodeTable = nil, *bestNodePK = nil, *bestNameCol = nil;
+    int bestEnergyScore = -1, bestNodeScore = -1;
+
+    for (NSString *t in BCAllTables(db)) {
+        NSString *lower = t.lowercaseString;
+        NSArray *cols = BCTableColumns(db, t);
+
+        NSString *energy = BCColumnExact(cols, @"Energy");
+        if (!energy) energy = BCColumnContaining(cols, @"energy", nil);
+        NSString *time = BCColumnExact(cols, @"timestamp");
+        if (!time) time = BCColumnContaining(cols, @"timestamp", nil);
+        if (energy && time) {
+            NSString *nodeFK = BCColumnExact(cols, @"NodeID");
+            if (!nodeFK) nodeFK = BCColumnContaining(cols, @"node", @[@"root"]);
+            int score = 0;
+            if ([t isEqualToString:@"PLAccountingOperator_Aggregate_RootNodeEnergy"]) score += 200;
+            if ([lower containsString:@"rootnodeenergy"]) score += 80;
+            if ([lower containsString:@"aggregate"]) score += 20;
+            if ([lower containsString:@"energy"]) score += 10;
+            if (nodeFK) score += 40;
+            if (score > bestEnergyScore) {
+                bestEnergyScore = score;
+                bestEnergyTable = t;
+                bestEnergyCol = energy;
+                bestTimeCol = time;
+                bestNodeFK = nodeFK;
+            }
+        }
+
+        NSString *name = BCColumnExact(cols, @"Name");
+        if (!name) name = BCColumnContaining(cols, @"name", nil);
+        NSString *pk = BCColumnExact(cols, @"ID");
+        if (!pk) pk = BCColumnExact(cols, @"Z_PK");
+        if (!pk) pk = BCColumnContaining(cols, @"_pk", nil);
+        if (name && pk) {
+            int score = 0;
+            if ([t isEqualToString:@"PLAccountingOperator_EventNone_Nodes"]) score += 200;
+            if ([lower containsString:@"nodes"]) score += 60;
+            else if ([lower containsString:@"node"]) score += 20;
+            if ([lower containsString:@"accounting"]) score += 20;
+            if (score > bestNodeScore) {
+                bestNodeScore = score;
+                bestNodeTable = t;
+                bestNodePK = pk;
+                bestNameCol = name;
+            }
+        }
+    }
+
+    if (bestEnergyTable && bestNodeTable && bestEnergyCol && bestTimeCol &&
+        bestNodeFK && bestNameCol && bestNodePK) {
+        gPLEnergyTable = bestEnergyTable;
+        gPLEnergyCol = bestEnergyCol;
+        gPLTimeCol = bestTimeCol;
+        gPLNodeFK = bestNodeFK;
+        gPLNodeTable = bestNodeTable;
+        gPLNodePK = bestNodePK;
+        gPLNameCol = bestNameCol;
+        gPLSchemaValid = YES;
+    } else {
+        gPLSchemaError = @"未找到能量表/节点表";
+    }
+    return gPLSchemaValid;
+}
+
+static NSString *BCPowerLogEpoch(sqlite3 *db, double *nowValue) {
+    double maxTs = 0;
+    NSString *sql = [NSString stringWithFormat:@"SELECT MAX(%@) FROM %@",
+                     BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLEnergyTable)];
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) maxTs = sqlite3_column_double(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    double nowUnix = [NSDate.date timeIntervalSince1970];
+    double nowRef = [NSDate.date timeIntervalSinceReferenceDate];
+    if (maxTs <= 0) { *nowValue = nowUnix; return @"unix(空表)"; }
+    if (fabs(maxTs - nowUnix) <= fabs(maxTs - nowRef)) {
+        *nowValue = nowUnix;
+        return @"unix";
+    }
+    *nowValue = nowRef;
+    return @"2001ref";
+}
+
+// 返回：
+//   shares   bundle id -> 占总能量比例（0~1）
+//   mah      bundle id -> 本轮能量换算的 mAh（PowerLog 单位按 1/1000 mAh 处理）
+//   totalMah 全表能量换算的总 mAh
+//   rows/table/epoch/error 诊断信息
 static NSDictionary *BCReadPowerUsage(NSDate *since) {
-    if (![[NSFileManager defaultManager] isReadableFileAtPath:BCPowerLogPath]) return nil;
+    NSMutableDictionary *result = [@{
+        @"shares": @{}, @"mah": @{}, @"totalMah": @0.0,
+        @"rows": @0, @"table": @"", @"epoch": @"", @"error": @""
+    } mutableCopy];
+
+    if (![[NSFileManager defaultManager] isReadableFileAtPath:BCPowerLogPath]) {
+        result[@"error"] = @"PowerLog 不可读（沙盒或路径不存在）";
+        return result;
+    }
 
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(BCPowerLogPath.fileSystemRepresentation, &db,
                         SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
         if (db) sqlite3_close(db);
-        return nil;
+        result[@"error"] = @"PowerLog 打开失败";
+        return result;
     }
     sqlite3_busy_timeout(db, 800);
 
-    // 动态定位「能量表」与「节点表」。CoreData 的表名/列名在不同 iOS 版本间会变，
-    // 所以不写死 RootNodeEnergy / Node，而是按列名特征找，尽量做到版本无关。
-    NSString *energyTable = nil, *energyCol = nil, *timeCol = nil, *nodeFKCol = nil;
-    NSString *nodeTable = nil, *nodePKCol = nil, *nameCol = nil;
-    for (NSString *t in BCAllTables(db)) {
-        NSString *lower = t.lowercaseString;
-        NSArray *cols = BCTableColumns(db, t);
-        NSString *e = BCColumnContaining(cols, @"energy");
-        NSString *ti = BCColumnContaining(cols, @"timestamp");
-        if (e && ti) {
-            // 优先 RootNodeEnergy（按应用汇总的能量），普通 NodeEnergy 只作兜底
-            if (!energyTable || [lower containsString:@"root"]) {
-                energyTable = t; energyCol = e; timeCol = ti;
-                nodeFKCol = BCColumnContaining(cols, @"node");
-            }
-        }
-        if (!nodeTable && [lower containsString:@"node"]) {
-            NSString *nm = BCColumnContaining(cols, @"name");
-            NSString *pk = BCColumnContaining(cols, @"z_pk");
-            if (nm && pk) { nodeTable = t; nameCol = nm; nodePKCol = pk; }
-        }
+    if (!BCDetectPowerLogSchema(db)) {
+        result[@"error"] = gPLSchemaError ?: @"PowerLog schema 不匹配";
+        sqlite3_close(db);
+        return result;
     }
 
-    NSDictionary *map = nil;
-    if (energyTable && nodeTable && energyCol && timeCol && nodeFKCol && nameCol && nodePKCol) {
-        // CoreData 把日期存成「距 2001-01-01 的秒数」，不是 Unix 时间戳，这里必须用 reference date
-        double start = since ? since.timeIntervalSinceReferenceDate
-                             : ([NSDate.date timeIntervalSinceReferenceDate] - 86400.0);
-        NSString *sql = [NSString stringWithFormat:
-            @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
-             "WHERE e.%@ >= ? GROUP BY n.%@",
-            nameCol, energyCol, energyTable, nodeTable, nodePKCol, nodeFKCol, timeCol, nameCol];
-        sqlite3_stmt *stmt = NULL;
-        if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
-            sqlite3_bind_double(stmt, 1, start);
-            double total = 0;
-            NSMutableDictionary *sums = [NSMutableDictionary dictionary];
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                double energy = sqlite3_column_double(stmt, 1);
-                if (energy <= 0) continue;
-                total += energy;
-                const unsigned char *text = sqlite3_column_text(stmt, 0);
-                if (!text) continue;
-                NSString *bid = BCBundleFromNode([NSString stringWithUTF8String:(const char *)text]);
-                if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
-            }
-            sqlite3_finalize(stmt);
+    double nowEpoch = 0;
+    NSString *epoch = BCPowerLogEpoch(db, &nowEpoch);
+    NSTimeInterval elapsed = since ? [NSDate.date timeIntervalSinceDate:since] : 86400.0;
+    if (elapsed < 0 || elapsed > 7 * 86400.0) elapsed = 86400.0;
+    double start = nowEpoch - elapsed;
 
-            if (total > 0 && sums.count > 0) {
-                NSMutableDictionary *result = [NSMutableDictionary dictionary];
-                for (NSString *bid in sums) result[bid] = @([sums[bid] doubleValue] / total);
-                map = result;
-            }
+    NSString *sql = [NSString stringWithFormat:
+        @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
+         "WHERE e.%@ >= ? GROUP BY n.%@",
+        BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLEnergyCol),
+        BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
+        BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
+        BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol)];
+
+    double total = 0;
+    NSInteger rows = 0;
+    NSMutableDictionary<NSString *, NSNumber *> *sums = [NSMutableDictionary dictionary];
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(stmt, 1, start);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            rows++;
+            double energy = sqlite3_column_double(stmt, 1);
+            if (energy <= 0) continue;
+            total += energy;
+            const unsigned char *text = sqlite3_column_text(stmt, 0);
+            if (!text) continue;
+            NSString *bid = BCBundleFromNode([NSString stringWithUTF8String:(const char *)text]);
+            if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
         }
+        sqlite3_finalize(stmt);
+    } else {
+        result[@"error"] = @"PowerLog 查询失败";
     }
+
+    result[@"rows"] = @(rows);
+    result[@"table"] = gPLEnergyTable ?: @"";
+    result[@"epoch"] = epoch ?: @"";
+    if (total > 0 && sums.count > 0) {
+        NSMutableDictionary *shares = [NSMutableDictionary dictionary];
+        NSMutableDictionary *mah = [NSMutableDictionary dictionary];
+        for (NSString *bid in sums) {
+            double energy = [sums[bid] doubleValue];
+            shares[bid] = @(energy / total);
+            mah[bid] = @(energy / 1000.0);   // iOS 10+ RootNodeEnergy 单位为 1/1000 mAh
+        }
+        result[@"shares"] = shares;
+        result[@"mah"] = mah;
+        result[@"totalMah"] = @(total / 1000.0);
+    } else {
+        result[@"error"] = total > 0 ? @"能量行存在，但没有应用节点" : @"本轮没有能量记录";
+    }
+
     sqlite3_close(db);
-    return map;
+    return result;
 }
 
 #pragma mark - 顶部双环
@@ -326,6 +492,15 @@ static NSString *BCClock(double value) {
             (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
 }
 
+// CPU 时间通常只有零点几秒到几十秒，用 BCClock 会被截成 0:00:00。
+// 小于 1 分钟显示带小数的秒，超过 1 分钟才用 时:分:秒。
+static NSString *BCShortClock(double value) {
+    if (value < 0) return @"—";
+    if (value < 10) return [NSString stringWithFormat:@"%.2fs", value];
+    if (value < 60) return [NSString stringWithFormat:@"%.1fs", value];
+    return BCClock(value);
+}
+
 #pragma mark - 应用行（自定义 cell）
 
 // PSStaticTextCell 在偏好设置框架里被当成不可选中的静态文本，
@@ -436,8 +611,13 @@ static NSString *BCClock(double value) {
     NSString *text;
     if (powerMode) {
         if (pct >= 0) {
-            text = (mah >= 0.5) ? [NSString stringWithFormat:@"%.0f%% · %.0fmAh", pct * 100.0, mah]
-                                : [NSString stringWithFormat:@"%.0f%%", pct * 100.0];
+            if (mah < 0) {
+                text = [NSString stringWithFormat:@"%.0f%%", pct * 100.0];
+            } else if (mah < 10) {
+                text = [NSString stringWithFormat:@"%.0f%% · %.1fmAh", pct * 100.0, mah];
+            } else {
+                text = [NSString stringWithFormat:@"%.0f%% · %.0fmAh", pct * 100.0, mah];
+            }
         } else {
             text = @"—";
         }
@@ -511,24 +691,51 @@ static const NSInteger BCTagProcSub   = 9303;
 
 - (void)loadRows {
     NSDictionary *d = BCReadState();
-    NSDictionary *cpus = d[@"procCPU"];
-    NSDictionary *runs = d[@"procRun"];
-    if (![cpus isKindOfClass:NSDictionary.class]) cpus = @{};
-    if (![runs isKindOfClass:NSDictionary.class]) runs = @{};
-    if (!cpus.count && !runs.count) {
-        self.rows = @[];
-        return;
+    NSDictionary *appCPU = [d[@"appCPU"] isKindOfClass:NSDictionary.class] ? d[@"appCPU"] : @{};
+    NSDictionary *appRun = [d[@"appRun"] isKindOfClass:NSDictionary.class] ? d[@"appRun"] : @{};
+    NSDictionary *appNames = [d[@"appNames"] isKindOfClass:NSDictionary.class] ? d[@"appNames"] : @{};
+    NSDictionary *appCPUOK = [d[@"appCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"appCPUOK"] : @{};
+    NSDictionary *procCPU = [d[@"procCPU"] isKindOfClass:NSDictionary.class] ? d[@"procCPU"] : @{};
+    NSDictionary *procRun = [d[@"procRun"] isKindOfClass:NSDictionary.class] ? d[@"procRun"] : @{};
+    NSDictionary *procCPUOK = [d[@"procCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"procCPUOK"] : @{};
+
+    NSMutableArray *list = [NSMutableArray array];
+
+    // 应用进程：用 bundle 的累计 CPU + 运行时长，名称取显示名。
+    NSMutableSet *bids = [NSMutableSet setWithArray:appRun.allKeys];
+    [bids addObjectsFromArray:appCPU.allKeys];
+    for (NSString *bid in bids) {
+        double run = [appRun[bid] doubleValue];
+        NSNumber *cpuNum = appCPU[bid];
+        NSNumber *ok = appCPUOK[bid];
+        double cpu = (ok && !ok.boolValue) ? -1 : (cpuNum ? cpuNum.doubleValue : -1);
+        if (run < 1.0 && cpu < 0.01) continue;
+        NSString *name = [appNames[bid] isKindOfClass:NSString.class] ? appNames[bid] : bid;
+        [list addObject:@{@"key": [@"app:" stringByAppendingString:bid],
+                          @"name": name, @"cpu": @(cpu), @"run": @(run), @"app": @YES}];
     }
 
-    NSArray *keys = [cpus keysSortedByValueUsingSelector:@selector(compare:)];
-    NSMutableArray *list = [NSMutableArray array];
-    for (NSInteger i = (NSInteger)keys.count - 1; i >= 0 && list.count < 300; i--) {
-        NSString *name = keys[(NSUInteger)i];
-        double cpu = [cpus[name] doubleValue];
-        double run = [runs[name] doubleValue];
-        if (cpu < 0.1 && run < 1.0) continue;
-        [list addObject:@{@"name": name, @"cpu": @(cpu), @"run": @(run)}];
+    // 未归到应用的进程（系统守护进程、扩展宿主等）。root 进程 CPU 读不到，
+    // procCPUOK 为 NO，cpu 保持 -1，界面显示「—」而不是 0。
+    NSMutableSet *names = [NSMutableSet setWithArray:procRun.allKeys];
+    [names addObjectsFromArray:procCPU.allKeys];
+    for (NSString *name in names) {
+        double run = [procRun[name] doubleValue];
+        NSNumber *ok = procCPUOK[name];
+        double cpu = (ok && !ok.boolValue) ? -1 : [procCPU[name] doubleValue];
+        if (run < 1.0 && cpu < 0.01) continue;
+        [list addObject:@{@"key": [@"proc:" stringByAppendingString:name],
+                          @"name": name, @"cpu": @(cpu), @"run": @(run), @"app": @NO}];
     }
+
+    [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        double ca = [a[@"cpu"] doubleValue], cb = [b[@"cpu"] doubleValue];
+        if (ca != cb) return ca > cb ? NSOrderedAscending : NSOrderedDescending;
+        double ra = [a[@"run"] doubleValue], rb = [b[@"run"] doubleValue];
+        if (ra != rb) return ra > rb ? NSOrderedAscending : NSOrderedDescending;
+        return [a[@"name"] localizedCompare:b[@"name"]];
+    }];
+    if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
     self.rows = list;
 }
 
@@ -538,8 +745,9 @@ static const NSInteger BCTagProcSub   = 9303;
 
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程"];
-    [group setProperty:@"右侧是各进程在本轮内累计运行时长，左侧副标题是累计 CPU 时间（用户态 + 内核态）。"
-                      @"CPU 时间低并不代表没在跑，播放、下载这类进程大多在等 I/O。数据每 5 秒刷新一次。"
+    [group setProperty:@"右侧是本轮累计运行时长，左侧副标题是累计 CPU 时间（用户态 + 内核态）。"
+                      @"应用进程的 CPU 可读；root 系统守护进程受沙盒限制，显示「—」而不是 0。"
+                      @"CPU 低并不代表没在跑，播放、下载这类进程大多在等 I/O。数据每 5 秒刷新一次。"
                 forKey:@"footerText"];
     [items addObject:group];
 
@@ -554,7 +762,7 @@ static const NSInteger BCTagProcSub   = 9303;
             PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[@"name"]
                                                                target:self set:NULL get:NULL
                                                                detail:Nil cell:PSStaticTextCell edit:Nil];
-            [spec setProperty:[@"proc:" stringByAppendingString:row[@"name"]] forKey:@"BatteryCycleKey"];
+            [spec setProperty:row[@"key"] forKey:@"BatteryCycleKey"];
             [spec setProperty:@52 forKey:@"height"];
             [items addObject:spec];
         }
@@ -609,12 +817,11 @@ static const NSInteger BCTagProcSub   = 9303;
 - (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
-    if (![key hasPrefix:@"proc:"]) return;
-    NSString *name0 = [key substringFromIndex:5];
+    if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"]) return;
 
     NSDictionary *row = nil;
     for (NSDictionary *r in self.rows) {
-        if ([r[@"name"] isEqualToString:name0]) { row = r; break; }
+        if ([r[@"key"] isEqualToString:key]) { row = r; break; }
     }
 
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -632,7 +839,7 @@ static const NSInteger BCTagProcSub   = 9303;
         [content addSubview:name];
     }
     name.text = row[@"name"];
-    name.textColor = [UIColor labelColor];
+    name.textColor = [row[@"app"] boolValue] ? [UIColor labelColor] : [UIColor secondaryLabelColor];
 
     UILabel *value = [content viewWithTag:BCTagProcValue];
     if (!value) {
@@ -654,8 +861,12 @@ static const NSInteger BCTagProcSub   = 9303;
         sub.textColor = [UIColor secondaryLabelColor];
         [content addSubview:sub];
     }
-    double cpuSec = row ? [row[@"cpu"] doubleValue] : 0;
-    sub.text = row ? [NSString stringWithFormat:@"CPU %@", BCClock(cpuSec)] : @"";
+    double cpuSec = row ? [row[@"cpu"] doubleValue] : -1;
+    if (cpuSec < 0) {
+        sub.text = [row[@"app"] boolValue] ? @"CPU —（读不到）" : @"CPU —（系统进程受限）";
+    } else {
+        sub.text = [NSString stringWithFormat:@"CPU %@", BCShortClock(cpuSec)];
+    }
     sub.frame = CGRectMake(32, H / 2.0 + 2, MAX(60, value.frame.origin.x - 32 - 8), 15);
 
     name.frame = CGRectMake(32, H / 2.0 - 19, MAX(60, value.frame.origin.x - 32 - 8), 18);
@@ -676,6 +887,10 @@ static const NSInteger BCTagDot   = 9104;
 @property(nonatomic,strong) BCRingsView *ringsView;
 @property(nonatomic,strong) NSArray<NSDictionary *> *appRows;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *powerMap;
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *powerMahMap;
+@property(nonatomic,strong) NSDictionary<NSString *, id> *powerInfo;
+@property(nonatomic) double powerLogTotalMah;
+@property(nonatomic) double batteryCapacityMah;
 @property(nonatomic,strong) NSDate *powerStamp;
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic) BOOL powerMode;   // NO = 使用时间（默认），YES = 耗电百分比
@@ -764,6 +979,29 @@ static const NSInteger BCTagDot   = 9104;
         @"⑤ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。";
     [help setProperty:rules forKey:@"footerText"];
     [items addObject:help];
+
+    PSSpecifier *diag = [PSSpecifier groupSpecifierWithName:@"诊断"];
+    [diag setProperty:@"这一组用于反馈问题：CPU 采集显示 rusage4 / taskinfo 才说明应用 CPU 可读；"
+                      @"root 系统进程受沙盒限制，CPU 会显示「—」。PowerLog 一行会给出实际表名、时间基准和节点行数。"
+                forKey:@"footerText"];
+    [items addObject:diag];
+    for (NSArray *row in @[@[@"diagVersion", @"插件版本"],
+                           @[@"diagHeartbeat", @"最近心跳"],
+                           @[@"diagCPU", @"CPU 采集"],
+                           @[@"diagProc", @"进程识别"],
+                           @[@"diagBattery", @"电池容量 / 剩余"],
+                           @[@"diagPowerLog", @"PowerLog"],
+                           @[@"diagMah", @"本轮放电"]]) {
+        PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[1]
+                                                           target:self
+                                                              set:NULL
+                                                              get:NULL
+                                                           detail:Nil
+                                                             cell:PSStaticTextCell
+                                                             edit:Nil];
+        [spec setProperty:row[0] forKey:@"BatteryCycleKey"];
+        [items addObject:spec];
+    }
 
     _specifiers = [items copy];
     return _specifiers;
@@ -859,18 +1097,35 @@ static const NSInteger BCTagDot   = 9104;
 // 本轮累计放电量（mAh）。优先用 SpringBoard 算好的剩余容量差值（cycleMah）；
 // 拿不到时退回「剩余容量差值」，再退回「电量百分比差 × 电池容量」粗算。都拿不到返回 0，界面显示 —。
 - (double)totalDischargeMah:(NSDictionary *)d {
+    // 1) SpringBoard 用 MobileGestalt 算好的精确差值。
     double mah = [d[@"cycleMah"] doubleValue];
     if (mah >= 1) return mah;
     double startMah = [d[@"cycleStartMah"] doubleValue];
     double remaining = [d[@"lastRemainingMah"] doubleValue];
     if (startMah > 0 && remaining >= 0 && startMah > remaining) return startMah - remaining;
-    double capacity = [d[@"batteryCapacityMah"] doubleValue];
+
+    // 2) 电量百分比差 × 设置页进程读到的电池容量（0.3.4 的兜底口径）。
+    double capacity = [self batteryCapacityMah];
     double start = [d[@"cycleStartPercent"] doubleValue];
     double current = [d[@"lastBatteryPercent"] doubleValue];
-    if (capacity > 100 && start > 0 && current > 0 && start > current) {
+    if (capacity > 100 && start > 0 && current >= 0 && start > current) {
         return (start - current) / 100.0 * capacity;
     }
+
+    // 3) PowerLog 能量总和（单位 1/1000 mAh）。
+    if (self.powerLogTotalMah > 0) return self.powerLogTotalMah;
     return 0;
+}
+
+- (double)batteryCapacityMah {
+    if (_batteryCapacityMah < 100) {
+        _batteryCapacityMah = BCCachedCapacityMah();
+        if (_batteryCapacityMah < 100) {
+            NSDictionary *d = BCReadState();
+            _batteryCapacityMah = [d[@"batteryCapacityMah"] doubleValue];
+        }
+    }
+    return _batteryCapacityMah >= 100 ? _batteryCapacityMah : 0;
 }
 
 - (void)buildAppRows {
@@ -884,6 +1139,15 @@ static const NSInteger BCTagDot   = 9104;
     double totalMah = [self totalDischargeMah:d];
     double now = [NSDate date].timeIntervalSince1970;
     NSDictionary *power = self.powerMap;
+    NSDictionary *powerMah = self.powerMahMap;
+
+    // PowerLog 的单位在不同系统上可能是 1/1000 mAh，也可能是别的量纲。
+    // 只要本轮已经有一个可信的总 mAh，就用它校准 PowerLog，保证各应用之和能对上。
+    double logScale = 1.0;
+    if (totalMah > 0 && self.powerLogTotalMah > 0) {
+        double s = totalMah / self.powerLogTotalMah;
+        if (s > 0.0001 && s < 100.0) logScale = s;
+    }
 
     // 运行中的应用补上「上次采样到现在」。采样 5 秒一次，这里最多补 12 秒，
     // 所以列表每秒刷新时每行都在走，而不是 5 秒跳一格。
@@ -907,7 +1171,8 @@ static const NSInteger BCTagDot   = 9104;
     }
 
     NSMutableArray *rows = [NSMutableArray array];
-    double appPowerSum = 0;
+    double appPowerSum = 0;   // 只统计 PowerLog 给出的应用占比
+    double appMahSum = 0;
     for (NSDictionary *item in items) {
         NSString *bid = item[@"bid"];
         double sec = [item[@"sec"] doubleValue];
@@ -915,36 +1180,52 @@ static const NSInteger BCTagDot   = 9104;
         NSNumber *fromLog = [power[bid] isKindOfClass:NSNumber.class] ? power[bid] : nil;
         if (fromLog) {
             pct = fromLog.doubleValue;
-            appPowerSum += pct;
+            appPowerSum += MAX(0.0, pct);
         } else if (cpuTotal > 0.001) {
-            // PowerLog 读不到时按 CPU 时间折算，保证这一列有数，页脚会说明口径
+            // PowerLog 读不到时按累计 CPU 时间折算；cpuTotal 现在是整轮累计，不再是单次采样。
             pct = [cpus[bid] doubleValue] / cpuTotal;
         }
+
+        double mah = -1;
+        NSNumber *logMah = [powerMah[bid] isKindOfClass:NSNumber.class] ? powerMah[bid] : nil;
+        if (logMah && logMah.doubleValue >= 0) {
+            mah = logMah.doubleValue * logScale;
+        } else if (pct >= 0 && totalMah > 0) {
+            mah = pct * totalMah;
+        }
+        if (mah >= 0) appMahSum += mah;
+
         NSString *name = [names[bid] isKindOfClass:NSString.class] ? names[bid] : nil;
         [rows addObject:@{@"bid": bid,
                           @"name": name.length ? name : bid,
                           @"sec": @(sec),
                           @"power": @(pct),
-                          @"mah": @(pct >= 0 ? pct * totalMah : -1)}];
+                          @"mah": @(mah)}];
     }
 
-    // 「其他进程」：未归类到应用的运行时长，同时是进入进程明细页的入口
+    // 「其他进程」：未归类到应用的运行时长，同时是进入进程明细页的入口。
     double otherSec = [d[@"otherRun"] doubleValue];
     double otherStamp = [d[@"otherSeen"] doubleValue];
     if (otherSec > 0.5 && otherStamp > 0) {
         otherSec += MIN(12.0, MAX(0.0, now - otherStamp));
     }
     double otherPct = -1;
-    if (power) {
+    if (power.count > 0) {
         otherPct = MAX(0.0, 1.0 - appPowerSum);
     } else if (cpuTotal > 0.001) {
         otherPct = [d[@"otherCPU"] doubleValue] / cpuTotal;
+    }
+    double otherMah = -1;
+    if (totalMah > 0) {
+        otherMah = MAX(0.0, totalMah - appMahSum);
+    } else if (self.powerLogTotalMah > 0) {
+        otherMah = MAX(0.0, self.powerLogTotalMah - appMahSum);
     }
     [rows addObject:@{@"bid": @"__other__",
                       @"name": @"其他进程",
                       @"sec": @(MAX(0.0, otherSec)),
                       @"power": @(otherPct),
-                      @"mah": @(otherPct >= 0 ? otherPct * totalMah : -1),
+                      @"mah": @(otherMah),
                       @"other": @YES}];
 
     self.maxAppSeconds = maxSec;
@@ -966,11 +1247,15 @@ static const NSInteger BCTagDot   = 9104;
     NSDictionary *state = BCReadState();
     NSDate *since = [state[@"cycleStart"] isKindOfClass:NSDate.class] ? state[@"cycleStart"] : nil;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSDictionary *map = BCReadPowerUsage(since);
+        NSDictionary *info = BCReadPowerUsage(since);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.powerLoading = NO;
             self.powerStamp = [NSDate date];
-            self.powerMap = map;
+            self.powerInfo = info;
+            self.powerMap = [info[@"shares"] isKindOfClass:NSDictionary.class] ? info[@"shares"] : @{};
+            self.powerMahMap = [info[@"mah"] isKindOfClass:NSDictionary.class] ? info[@"mah"] : @{};
+            self.powerLogTotalMah = [info[@"totalMah"] doubleValue];
+            [self buildAppRows];
         });
     });
 }
@@ -1020,6 +1305,47 @@ static const NSInteger BCTagDot   = 9104;
         screen = [d[@"screenOnNow"] boolValue] ? @"屏幕亮着" : @"屏幕熄灭";
     }
 
+    NSTimeInterval hbAge = heartbeat ? [NSDate.date timeIntervalSinceDate:heartbeat] : -1;
+    NSString *hbText = hbAge >= 0 ? [NSString stringWithFormat:@"%.0f 秒前", hbAge] : @"无心跳";
+
+    NSDictionary *cpuDiag = [d[@"cpuDiag"] isKindOfClass:NSDictionary.class] ? d[@"cpuDiag"] : nil;
+    NSString *cpuText = @"不可用";
+    if (cpuDiag) {
+        cpuText = [NSString stringWithFormat:@"%@ · 成功 %@ / 失败 %@ / 受限 %@",
+                   cpuDiag[@"source"] ?: @"none", cpuDiag[@"ok"] ?: @0,
+                   cpuDiag[@"fail"] ?: @0, cpuDiag[@"denied"] ?: @0];
+    }
+
+    NSString *procText = [NSString stringWithFormat:@"应用 %@ · 进程 %@",
+                          d[@"appCount"] ?: @0, d[@"procCount"] ?: @0];
+
+    double cap = [self batteryCapacityMah];
+    double remain = [d[@"lastRemainingMah"] doubleValue];
+    NSString *batText = @"读不到";
+    if (cap > 0 && remain >= 0) {
+        batText = [NSString stringWithFormat:@"%.0fmAh · 剩余 %.0fmAh", cap, remain];
+    } else if (cap > 0) {
+        batText = [NSString stringWithFormat:@"%.0fmAh · 剩余 —", cap];
+    } else if (remain >= 0) {
+        batText = [NSString stringWithFormat:@"容量 — · 剩余 %.0fmAh", remain];
+    }
+
+    NSString *plText = @"尚未读取";
+    if (self.powerInfo) {
+        NSString *err = self.powerInfo[@"error"];
+        if ([err isKindOfClass:NSString.class] && err.length) {
+            plText = err;
+        } else {
+            plText = [NSString stringWithFormat:@"%@ · %@ · %@ 行",
+                      self.powerInfo[@"table"] ?: @"", self.powerInfo[@"epoch"] ?: @"",
+                      self.powerInfo[@"rows"] ?: @0];
+        }
+    }
+
+    double cycleMah = [d[@"cycleMah"] doubleValue];
+    NSString *mahText = [NSString stringWithFormat:@"%.1fmAh · %@",
+                         cycleMah, d[@"mAhSource"] ?: @"none"];
+
     self.values = @{
         @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on],
                               @"c": BCOrange(), @"ic": BCOrange()},
@@ -1034,7 +1360,14 @@ static const NSInteger BCTagDot   = 9104;
                            @"c": [UIColor secondaryLabelColor]},
         @"cycleStart": @{@"t": @"本轮开始", @"v": [self stringForDate:d[@"cycleStart"]], @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
-        @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]}
+        @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.0-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
+        @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
+        @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
+        @"diagBattery": @{@"t": @"电池容量 / 剩余", @"v": batText, @"c": [UIColor secondaryLabelColor]},
+        @"diagPowerLog": @{@"t": @"PowerLog", @"v": plText, @"c": [UIColor secondaryLabelColor]},
+        @"diagMah": @{@"t": @"本轮放电", @"v": mahText, @"c": [UIColor secondaryLabelColor]}
     };
 
     double total = on + off;
