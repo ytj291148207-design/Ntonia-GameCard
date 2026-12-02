@@ -1563,7 +1563,7 @@ static const NSInteger BCTagDot   = 9104;
     // 与列表、总耗电用同一套口径，避免诊断数字和界面数字打架。
     double cycleMah = [self totalDischargeMah:d];
     NSString *mahText = cycleMah > 0
-        ? [NSString stringWithFormat:@"%.0fmAh · 电量差 × 容量", cycleMah]
+        ? [NSString stringWithFormat:@"%.0fmAh · 百分比差", cycleMah]
         : @"暂无记录";
 
     // 上次拔线时的电量。老数据里可能没有这个键，显示 — 而不是 0%。
