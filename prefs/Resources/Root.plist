@@ -3,14 +3,12 @@
 <plist version="1.0">
 <dict>
 	<key>title</key>
-	<string>Ntonia-游戏便捷信息卡片</string>
+	<string>游戏便捷卡片</string>
 	<key>items</key>
 	<array>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Ntonia-游戏便捷信息卡片</string>
 			<key>footerText</key>
 			<string>游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）
 1.长按进入亮度/音量调节
@@ -264,6 +262,34 @@
 			<string>进度条颜色</string>
 			<key>action</key>
 			<string>chooseProgressColor</string>
+			<key>height</key>
+			<integer>46</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>设置页背景</string>
+			<key>footerText</key>
+			<string>不选图时跟随系统深浅色：浅色白底、深色黑底。选了图则以图片为准，自动压一层暗色遮罩保证文字可读。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>选择背景图片</string>
+			<key>action</key>
+			<string>chooseSettingsBackground</string>
+			<key>height</key>
+			<integer>46</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>恢复默认背景</string>
+			<key>action</key>
+			<string>clearSettingsBackground</string>
 			<key>height</key>
 			<integer>46</integer>
 		</dict>

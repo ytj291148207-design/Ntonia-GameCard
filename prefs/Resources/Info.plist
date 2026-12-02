@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>游戏便捷卡片</string>
     <key>CFBundleExecutable</key>
     <string>PerfectGrabberSettings</string>
     <key>CFBundleIdentifier</key>
@@ -17,7 +19,7 @@
     <key>CFBundleVersion</key>
     <string>1.1</string>
     <key>PGVersion</key>
-    <string>1.1-118</string>
+    <string>2.1</string>
     <key>MinimumOSVersion</key>
     <string>15.0</string>
     <key>NSPrincipalClass</key>

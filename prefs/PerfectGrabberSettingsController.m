@@ -25,28 +25,47 @@ static const void *PGSliderStepKey = &PGSliderStepKey;
 /// PSButtonCell 右侧的当前值（圆角模式/颜色/质感），存成 specifier 属性，cell 复用时随时可取。
 static NSString *const PGButtonValueProp = @"pgDisplayValue";
 
-#pragma mark - 深色霓虹主题
+#pragma mark - 深浅色自适应主题
+
+/// 同一个颜色 getter 按当前外观返回深浅两套值：系统切换深/浅色时会自动重绘，
+/// 不需要监听通知手动刷一遍。iOS 12 及以下只返回深色那套。
+static UIColor *PGAdaptiveColor(UIColor *darkColor, UIColor *lightColor) {
+    if (@available(iOS 13.0, *)) {
+        return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+            return traits.userInterfaceStyle == UIUserInterfaceStyleLight ? lightColor : darkColor;
+        }];
+    }
+    return darkColor;
+}
 
 static UIColor *PGNeonBackground(void) {
-    return [UIColor colorWithRed:0.031f green:0.043f blue:0.063f alpha:1.0f];   // #080B10
+    // 深色沿用原来的 #080B10；浅色用极浅的灰白，和白色 cell 卡片拉开层次。
+    return PGAdaptiveColor([UIColor colorWithRed:0.031f green:0.043f blue:0.063f alpha:1.0f],
+                           [UIColor colorWithRed:0.953f green:0.961f blue:0.976f alpha:1.0f]);  // #F3F5F9
 }
 static UIColor *PGNeonTitle(void) {
-    return [UIColor colorWithRed:0.863f green:0.894f blue:0.941f alpha:1.0f];   // #DCE4F0
+    return PGAdaptiveColor([UIColor colorWithRed:0.863f green:0.894f blue:0.941f alpha:1.0f],
+                           [UIColor colorWithRed:0.067f green:0.075f blue:0.094f alpha:1.0f]);  // #111318
 }
 static UIColor *PGNeonAccent(void) {
-    return [UIColor colorWithRed:0.310f green:0.659f blue:1.000f alpha:1.0f];   // #4FA8FF
+    return PGAdaptiveColor([UIColor colorWithRed:0.310f green:0.659f blue:1.000f alpha:1.0f],
+                           [UIColor colorWithRed:0.020f green:0.396f blue:0.949f alpha:1.0f]);  // #0565F2
 }
 static UIColor *PGNeonSection(void) {
-    return [UIColor colorWithRed:0.224f green:0.839f blue:1.000f alpha:1.0f];   // #39D6FF
+    return PGAdaptiveColor([UIColor colorWithRed:0.224f green:0.839f blue:1.000f alpha:1.0f],
+                           [UIColor colorWithRed:0.043f green:0.475f blue:0.678f alpha:1.0f]);  // #0B79AD
 }
 static UIColor *PGNeonFaint(void) {
-    return [UIColor colorWithRed:0.424f green:0.486f blue:0.569f alpha:1.0f];   // #6C7C91
+    return PGAdaptiveColor([UIColor colorWithRed:0.424f green:0.486f blue:0.569f alpha:1.0f],
+                           [UIColor colorWithRed:0.478f green:0.522f blue:0.596f alpha:1.0f]);  // #7A8598
 }
 static UIColor *PGNeonTrackBlue(void) {
-    return [UIColor colorWithRed:0.043f green:0.357f blue:1.000f alpha:1.0f];   // #0B5BFF
+    return PGAdaptiveColor([UIColor colorWithRed:0.043f green:0.357f blue:1.000f alpha:1.0f],
+                           [UIColor colorWithRed:0.039f green:0.373f blue:0.949f alpha:1.0f]);
 }
 static UIColor *PGNeonTrackCyan(void) {
-    return [UIColor colorWithRed:0.125f green:0.839f blue:0.910f alpha:1.0f];   // #20D6E8
+    return PGAdaptiveColor([UIColor colorWithRed:0.125f green:0.839f blue:0.910f alpha:1.0f],
+                           [UIColor colorWithRed:0.059f green:0.706f blue:0.788f alpha:1.0f]);
 }
 
 static const CGFloat PGNeonTrackHeight = 12.0;
@@ -344,8 +363,10 @@ static void PGWriteValue(NSString *key, id value) {
     });
 }
 
-@interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate>
+@interface PerfectGrabberSettingsController () <UIColorPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, copy) NSString *activeColorKey;
+/// 当前是否有自定义背景图（pgApplyTheme 时更新，willDisplayCell 里据此决定单元格是否半透明）。
+@property (nonatomic, assign) BOOL pgBackgroundActive;
 - (UISlider *)pgFindSliderInView:(UIView *)view;
 - (UILabel *)pgFindNumericLabelInView:(UIView *)view excluding:(UILabel *)excluded;
 - (void)pgUpdateSliderValueLabel:(UISlider *)slider;
@@ -539,7 +560,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (!icon) icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
     header.iconView.image = icon;
 
-    header.titleLabel.text = @"Ntonia-游戏便捷信息卡片";
+    header.titleLabel.text = @"游戏便捷卡片";
     // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
     // 实际装的是 114 的情况。
     NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
@@ -550,16 +571,26 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 }
 
 - (void)pgApplyTheme {
+    UIImage *customBackground = [self pgCustomBackgroundImage];
+    self.pgBackgroundActive = (customBackground != nil);
+    BOOL forcedDark = self.pgBackgroundActive;
     if (@available(iOS 13.0, *)) {
-        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        // 有自定义背景图时固定深色外观：文字统一走浅色，压在暗色遮罩上永远可读；
+        // 没有自定义图时跟随系统，浅色白底深字、深色黑底浅字。
+        self.overrideUserInterfaceStyle = forcedDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
     }
     UIColor *background = PGNeonBackground();
     self.view.backgroundColor = background;
+    [self pgInstallBackgroundImageView:customBackground];
+
     UITableView *table = self.table ?: self.tableView;
     if (!table) return;
-    table.backgroundColor = background;
-    table.separatorColor = [UIColor colorWithRed:0.094f green:0.122f blue:0.153f alpha:1.0f];
-    if (table.backgroundView) table.backgroundView.backgroundColor = background;
+    table.backgroundColor = forcedDark ? [UIColor clearColor] : background;
+    table.separatorColor = PGAdaptiveColor([UIColor colorWithRed:0.094f green:0.122f blue:0.153f alpha:1.0f],
+                                           [UIColor colorWithRed:0.898f green:0.906f blue:0.922f alpha:1.0f]);
+    if (table.backgroundView) {
+        table.backgroundView.backgroundColor = forcedDark ? [UIColor clearColor] : background;
+    }
 
     // 顶部品牌区（只在没有时插入一次，避免每次进场重置滚动位置）
     if (!table.tableHeaderView) {
@@ -571,10 +602,122 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (bar) {
-        bar.barStyle = UIBarStyleBlack;
+        BOOL darkAppearance = forcedDark;
+        if (@available(iOS 13.0, *)) {
+            if (!darkAppearance) darkAppearance = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+        } else {
+            darkAppearance = YES;
+        }
+        bar.barStyle = darkAppearance ? UIBarStyleBlack : UIBarStyleDefault;
         bar.tintColor = PGNeonAccent();
         bar.titleTextAttributes = @{NSForegroundColorAttributeName: PGNeonTitle()};
     }
+}
+
+#pragma mark - 设置页背景图
+
+/// 自定义背景图固定放在 Preferences 目录，和插件的偏好 plist 同一层：
+/// 卸载插件时会被一起清掉，也不会占用户相册的空间。
+- (NSString *)pgCustomBackgroundPath {
+    return @"/var/mobile/Library/Preferences/com.netskao.perfectgrabber.settingsbg.jpg";
+}
+
+- (UIImage *)pgCustomBackgroundImage {
+    NSString *path = [self pgCustomBackgroundPath];
+    if (path.length == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
+    return [UIImage imageWithContentsOfFile:path];
+}
+
+/// 背景图铺在表格最底层，上面压一层暗色遮罩。表格和单元格之间的缝隙、
+/// 页头、屏幕左右边缘都能透出图片，同时文字始终压在足够暗的底上。
+- (void)pgInstallBackgroundImageView:(UIImage *)image {
+    UIView *host = self.view;
+    UIImageView *bg = (UIImageView *)[host viewWithTag:0xB6B6];
+    UIView *veil = (UIView *)[host viewWithTag:0xB6B7];
+    if (!image) {
+        bg.hidden = YES;
+        veil.hidden = YES;
+        return;
+    }
+    if (!bg) {
+        bg = [[UIImageView alloc] initWithFrame:host.bounds];
+        bg.tag = 0xB6B6;
+        bg.contentMode = UIViewContentModeScaleAspectFill;
+        bg.clipsToBounds = YES;
+        bg.userInteractionEnabled = NO;
+        bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [host insertSubview:bg atIndex:0];
+    }
+    if (!veil) {
+        veil = [[UIView alloc] initWithFrame:bg.bounds];
+        veil.tag = 0xB6B7;
+        veil.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.58];
+        veil.userInteractionEnabled = NO;
+        veil.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [bg addSubview:veil];
+    }
+    bg.frame = host.bounds;
+    veil.frame = bg.bounds;
+    bg.image = image;
+    bg.hidden = NO;
+    veil.hidden = NO;
+    [host sendSubviewToBack:bg];
+}
+
+- (void)chooseSettingsBackground:(PSSpecifier *)specifier {
+    (void)specifier;
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) return;
+    UIImagePickerController *picker = [UIImagePickerController new];
+    picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    picker.delegate = self;
+    picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)clearSettingsBackground:(PSSpecifier *)specifier {
+    (void)specifier;
+    [[NSFileManager defaultManager] removeItemAtPath:[self pgCustomBackgroundPath] error:NULL];
+    [self pgApplyTheme];
+    [self pgReloadSpecifiers];
+    UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker
+didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info {
+    __block UIImage *image = info[UIImagePickerControllerOriginalImage];
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (!image) return;
+        // 长边压到 1600px 再存 JPEG：原图动辄几 MB，设置页每次进场都要解码，
+        // 太大既拖慢滚动也浪费内存。
+        CGFloat maxSide = 1600.0;
+        CGSize size = image.size;
+        CGFloat scale = MIN(1.0, maxSide / MAX(size.width, size.height));
+        if (scale < 0.999) {
+            CGSize target = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
+            UIGraphicsBeginImageContextWithOptions(target, NO, 1.0);
+            [image drawInRect:CGRectMake(0.0, 0.0, target.width, target.height)];
+            UIImage *resized = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+            if (resized) image = resized;
+        }
+        NSData *data = UIImageJPEGRepresentation(image, 0.86);
+        NSString *path = [self pgCustomBackgroundPath];
+        BOOL ok = data.length > 0 && [data writeToFile:path atomically:YES];
+        if (!ok) {
+            UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+            [feedback notificationOccurred:UINotificationFeedbackTypeError];
+            return;
+        }
+        [self pgApplyTheme];
+        [self pgReloadSpecifiers];
+        UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+        [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+    }];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [picker dismissViewControllerAnimated:YES completion:nil];
 }
 
 /// 把页头宽度对齐到表格真实宽度：tableHeaderView 的宽度不会随表格自动变，
@@ -715,7 +858,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
     NSMutableArray *items = [NSMutableArray array];
 
-    PSSpecifier *main = [self boldGroupNamed:@"Ntonia-游戏便捷信息卡片"];
+    PSSpecifier *main = [self boldGroupNamed:@"游戏便捷卡片"];
     [main setProperty:@"游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）\n1.长按进入亮度/音量调节\n2.双指长按展开滑块调节卡片\n3.上滑关闭卡片"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
@@ -745,11 +888,13 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self progressStyleButtonTitle] action:@selector(cycleProgressStyle)]];
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
+    [items addObject:[self buttonNamed:@"选择背景图片" action:@selector(chooseSettingsBackground)]];
+    [items addObject:[self buttonNamed:@"恢复默认背景" action:@selector(clearSettingsBackground)]];
 
     [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
     [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"Ntonia-游戏便捷信息卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
+    [footer setProperty:@"游戏便捷卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
     [items addObject:footer];
     _pgCachedSpecifiers = items;
     return _pgCachedSpecifiers;
@@ -858,7 +1003,23 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     PGWriteValue(key, PGSliderStoredValue(key, value));
 }
 
+/// 有自定义背景图时把单元格底色换成半透明，让底图从卡片里透出来；
+/// 没有时恢复系统默认。只在状态变化时写一次，避免滚动时反复触发重排。
+- (void)pgApplyCellTranslucency:(UITableViewCell *)cell {
+    if (@available(iOS 14.0, *)) {
+        BOOL desired = self.pgBackgroundActive;
+        NSNumber *current = objc_getAssociatedObject(cell, @selector(pgApplyCellTranslucency:));
+        if (current && current.boolValue == desired) return;
+        UIBackgroundConfiguration *config = cell.backgroundConfiguration;
+        if (!config) return;
+        config.backgroundColor = desired ? [UIColor colorWithWhite:0.055 alpha:0.72] : nil;
+        cell.backgroundConfiguration = config;
+        objc_setAssociatedObject(cell, @selector(pgApplyCellTranslucency:), @(desired), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self pgApplyCellTranslucency:cell];
     // 不用 KVC 取 specifier（valueForKey: 有抛异常的可能），直接走 PSTableCell 的属性。
     PSSpecifier *cellSpecifier = nil;
     if ([cell isKindOfClass:PSTableCell.class]) cellSpecifier = ((PSTableCell *)cell).specifier;
@@ -968,7 +1129,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             } else {
                 // 有些系统上 PSGroupCell 的标题不在 textLabel 里：用长度/标点做兜底判断，
                 // 短句是分组标题，长句（含句号或换行）是脚注说明。
-                // 标题「Ntonia-游戏便捷信息卡片」是 15 个字符，之前 14 的上限把它误判成脚注，
+                // 标题「游戏便捷卡片」是 6 个字符，之前 14 的上限把长标题误判成脚注，
                 // 结果分组小标题一直没居中——上限放宽到 30，脚注仍靠句号/换行排除。
                 isHeader = text.length > 0 && text.length <= 30
                     && [text rangeOfString:@"。"].location == NSNotFound
@@ -1342,6 +1503,9 @@ static double PGSliderSnappedValue(UISlider *slider, double value) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)PGDomain);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), PGChanged,
                                          NULL, NULL, YES);
+    // 自定义背景图不在偏好里，单独删一次，重置后回到"跟随系统深浅色"。
+    [[NSFileManager defaultManager] removeItemAtPath:[self pgCustomBackgroundPath] error:NULL];
+    [self pgApplyTheme];
     [self pgReloadSpecifiers];
 }
 
