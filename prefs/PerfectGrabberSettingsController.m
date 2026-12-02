@@ -4,6 +4,8 @@
 #import <spawn.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
 #import "PGSliderCell.h"
 #import "PGSliderBar.h"
 #import "PGSpecifierKeys.h"
@@ -664,14 +666,71 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [host sendSubviewToBack:bg];
 }
 
+/// 选图入口。设置页跑在系统的「设置」App 进程里，这个进程的 Info.plist 没有
+/// `NSPhotoLibraryUsageDescription`，用 UIImagePickerController 直读相册会被系统拦掉，
+/// 表现就是点了没反应或者弹出一片空白。PHPicker 是系统独立进程的选图器，
+/// 图片由用户主动挑好再回传，既不需要相册权限，也不依赖宿主 App 的声明。
 - (void)chooseSettingsBackground:(PSSpecifier *)specifier {
     (void)specifier;
-    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) return;
+    PGAppendSettingsLog(@"点击「选择背景图片」");
+    if ([self pgPresentSystemPhotoPicker]) return;
+
+    PGAppendSettingsLog(@"PHPicker 不可用，回退 UIImagePickerController");
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) {
+        PGAppendSettingsLog(@"相册不可用：isSourceTypeAvailable 返回 NO");
+        UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+        [feedback notificationOccurred:UINotificationFeedbackTypeError];
+        return;
+    }
     UIImagePickerController *picker = [UIImagePickerController new];
     picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
     picker.delegate = self;
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:picker animated:YES completion:nil];
+}
+
+/// 弹系统 PHPicker（PhotosUI）。类没加载时先手动 dlopen 一次框架，
+/// 避免设置进程里 PhotosUI 尚未被其它模块带起来。
+- (BOOL)pgPresentSystemPhotoPicker {
+    Class pickerClass = NSClassFromString(@"PHPickerViewController");
+    Class configClass = NSClassFromString(@"PHPickerConfiguration");
+    if (!pickerClass || !configClass) {
+        dlopen("/System/Library/Frameworks/PhotosUI.framework/PhotosUI", RTLD_LAZY);
+        pickerClass = NSClassFromString(@"PHPickerViewController");
+        configClass = NSClassFromString(@"PHPickerConfiguration");
+    }
+    if (!pickerClass || !configClass) {
+        PGAppendSettingsLog(@"PhotosUI 加载失败：找不到 PHPickerViewController");
+        return NO;
+    }
+
+    id config = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(configClass, @selector(alloc)), @selector(init));
+    if (!config) return NO;
+    // 单选一张
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(config, @selector(setSelectionLimit:), 1);
+    // 只要图片，视频不列出
+    Class filterClass = NSClassFromString(@"PHPickerFilter");
+    if (filterClass) {
+        id filter = ((id (*)(id, SEL))objc_msgSend)(filterClass, @selector(imagesFilter));
+        if (filter) ((void (*)(id, SEL, id))objc_msgSend)(config, @selector(setFilter:), filter);
+    }
+
+    id picker = ((id (*)(id, SEL))objc_msgSend)(pickerClass, @selector(alloc));
+    picker = ((id (*)(id, SEL, id))objc_msgSend)(picker, @selector(initWithConfiguration:), config);
+    if (!picker) return NO;
+    ((void (*)(id, SEL, id))objc_msgSend)(picker, @selector(setDelegate:), self);
+
+    UIViewController *pickerVC = (UIViewController *)picker;
+    pickerVC.modalPresentationStyle = UIModalPresentationFullScreen;
+    UIViewController *presenter = self.navigationController ?: self;
+    if (!presenter.view.window) {
+        PGAppendSettingsLog(@"PHPicker 未弹出：presenter 不在窗口层级里");
+        return NO;
+    }
+    [presenter presentViewController:pickerVC animated:YES completion:^{
+        PGAppendSettingsLog(@"PHPicker 已弹出");
+    }];
+    return YES;
 }
 
 - (void)clearSettingsBackground:(PSSpecifier *)specifier {
@@ -683,36 +742,81 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
 }
 
-- (void)imagePickerController:(UIImagePickerController *)picker
-didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info {
-    __block UIImage *image = info[UIImagePickerControllerOriginalImage];
-    [picker dismissViewControllerAnimated:YES completion:^{
-        if (!image) return;
-        // 长边压到 1600px 再存 JPEG：原图动辄几 MB，设置页每次进场都要解码，
-        // 太大既拖慢滚动也浪费内存。
-        CGFloat maxSide = 1600.0;
-        CGSize size = image.size;
-        CGFloat scale = MIN(1.0, maxSide / MAX(size.width, size.height));
-        if (scale < 0.999) {
-            CGSize target = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
-            UIGraphicsBeginImageContextWithOptions(target, NO, 1.0);
-            [image drawInRect:CGRectMake(0.0, 0.0, target.width, target.height)];
-            UIImage *resized = UIGraphicsGetImageFromCurrentImageContext();
-            UIGraphicsEndImageContext();
-            if (resized) image = resized;
-        }
-        NSData *data = UIImageJPEGRepresentation(image, 0.86);
-        NSString *path = [self pgCustomBackgroundPath];
-        BOOL ok = data.length > 0 && [data writeToFile:path atomically:YES];
-        if (!ok) {
-            UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-            [feedback notificationOccurred:UINotificationFeedbackTypeError];
+/// PHPicker 选完图后的回调（协议方法，头文件里没引 PhotosUI，用 id 接住）。
+- (void)picker:(id)picker didFinishPicking:(NSArray *)results {
+    [(UIViewController *)picker dismissViewControllerAnimated:YES completion:nil];
+    id result = results.firstObject;
+    if (!result) {
+        PGAppendSettingsLog(@"PHPicker 返回空结果（用户取消）");
+        return;
+    }
+    id provider = ((id (*)(id, SEL))objc_msgSend)(result, NSSelectorFromString(@"itemProvider"));
+    if (!provider) {
+        PGAppendSettingsLog(@"PHPicker 结果里没有 itemProvider");
+        return;
+    }
+    SEL loadSelector = NSSelectorFromString(@"loadObjectOfClass:completionHandler:");
+    if (![provider respondsToSelector:loadSelector]) {
+        PGAppendSettingsLog(@"itemProvider 不支持 loadObjectOfClass:");
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    void (^handler)(id, NSError *) = ^(id object, NSError *error) {
+        UIImage *image = [object isKindOfClass:[UIImage class]] ? (UIImage *)object : nil;
+        if (!image) {
+            PGAppendSettingsLog([NSString stringWithFormat:@"读取所选图片失败：%@", error.localizedDescription ?: @"未知原因"]);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+                [feedback notificationOccurred:UINotificationFeedbackTypeError];
+            });
             return;
         }
-        [self pgApplyTheme];
-        [self pgReloadSpecifiers];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf pgStoreBackgroundImage:image];
+        });
+    };
+    ((void (*)(id, SEL, Class, id))objc_msgSend)(provider, loadSelector, [UIImage class], handler);
+}
+
+/// 存图：长边压到 1600px 再写 JPEG。原图动辄几 MB，设置页每次进场都要解码，
+/// 太大既拖慢滚动也浪费内存。
+- (void)pgStoreBackgroundImage:(UIImage *)image {
+    if (!image) return;
+    CGFloat maxSide = 1600.0;
+    CGSize size = image.size;
+    CGFloat scale = MIN(1.0, maxSide / MAX(size.width, size.height));
+    if (scale < 0.999 && size.width > 0.0 && size.height > 0.0) {
+        CGSize target = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
+        UIGraphicsBeginImageContextWithOptions(target, NO, 1.0);
+        [image drawInRect:CGRectMake(0.0, 0.0, target.width, target.height)];
+        UIImage *resized = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (resized) image = resized;
+    }
+    NSData *data = UIImageJPEGRepresentation(image, 0.86);
+    NSString *path = [self pgCustomBackgroundPath];
+    BOOL ok = data.length > 0 && [data writeToFile:path atomically:YES];
+    if (!ok) {
+        PGAppendSettingsLog([NSString stringWithFormat:@"背景图写入失败：%@", path]);
         UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-        [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+        [feedback notificationOccurred:UINotificationFeedbackTypeError];
+        return;
+    }
+    PGAppendSettingsLog([NSString stringWithFormat:@"背景图已保存：%@（%.0f×%.0f，%lu 字节）",
+                         path, image.size.width, image.size.height, (unsigned long)data.length]);
+    [self pgApplyTheme];
+    [self pgReloadSpecifiers];
+    UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+}
+
+/// 老系统兜底路径（iOS 13 及以下才会走到，本插件最低支持 15，正常不会触发）。
+- (void)imagePickerController:(UIImagePickerController *)picker
+didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info {
+    UIImage *image = info[UIImagePickerControllerOriginalImage];
+    __weak typeof(self) weakSelf = self;
+    [picker dismissViewControllerAnimated:YES completion:^{
+        [weakSelf pgStoreBackgroundImage:image];
     }];
 }
 

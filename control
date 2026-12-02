@@ -1,6 +1,6 @@
 Package: com.netskao.perfectgrabber
 Name: 游戏便捷卡片
-Version: 2.1
+Version: 2.2
 Architecture: iphoneos-arm64
 Description: 游戏界面下拉通知栏感受震动呼出卡片，再次下拉展开播放控制
 Maintainer: Ntonia

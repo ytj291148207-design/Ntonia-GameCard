@@ -526,3 +526,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 
 - **改名**：插件名称改为「游戏便捷卡片」，`control` 的 `Name`、设置页导航栏标题、页头大标题、`Info.plist` 的 `CFBundleDisplayName` 全部同步；包标识 `com.netskao.perfectgrabber` 未动，可直接覆盖升级。
 - **设置页背景自定义**：新增「设置页背景」分组（选择背景图片 / 恢复默认背景）。无自定义图时跟随系统深浅色——浅色用 `#EEF1F6` 近白、深色用原 `#080B10`；选了图则以图片为准，压 58% 黑色遮罩、正文固定浅色，卡片转 72% 半透明让底图透出。图片存盘前压到长边 1600px JPEG。所有主题色改为动态色（`UIColor` + `traitCollection`），浅色下分组标题/数值/轨道渐变同步转深色。「恢复默认设置」一并清除背景图。
+
+## 2.2（2026-12-03）
+
+- **修复设置页选不了照片**：设置页跑在系统「设置」App 进程里，该进程 Info.plist 没有 `NSPhotoLibraryUsageDescription`，`UIImagePickerController` 直读相册会被系统拦掉（点了没反应或弹空白）。改用 `PHPickerViewController`（PhotosUI，iOS 14+）：选图在系统独立进程里完成，只把用户挑中的那张回传，不需要相册权限、也不依赖宿主声明。类未加载时先 `dlopen` PhotosUI；PHPicker 不可用才回退旧接口。
+- 新增选图全链路日志（按钮点击 / picker 弹出 / 读取失败 / 写入结果），写到 `/var/mobile/Media/PerfectGrabber-settings.log`，方便真机定位。
