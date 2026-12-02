@@ -473,6 +473,11 @@ static void BCSampleApps(NSDate *now) {
     NSMutableDictionary *pCPU = BCMap(@"procCPU");
 
     NSMutableArray *running = [NSMutableArray array];
+    // Multiple live PIDs can belong to one app (main process + extensions).
+    // Add wall-clock runtime once per bundle per sample, while still summing CPU per PID.
+    NSMutableSet<NSString *> *runtimeCountedBundles = [NSMutableSet set];
+    NSMutableSet<NSString *> *runtimeCountedProcessNames = [NSMutableSet set];
+    NSMutableSet<NSString *> *otherRuntimeCountedNames = [NSMutableSet set];
     double otherRun = 0, otherCPU = 0, cpuTotal = 0;
 
     for (int i = 0; i < n; i++) {
@@ -502,8 +507,12 @@ static void BCSampleApps(NSDate *now) {
 
         if (bid.length) {
             if (active && delta > 0) {
-                run[bid] = @([run[bid] doubleValue] + delta);
-                seen[bid] = @(now.timeIntervalSince1970);
+                if (![runtimeCountedBundles containsObject:bid]) {
+                    [runtimeCountedBundles addObject:bid];
+                    run[bid] = @([run[bid] doubleValue] + delta);
+                    seen[bid] = @(now.timeIntervalSince1970);
+                }
+                // CPU is process time, so continue summing every PID under this bundle.
                 cpus[bid] = @([cpus[bid] doubleValue] + cpuDelta);
             }
             if (![running containsObject:bid]) [running addObject:bid];
@@ -521,9 +530,17 @@ static void BCSampleApps(NSDate *now) {
             }
             if (!name.length) name = [NSString stringWithFormat:@"pid %d", pid];
             if (active && delta > 0) {
-                pRun[name] = @([pRun[name] doubleValue] + delta);
+                // Process details aggregate PIDs by name, so add wall time once
+                // per displayed name while retaining per-PID CPU totals.
+                if (![runtimeCountedProcessNames containsObject:name]) {
+                    [runtimeCountedProcessNames addObject:name];
+                    pRun[name] = @([pRun[name] doubleValue] + delta);
+                }
                 pCPU[name] = @([pCPU[name] doubleValue] + cpuDelta);
-                if (info.pbi_uid == 501) otherRun += delta;
+                if (info.pbi_uid == 501 && ![otherRuntimeCountedNames containsObject:name]) {
+                    [otherRuntimeCountedNames addObject:name];
+                    otherRun += delta;
+                }
             }
             otherCPU += cpuDelta;
             cpuTotal += cpuDelta;

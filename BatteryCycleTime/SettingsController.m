@@ -538,9 +538,8 @@ static const NSInteger BCTagProcSub   = 9303;
 
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程"];
-    [group setProperty:@"右侧是各进程在本轮内累计消耗的 CPU 时间（用户态 + 内核态），"
-                      @"副标题是它在运行状态下的累计时长。CPU 时间低并不代表没在跑，"
-                      @"播放、下载这类进程大多在等 I/O。数据每 5 秒刷新一次。"
+    [group setProperty:@"右侧是各进程在本轮内累计运行时长，左侧副标题是累计 CPU 时间（用户态 + 内核态）。"
+                      @"CPU 时间低并不代表没在跑，播放、下载这类进程大多在等 I/O。数据每 5 秒刷新一次。"
                 forKey:@"footerText"];
     [items addObject:group];
 
@@ -642,7 +641,7 @@ static const NSInteger BCTagProcSub   = 9303;
         value.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
         [content addSubview:value];
     }
-    value.text = row ? BCClock([row[@"cpu"] doubleValue]) : @"—";
+    value.text = row ? BCClock([row[@"run"] doubleValue]) : @"—";
     value.textColor = [UIColor labelColor];
     [value sizeToFit];
     value.frame = CGRectMake(W - 32 - value.frame.size.width, (H - 18) / 2.0, value.frame.size.width, 18);
@@ -655,8 +654,8 @@ static const NSInteger BCTagProcSub   = 9303;
         sub.textColor = [UIColor secondaryLabelColor];
         [content addSubview:sub];
     }
-    double runSec = row ? [row[@"run"] doubleValue] : 0;
-    sub.text = runSec > 0 ? [NSString stringWithFormat:@"运行 %@", BCClock(runSec)] : @"";
+    double cpuSec = row ? [row[@"cpu"] doubleValue] : 0;
+    sub.text = row ? [NSString stringWithFormat:@"CPU %@", BCClock(cpuSec)] : @"";
     sub.frame = CGRectMake(32, H / 2.0 + 2, MAX(60, value.frame.origin.x - 32 - 8), 15);
 
     name.frame = CGRectMake(32, H / 2.0 - 19, MAX(60, value.frame.origin.x - 32 - 8), 18);
