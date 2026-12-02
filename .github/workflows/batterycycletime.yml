@@ -7,7 +7,7 @@ on:
       - '.github/workflows/batterycycletime.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: macos-15
@@ -77,6 +77,19 @@ jobs:
           chmod +x BatteryCycleTime/build-roothide.sh
           BatteryCycleTime/build-roothide.sh dist/batterycycletime/BatteryCycleTime_rootless.deb dist/batterycycletime/BatteryCycleTime_roothide.deb
           shasum -a 256 dist/batterycycletime/*.deb
+      - name: Publish DEBs to artifacts branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan battery-artifacts-build
+          git rm -rf . || true
+          cp dist/batterycycletime/*.deb .
+          shasum -a 256 *.deb > SHA256SUMS.txt
+          printf '# BatteryCycleTime build artifacts\n\n%s\n' "$GITHUB_SHA" > README.md
+          git add *.deb SHA256SUMS.txt README.md
+          git commit -m "BatteryCycleTime ${GITHUB_SHA::7} artifacts"
+          git push --force origin HEAD:battery-artifacts
       - uses: actions/upload-artifact@v4
         with:
           name: BatteryCycleTime-rootless-roothide
