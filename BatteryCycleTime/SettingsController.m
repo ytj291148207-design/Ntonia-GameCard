@@ -1420,6 +1420,26 @@ static NSInteger gProcSortMode = 1;
     [self configureCell:cell atIndexPath:indexPath];
 }
 
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    if ([[spec propertyForKey:@"BatteryCycleKey"] isEqualToString:@"procsort"]) {
+        // 同主页面：排序行单独用 PSTableCell，不用 PSStaticTextCell。
+        static NSString *identifier = @"BCProcSortRow";
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+        if (!cell) {
+            cell = [[PSTableCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                      reuseIdentifier:identifier
+                                            specifier:spec];
+        }
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.userInteractionEnabled = YES;
+        cell.contentView.userInteractionEnabled = YES;
+        [self configureCell:cell atIndexPath:indexPath];
+        return cell;
+    }
+    return [super tableView:tableView cellForRowAtIndexPath:indexPath];
+}
+
 - (void)bcInstallSortControlOnCell:(UITableViewCell *)cell {
     UIView *content = cell.contentView;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -2222,6 +2242,22 @@ static const NSInteger BCTagDot   = 9104;
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    if ([key isEqualToString:@"sort"]) {
+        // 排序行也用自己的 cell，别用 PSStaticTextCell —— 那种 cell 是「静态文本」，
+        // 在 Preferences 里本来就不为交互设计，之前的控件点不动很可能就是它。
+        static NSString *sortIdentifier = @"BCSortRow";
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:sortIdentifier];
+        if (!cell) {
+            cell = [[PSTableCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                      reuseIdentifier:sortIdentifier
+                                            specifier:spec];
+        }
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.userInteractionEnabled = YES;
+        cell.contentView.userInteractionEnabled = YES;
+        [self configureCell:cell atIndexPath:indexPath];
+        return cell;
+    }
     if ([key hasPrefix:@"app:"]) {
         // 应用行不走 Preferences 的默认 cell：PSStaticTextCell 不可选中，点击事件会被拦掉。
         // 这里直接给自定义 cell，触摸与排版都由自己接管。
