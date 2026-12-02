@@ -309,42 +309,6 @@ static NSString *BCDisplayNameOfBundleID(NSString *bid) {
     return nil;
 }
 
-#pragma mark - 电池剩余容量（MobileGestalt）
-
-// SpringBoard 里不能碰 AppleSmartBattery：0.3.4 已经踩过一次，部分机型会
-// 干扰电源管理直接安全模式。MobileGestalt 的 BatteryCurrentCapacity 是
-// 系统自己缓存的剩余 mAh，不需要 IOKit，也不需要 entitlement。
-// 运行时 dlsym，避免把 libMobileGestalt 写进依赖。
-typedef CFTypeRef (*BCMGCopyAnswerFn)(CFStringRef);
-static double BCMobileGestaltCapacityMah(void) {
-    static BCMGCopyAnswerFn copyAnswer = NULL;
-    static BOOL resolved = NO;
-    if (!resolved) {
-        resolved = YES;
-        void *handle = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_LAZY);
-        if (handle) copyAnswer = (BCMGCopyAnswerFn)dlsym(handle, "MGCopyAnswer");
-    }
-    if (!copyAnswer) return -1;
-
-    // iOS 16 同时接受明文 key 与混淆 key；两个都试，谁先返回就用谁。
-    CFStringRef keys[2] = {
-        CFSTR("BatteryCurrentCapacity"),
-        CFSTR("f2DlVMUVcV+MeWs/g2ku+g")
-    };
-    for (int i = 0; i < 2; i++) {
-        CFTypeRef value = copyAnswer(keys[i]);
-        if (!value) continue;
-        double result = -1;
-        if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            int64_t x = 0;
-            if (CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &x)) result = (double)x;
-        }
-        CFRelease(value);
-        if (result > 0) return result;
-    }
-    return -1;
-}
-
 #pragma mark - 记账
 
 static NSInteger BCBatteryPercent(void);
@@ -376,11 +340,14 @@ static void BCStartCycle(NSDate *now) {
     gState[@"screenOffSeconds"] = @0;
     gState[@"cycleMah"] = @0;
     gState[@"cycleStartPercent"] = @(BCBatteryPercent());
-    double startMah = BCMobileGestaltCapacityMah();
-    gState[@"cycleStartMah"] = @(startMah);
+    // 不再用 MobileGestalt 的 BatteryCurrentCapacity 当 mAh：iOS 16 上这个值
+    // 返回的是电量百分比（49 就是 49%），做成差值会得到「剩余 49mAh」
+    // 「本轮放电 3139mAh」这种明显错的数字。这里只记百分比，放电量统一由
+    // 设置页按「百分比差 × 电池容量」换算，口径可解释、不会跑飞。
+    gState[@"cycleStartMah"] = @(-1);
     gState[@"lastRemainingMah"] = @(-1);
     gState[@"firstPercentAfterStart"] = @(-1);
-    gMAhSource = (startMah >= 0) ? @"mobilegestalt" : @"percent";
+    gMAhSource = @"percent";
     gState[@"mAhSource"] = gMAhSource;
     for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appSeen", @"appCPU",
                             @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames",
@@ -719,37 +686,20 @@ static void BCSample(void) {
     // 3) 剩余屏幕时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
-    // 4) 本轮放电量（mAh）。
-    //    SpringBoard 侧不读 AppleSmartBattery（会触发部分机型安全模式），
-    //    改用 MobileGestalt 的 BatteryCurrentCapacity（剩余 mAh）做起点差值；
-    //    读不到时只记百分比，由设置页按「百分比差 × 电池容量」兜底。
-    double remainingMah = BCMobileGestaltCapacityMah();
-    if (BCFlag(@"active") && !charging) {
-        if (percent >= 0 && BCNumber(@"cycleStartPercent") <= 0) {
-            gState[@"cycleStartPercent"] = @(percent);
-        }
-        if (percent >= 0 && BCNumber(@"firstPercentAfterStart") <= 0) {
-            gState[@"firstPercentAfterStart"] = @(percent);
-        }
-        if (remainingMah >= 0) {
-            double startMah = BCNumber(@"cycleStartMah");
-            if (startMah < 0) {
-                gState[@"cycleStartMah"] = @(remainingMah);
-            } else {
-                double used = startMah - remainingMah;
-                if (used >= 0) {
-                    gState[@"cycleMah"] = @(MAX(BCNumber(@"cycleMah"), used));
-                    gDirty = YES;
-                }
+    // 4) 本轮放电量：SpringBoard 侧只记电量百分比，mAh 由设置页换算
+    //    （百分比差 × 电池容量）。不碰 AppleSmartBattery，也不再用
+    //    MobileGestalt — 它给的是百分比，当 mAh 用会算出离谱的数。
+    if (percent >= 0) {
+        if (BCFlag(@"active") && !charging) {
+            if (BCNumber(@"cycleStartPercent") <= 0) {
+                gState[@"cycleStartPercent"] = @(percent);
             }
-            gState[@"lastRemainingMah"] = @(remainingMah);
-            gMAhSource = @"mobilegestalt";
-        } else {
-            gMAhSource = @"percent";
+            if (BCNumber(@"firstPercentAfterStart") <= 0) {
+                gState[@"firstPercentAfterStart"] = @(percent);
+            }
         }
-    } else if (remainingMah >= 0) {
-        gState[@"lastRemainingMah"] = @(remainingMah);
-        if (gMAhSource.length == 0 || [gMAhSource isEqualToString:@"none"]) gMAhSource = @"mobilegestalt";
+        gState[@"lastRemainingMah"] = @(-1);
+        gMAhSource = @"percent";
     }
     gState[@"mAhSource"] = gMAhSource;
     gLastSampleDate = now;

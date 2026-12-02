@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
+#import <errno.h>
 #import <math.h>
 #import <sqlite3.h>
 #import <Preferences/PSListController.h>
@@ -9,7 +10,48 @@
 
 static NSString * const BCStatePath       = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static NSString * const BCLegacyStatePath = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
-static NSString * const BCPowerLogPath    = @"/var/mobile/Library/BatteryLife/CurrentPowerlog.PLSQL";
+static NSString * const BCPowerLogDir     = @"/var/mobile/Library/BatteryLife";
+
+// PowerLog 的文件名不保证一直是 CurrentPowerlog.PLSQL，RootHide 下
+// Preferences 进程还可能被沙盒直接挡住。这里实地探测一次，把「到底哪一步
+// 失败」写进诊断，而不是笼统地说「不可读」。返回 nil 时 gPLPathError 有效。
+static NSString *gPLPathError = nil;
+static NSString *BCResolvePowerLogPath(void) {
+    static NSString *cached = nil;
+    static BOOL tried = NO;
+    if (tried) return cached;
+    tried = YES;
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSString *name in @[@"CurrentPowerlog.PLSQL", @"CurrentPowerlog.plsql",
+                             @"CurrentPowerlog.PLSQL.gz", @"CurrentPowerlog.sqlite"]) {
+        NSString *path = [BCPowerLogDir stringByAppendingPathComponent:name];
+        if ([fm isReadableFileAtPath:path]) { cached = path; return cached; }
+    }
+
+    NSError *err = nil;
+    NSArray *list = [fm contentsOfDirectoryAtPath:BCPowerLogDir error:&err];
+    if (list) {
+        for (NSString *name in list) {
+            if ([name.lowercaseString hasSuffix:@".plsql"]) {
+                NSString *path = [BCPowerLogDir stringByAppendingPathComponent:name];
+                if ([fm isReadableFileAtPath:path]) { cached = path; return cached; }
+                gPLPathError = [NSString stringWithFormat:@"无权限 %@", name];
+                return nil;
+            }
+        }
+        gPLPathError = [NSString stringWithFormat:@"目录内无 PLSQL（%lu 项）", (unsigned long)list.count];
+        return nil;
+    }
+    if (err.code == NSFileReadNoPermissionError || err.code == EACCES) {
+        gPLPathError = @"沙盒拒绝";
+    } else if (err.code == NSFileNoSuchFileError || err.code == ENOENT) {
+        gPLPathError = @"目录不存在";
+    } else {
+        gPLPathError = [NSString stringWithFormat:@"读取失败 errno %ld", (long)err.code];
+    }
+    return nil;
+}
 
 // BatteryPower.m 编进设置 bundle，绝不在 SpringBoard 里读 AppleSmartBattery。
 extern double BCCapacityMilliampHours(void);
@@ -64,6 +106,87 @@ static void BCWriteSortMode(NSInteger mode) {
     [defaults setInteger:value forKey:BCSortModeKey];
     [defaults synchronize];
 }
+
+#pragma mark - 排序控件
+
+// 0.4.2 用整行点击（PSLinkCell）不触发 didSelect；0.4.3 用系统
+// PSSegmentCell 在本机渲染成空白（Preferences 私有实现差异）。
+// 干脆自绘：PSTableCell 上放原生 UISegmentedControl，触摸由控件自己
+// 处理，不经过表格选中逻辑，一定有字、一定点得动。
+static NSString * const BCSortChangedNotification = @"BCSortModeChanged";
+static const NSInteger BCSortSegmentTag = 9401;
+static const NSInteger BCSortTitleTag   = 9402;
+
+@interface BCSortCell : PSTableCell
+@end
+
+@implementation BCSortCell {
+    UILabel *_bcTitle;
+    UISegmentedControl *_bcSegment;
+}
+
+// Preferences 创建自定义 cell 时可能走带 specifier 的初始化，也可能只走
+// 普通的 initWithStyle:，两条路都接住，控件一定会被建出来。
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) [self bcSetupSubviews];
+    return self;
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)reuseIdentifier
+                    specifier:(PSSpecifier *)specifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier];
+    if (self) [self bcSetupSubviews];
+    return self;
+}
+
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
+    [super refreshCellContentsWithSpecifier:specifier];
+    [self bcSetupSubviews];
+    _bcSegment.selectedSegmentIndex = BCReadSortMode();
+    [self setNeedsLayout];
+}
+
+- (void)bcSetupSubviews {
+    if (_bcSegment) return;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    self.accessoryType = UITableViewCellAccessoryNone;
+    if ([self respondsToSelector:@selector(textLabel)]) self.textLabel.hidden = YES;
+
+    _bcTitle = [UILabel new];
+    _bcTitle.tag = BCSortTitleTag;
+    _bcTitle.text = @"排序";
+    _bcTitle.font = [UIFont systemFontOfSize:16];
+    _bcTitle.textColor = [UIColor labelColor];
+    [self.contentView addSubview:_bcTitle];
+
+    _bcSegment = [[UISegmentedControl alloc] initWithItems:@[@"按时间", @"按耗电"]];
+    _bcSegment.tag = BCSortSegmentTag;
+    _bcSegment.selectedSegmentIndex = BCReadSortMode();
+    [_bcSegment addTarget:self action:@selector(bcSegmentChanged:)
+         forControlEvents:UIControlEventValueChanged];
+    [self.contentView addSubview:_bcSegment];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    [_bcTitle sizeToFit];
+    _bcTitle.frame = CGRectMake(16, (H - _bcTitle.frame.size.height) / 2.0,
+                                _bcTitle.frame.size.width, _bcTitle.frame.size.height);
+    CGFloat x = CGRectGetMaxX(_bcTitle.frame) + 12;
+    _bcSegment.frame = CGRectMake(x, (H - 30) / 2.0, MAX(150, W - x - 16), 30);
+}
+
+- (void)bcSegmentChanged:(UISegmentedControl *)sender {
+    BCWriteSortMode(sender.selectedSegmentIndex);
+    [[NSNotificationCenter defaultCenter] postNotificationName:BCSortChangedNotification object:nil];
+}
+
+@end
 
 #pragma mark - 应用图标
 
@@ -316,16 +439,18 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         @"rows": @0, @"table": @"", @"epoch": @"", @"error": @""
     } mutableCopy];
 
-    if (![[NSFileManager defaultManager] isReadableFileAtPath:BCPowerLogPath]) {
-        result[@"error"] = @"PowerLog 不可读（沙盒或路径不存在）";
+    NSString *logPath = BCResolvePowerLogPath();
+    if (!logPath) {
+        result[@"error"] = gPLPathError.length ? gPLPathError : @"找不到 PowerLog";
         return result;
     }
 
     sqlite3 *db = NULL;
-    if (sqlite3_open_v2(BCPowerLogPath.fileSystemRepresentation, &db,
+    if (sqlite3_open_v2(logPath.fileSystemRepresentation, &db,
                         SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
+        int code = db ? sqlite3_errcode(db) : -1;
         if (db) sqlite3_close(db);
-        result[@"error"] = @"PowerLog 打开失败";
+        result[@"error"] = [NSString stringWithFormat:@"打开失败（%d）", code];
         return result;
     }
     sqlite3_busy_timeout(db, 800);
@@ -897,6 +1022,8 @@ static const NSInteger BCTagDot   = 9104;
 @property(nonatomic) BOOL powerMode;   // NO = 使用时间（默认），YES = 耗电百分比
 @property(nonatomic) NSUInteger specifierAppCount;
 @property(nonatomic) double maxAppSeconds;
+@property(nonatomic) NSInteger lastSortMode;
+@property(nonatomic) BOOL sortReloading;
 @end
 
 @implementation BatteryCycleTimeSettingsController
@@ -931,20 +1058,17 @@ static const NSInteger BCTagDot   = 9104;
     [appGroup setProperty:footer forKey:@"footerText"];
     [items addObject:appGroup];
 
-    // 排序做成原生分段控件，放在列表第一行：点「按时间 / 按耗电」直接切，
-    // 不依赖整行点击（PSLinkCell 在偏好设置里经常吞掉 didSelect）。
+    // 排序：自绘分段控件放在「应用使用」第一行，点标签即切，不依赖整行点击。
     PSSpecifier *sortSpec = [PSSpecifier preferenceSpecifierNamed:@"排序"
                                                            target:self
-                                                              set:@selector(setSortMode:forSpecifier:)
-                                                              get:@selector(getSortModeForSpecifier:)
+                                                              set:NULL
+                                                              get:NULL
                                                            detail:Nil
-                                                             cell:PSSegmentCell
+                                                             cell:PSStaticTextCell
                                                              edit:Nil];
-    [sortSpec setProperty:@[@0, @1] forKey:@"validValues"];
-    [sortSpec setProperty:@[@"按时间", @"按耗电"] forKey:@"validTitles"];
-    [sortSpec setProperty:@[@0, @1] forKey:@"values"];
-    [sortSpec setProperty:@[@"按时间", @"按耗电"] forKey:@"titles"];
-    [sortSpec setProperty:@44 forKey:@"height"];
+    [sortSpec setProperty:[BCSortCell class] forKey:PSCellClassKey];
+    [sortSpec setProperty:@"sort" forKey:@"BatteryCycleKey"];
+    [sortSpec setProperty:@48 forKey:@"height"];
     [items addObject:sortSpec];
 
     if (self.appRows.count == 0) {
@@ -977,6 +1101,7 @@ static const NSInteger BCTagDot   = 9104;
                            @[@"screenState", @"采样状态"],
                            @[@"lastCharging", @"电源状态"],
                            @[@"cycleStart", @"本轮开始"],
+                           @[@"cycleStartLevel", @"拔电电量"],
                            @[@"cycleEnd", @"本轮结束"]]) {
         PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[1]
                                                            target:self
@@ -996,7 +1121,7 @@ static const NSInteger BCTagDot   = 9104;
         @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始。\n"
         @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新并把最近几秒补上，所以秒数连续跳动。\n"
         @"⑤ 应用时长按进程存活累计，每秒刷新；列表可在「按时间」和「按耗电」之间切换排序。\n"
-        @"⑥ 耗电优先用剩余 mAh 差值，读不到按电量百分比差 × 电池容量。\n"
+        @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不估算。\n"
         @"⑦ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。";
     [help setProperty:rules forKey:@"footerText"];
     [items addObject:help];
@@ -1031,8 +1156,35 @@ static const NSInteger BCTagDot   = 9104;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"电池周期-屏幕使用情况统计";
+    self.lastSortMode = -1;
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(bcSortModeChanged:)
+                                                 name:BCSortChangedNotification
+                                               object:nil];
     [self buildHeader];
     [self refreshValues];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+// 分段控件是在 cell 内部改的值，此刻重建整表会把正在处理触摸的那个 cell
+// 拆掉，所以推迟一帧再重排。
+- (void)bcSortModeChanged:(NSNotification *)note {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf applySortModeChange]; });
+}
+
+- (void)applySortModeChange {
+    if (self.sortReloading) return;
+    self.sortReloading = YES;
+    self.lastSortMode = BCReadSortMode();
+    _specifiers = nil;
+    [self reloadSpecifiers];
+    self.specifierAppCount = self.appRows.count;
+    [self refreshValues];
+    self.sortReloading = NO;
 }
 
 - (void)buildHeader {
@@ -1115,25 +1267,18 @@ static const NSInteger BCTagDot   = 9104;
     return delta;
 }
 
-// 本轮累计放电量（mAh）。优先用 SpringBoard 算好的剩余容量差值（cycleMah）；
-// 拿不到时退回「剩余容量差值」，再退回「电量百分比差 × 电池容量」粗算。都拿不到返回 0，界面显示 —。
+// 本轮累计放电量（mAh）。统一用「电量百分比差 × 电池容量」：
+// 百分比是系统公布、单调可信的量，容量由设置包从 IOKit 读（4436mAh 这种）。
+// 不再用 MobileGestalt 的 BatteryCurrentCapacity —— 它给的是百分比，
+// 当 mAh 差值用会算出「剩余 49mAh」「放电 3139mAh」这种错数。
 - (double)totalDischargeMah:(NSDictionary *)d {
-    // 1) SpringBoard 用 MobileGestalt 算好的精确差值。
-    double mah = [d[@"cycleMah"] doubleValue];
-    if (mah >= 1) return mah;
-    double startMah = [d[@"cycleStartMah"] doubleValue];
-    double remaining = [d[@"lastRemainingMah"] doubleValue];
-    if (startMah > 0 && remaining >= 0 && startMah > remaining) return startMah - remaining;
-
-    // 2) 电量百分比差 × 设置页进程读到的电池容量（0.3.4 的兜底口径）。
     double capacity = [self batteryCapacityMah];
     double start = [d[@"cycleStartPercent"] doubleValue];
     double current = [d[@"lastBatteryPercent"] doubleValue];
     if (capacity > 100 && start > 0 && current >= 0 && start > current) {
         return (start - current) / 100.0 * capacity;
     }
-
-    // 3) PowerLog 能量总和（单位 1/1000 mAh）。
+    // PowerLog 能量总和（单位 1/1000 mAh）兜底，读得到才用。
     if (self.powerLogTotalMah > 0) return self.powerLogTotalMah;
     return 0;
 }
@@ -1325,6 +1470,15 @@ static const NSInteger BCTagDot   = 9104;
 }
 
 - (void)refreshValues {
+    // 兜底：分段控件改完值如果通知没送到（Preferences 有时会吞），
+    // 这里每秒比对一次，发现变了同样重排。
+    NSInteger sortMode = BCReadSortMode();
+    if (self.lastSortMode >= 0 && sortMode != self.lastSortMode) {
+        [self applySortModeChange];
+        return;
+    }
+    self.lastSortMode = sortMode;
+
     NSDictionary *d = BCReadState();
     BOOL active = [d[@"active"] boolValue];
     BOOL charging = [d[@"lastCharging"] boolValue];
@@ -1384,14 +1538,14 @@ static const NSInteger BCTagDot   = 9104;
                           d[@"appCount"] ?: @0, d[@"procCount"] ?: @0];
 
     double cap = [self batteryCapacityMah];
-    double remain = [d[@"lastRemainingMah"] doubleValue];
+    double pct = [d[@"lastBatteryPercent"] doubleValue];
     NSString *batText = @"读不到";
-    if (cap > 0 && remain >= 0) {
-        batText = [NSString stringWithFormat:@"%.0fmAh · 剩余 %.0fmAh", cap, remain];
+    if (cap > 0 && pct >= 0) {
+        batText = [NSString stringWithFormat:@"%.0fmAh · 剩 %.0f%%", cap, pct];
     } else if (cap > 0) {
-        batText = [NSString stringWithFormat:@"%.0fmAh · 剩余 —", cap];
-    } else if (remain >= 0) {
-        batText = [NSString stringWithFormat:@"容量 — · 剩余 %.0fmAh", remain];
+        batText = [NSString stringWithFormat:@"%.0fmAh · 剩 —", cap];
+    } else if (pct >= 0) {
+        batText = [NSString stringWithFormat:@"容量 — · 剩 %.0f%%", pct];
     }
 
     NSString *plText = @"尚未读取";
@@ -1406,9 +1560,16 @@ static const NSInteger BCTagDot   = 9104;
         }
     }
 
-    double cycleMah = [d[@"cycleMah"] doubleValue];
-    NSString *mahText = [NSString stringWithFormat:@"%.1fmAh · %@",
-                         cycleMah, d[@"mAhSource"] ?: @"none"];
+    // 与列表、总耗电用同一套口径，避免诊断数字和界面数字打架。
+    double cycleMah = [self totalDischargeMah:d];
+    NSString *mahText = cycleMah > 0
+        ? [NSString stringWithFormat:@"%.0fmAh · 电量差 × 容量", cycleMah]
+        : @"暂无记录";
+
+    // 上次拔线时的电量。老数据里可能没有这个键，显示 — 而不是 0%。
+    double startPct = [d[@"cycleStartPercent"] doubleValue];
+    NSString *startPctText = (startPct > 0 && startPct <= 100)
+        ? [NSString stringWithFormat:@"%.0f%%", startPct] : @"—";
 
     self.values = @{
         @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on],
@@ -1423,9 +1584,10 @@ static const NSInteger BCTagDot   = 9104;
                            @"v": [NSString stringWithFormat:@"%@ · %@", charging ? @"充电中" : @"未充电", level],
                            @"c": [UIColor secondaryLabelColor]},
         @"cycleStart": @{@"t": @"本轮开始", @"v": [self stringForDate:d[@"cycleStart"]], @"c": [UIColor secondaryLabelColor]},
+        @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.3-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.4-1", @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
         @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
@@ -1512,6 +1674,53 @@ static const NSInteger BCTagDot   = 9104;
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
 }
 
+// 排序行的兜底安装：无论 cell 是自定义类还是系统默认类，都保证
+// 「排序」标题 + 分段控件出现在正确位置、能点。
+- (void)bcInstallSortSegmentOnCell:(UITableViewCell *)cell {
+    UIView *content = cell.contentView;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
+
+    UILabel *title = [content viewWithTag:BCSortTitleTag];
+    UISegmentedControl *seg = (UISegmentedControl *)[content viewWithTag:BCSortSegmentTag];
+
+    if (!seg) {
+        if (!title) {
+            title = [UILabel new];
+            title.tag = BCSortTitleTag;
+            title.text = @"排序";
+            title.font = [UIFont systemFontOfSize:16];
+            title.textColor = [UIColor labelColor];
+            [content addSubview:title];
+        }
+        seg = [[UISegmentedControl alloc] initWithItems:@[@"按时间", @"按耗电"]];
+        seg.tag = BCSortSegmentTag;
+        [seg addTarget:self action:@selector(bcSegmentValueChanged:)
+      forControlEvents:UIControlEventValueChanged];
+        [content addSubview:seg];
+    }
+    seg.selectedSegmentIndex = BCReadSortMode();
+
+    CGFloat W = content.bounds.size.width;
+    CGFloat H = content.bounds.size.height;
+    if (W <= 0) W = self.table.bounds.size.width;
+    if (H <= 0) H = 48;
+    CGFloat x = 16;
+    if (title) {
+        [title sizeToFit];
+        title.frame = CGRectMake(16, (H - title.frame.size.height) / 2.0,
+                                 title.frame.size.width, title.frame.size.height);
+        x = CGRectGetMaxX(title.frame) + 12;
+    }
+    seg.frame = CGRectMake(x, (H - 30) / 2.0, MAX(150, W - x - 16), 30);
+}
+
+- (void)bcSegmentValueChanged:(UISegmentedControl *)sender {
+    BCWriteSortMode(sender.selectedSegmentIndex);
+    [[NSNotificationCenter defaultCenter] postNotificationName:BCSortChangedNotification object:nil];
+}
+
 
 - (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
@@ -1519,6 +1728,14 @@ static const NSInteger BCTagDot   = 9104;
     if (spec.cellType == PSSegmentCell) return;
 
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+
+    // 排序行兜底：万一 Preferences 忽略了 cellClass、用了默认 cell，
+    // 这里照样把分段控件装上去，保证一定有字、一定点得动。
+    if ([key isEqualToString:@"sort"]) {
+        [self bcInstallSortSegmentOnCell:cell];
+        return;
+    }
+
     if ([key hasPrefix:@"app:"] && [cell isKindOfClass:[BCAppCell class]]) {
         BCAppCell *appCell = (BCAppCell *)cell;
         [appCell applyRow:[self rowForBundleID:[key substringFromIndex:4]]
@@ -1561,10 +1778,20 @@ static const NSInteger BCTagDot   = 9104;
     }
     value.text = info[@"v"];
     value.textColor = info[@"c"];
-    [value sizeToFit];
+    // 诊断项的值可能很长（PowerLog 的错误原因是整句），不设上限会从右往左
+    // 溢出、压住左边的标题（截图里「PowerLogwerLog…」就是这么来的）。
+    // 这里给标题留出位置，超长自动缩字并截断。
+    value.adjustsFontSizeToFitWidth = YES;
+    value.minimumScaleFactor = 0.72;
+    value.lineBreakMode = NSLineBreakByTruncatingTail;
+    value.numberOfLines = 1;
 
-    CGFloat vx = W - 32 - value.frame.size.width;
-    value.frame = CGRectMake(vx, (H - value.frame.size.height) / 2.0, value.frame.size.width, value.frame.size.height);
+    CGFloat titleW = title.frame.size.width;
+    CGFloat maxVW = MAX(60.0, W - 32 - titleW - 16);
+    CGSize fit = [value sizeThatFits:CGSizeMake(maxVW, H)];
+    CGFloat vw = MIN(fit.width, maxVW);
+    CGFloat vx = W - 32 - vw;
+    value.frame = CGRectMake(vx, (H - fit.height) / 2.0, vw, fit.height);
 
     // 状态色点：紧贴数值左侧，数值本身仍与其它行右对齐
     UIView *dot = [content viewWithTag:BCTagDot];
