@@ -70,6 +70,25 @@ static double BCCachedCapacityMah(void) {
     return cached >= 100 ? cached : -1;
 }
 
+// 电池容量（mAh）。优先问 IOKit，读不到再用 SpringBoard 记下来的值。
+static double BCCapacityFromState(NSDictionary *d) {
+    double cap = BCCachedCapacityMah();
+    if (cap < 100) cap = [d[@"batteryCapacityMah"] doubleValue];
+    return cap >= 100 ? cap : 0;
+}
+
+// 本轮放电量（mAh）=（拔线电量 − 当前电量）/100 × 容量。
+// 主页面、进程页、诊断行都用这一个式子，避免三处数字互相打架。
+static double BCTotalDischargeMah(NSDictionary *d) {
+    double cap = BCCapacityFromState(d);
+    double start = [d[@"cycleStartPercent"] doubleValue];
+    double current = [d[@"lastBatteryPercent"] doubleValue];
+    if (cap > 0 && start > 0 && current >= 0 && start > current) {
+        return (start - current) / 100.0 * cap;
+    }
+    return 0;
+}
+
 static UIColor *BCOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1.0]; }
 static UIColor *BCBlue(void)   { return [UIColor colorWithRed:0.33 green:0.43 blue:0.84 alpha:1.0]; }
 static UIColor *BCNeutral(void){ return [UIColor colorWithWhite:0.47 alpha:1.0]; }
@@ -133,80 +152,112 @@ static void BCWriteSortMode(NSInteger mode) {
 #pragma mark - 排序控件
 
 // 0.4.2 用整行点击（PSLinkCell）不触发 didSelect；0.4.3 用系统
-// PSSegmentCell 在本机渲染成空白（Preferences 私有实现差异）。
-// 干脆自绘：PSTableCell 上放原生 UISegmentedControl，触摸由控件自己
-// 处理，不经过表格选中逻辑，一定有字、一定点得动。
+// PSSegmentCell 渲染成空白；0.4.4/0.4.5 用 UISegmentedControl，字有了却
+// 点不动 —— 设置页每秒刷新一次，每次刷新都会重设 selectedSegmentIndex
+// 和 frame，正好把正在进行的那次触摸打断。
+// 0.4.6 改成自绘胶囊 + 手势识别：刷新只改颜色，不碰触摸中的控件。
 static NSString * const BCSortChangedNotification = @"BCSortModeChanged";
 static const NSInteger BCSortSegmentTag = 9401;
 static const NSInteger BCSortTitleTag   = 9402;
 
-@interface BCSortCell : PSTableCell
+@interface BCPillSwitch : UIView
+@property (nonatomic) NSInteger selectedIndex;
+@property (nonatomic, copy) void (^onChange)(NSInteger index);
+- (instancetype)initWithItems:(NSArray<NSString *> *)items;
 @end
 
-@implementation BCSortCell {
-    UILabel *_bcTitle;
-    UISegmentedControl *_bcSegment;
+@implementation BCPillSwitch {
+    UIView *_track;
+    UIView *_thumb;
+    NSMutableArray<UILabel *> *_labels;
+    NSInteger _selected;
 }
 
-// Preferences 创建自定义 cell 时可能走带 specifier 的初始化，也可能只走
-// 普通的 initWithStyle:，两条路都接住，控件一定会被建出来。
-- (instancetype)initWithStyle:(UITableViewCellStyle)style
-              reuseIdentifier:(NSString *)reuseIdentifier {
-    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
-    if (self) [self bcSetupSubviews];
+- (instancetype)initWithItems:(NSArray<NSString *> *)items {
+    self = [super initWithFrame:CGRectZero];
+    if (!self) return nil;
+    self.userInteractionEnabled = YES;
+    self.backgroundColor = [UIColor clearColor];
+    _selected = 0;
+
+    _track = [UIView new];
+    _track.backgroundColor = [UIColor tertiarySystemFillColor];
+    _track.userInteractionEnabled = NO;
+    [self addSubview:_track];
+
+    _thumb = [UIView new];
+    _thumb.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    _thumb.layer.cornerCurve = kCACornerCurveContinuous;
+    _thumb.layer.shadowColor = UIColor.blackColor.CGColor;
+    _thumb.layer.shadowOpacity = 0.12;
+    _thumb.layer.shadowRadius = 2.5;
+    _thumb.layer.shadowOffset = CGSizeMake(0, 1);
+    _thumb.userInteractionEnabled = NO;
+    [self addSubview:_thumb];
+
+    _labels = [NSMutableArray array];
+    for (NSString *text in items) {
+        UILabel *l = [UILabel new];
+        l.text = text;
+        l.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        l.textAlignment = NSTextAlignmentCenter;
+        l.userInteractionEnabled = NO;
+        [self addSubview:l];
+        [_labels addObject:l];
+    }
+
+    UITapGestureRecognizer *tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bcTapped:)];
+    [self addGestureRecognizer:tap];
+    [self bcApplySelection];
     return self;
 }
 
-- (instancetype)initWithStyle:(UITableViewCellStyle)style
-              reuseIdentifier:(NSString *)reuseIdentifier
-                    specifier:(PSSpecifier *)specifier {
-    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier];
-    if (self) [self bcSetupSubviews];
-    return self;
+- (void)setSelectedIndex:(NSInteger)index {
+    NSInteger count = (NSInteger)_labels.count;
+    if (count == 0) return;
+    index = MAX(0, MIN(count - 1, index));
+    if (index == _selected) { [self bcApplySelection]; return; }
+    _selected = index;
+    [self bcApplySelection];
 }
 
-- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
-    [super refreshCellContentsWithSpecifier:specifier];
-    [self bcSetupSubviews];
-    _bcSegment.selectedSegmentIndex = BCReadSortMode();
+- (void)bcApplySelection {
+    for (NSInteger i = 0; i < (NSInteger)_labels.count; i++) {
+        UILabel *l = _labels[i];
+        l.textColor = (i == _selected) ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+        l.font = [UIFont systemFontOfSize:13
+                                   weight:(i == _selected ? UIFontWeightSemibold : UIFontWeightMedium)];
+    }
     [self setNeedsLayout];
-}
-
-- (void)bcSetupSubviews {
-    if (_bcSegment) return;
-    self.selectionStyle = UITableViewCellSelectionStyleNone;
-    self.accessoryType = UITableViewCellAccessoryNone;
-    if ([self respondsToSelector:@selector(textLabel)]) self.textLabel.hidden = YES;
-
-    _bcTitle = [UILabel new];
-    _bcTitle.tag = BCSortTitleTag;
-    _bcTitle.text = @"排序";
-    _bcTitle.font = [UIFont systemFontOfSize:16];
-    _bcTitle.textColor = [UIColor labelColor];
-    [self.contentView addSubview:_bcTitle];
-
-    _bcSegment = [[UISegmentedControl alloc] initWithItems:@[@"按时间", @"按耗电"]];
-    _bcSegment.tag = BCSortSegmentTag;
-    _bcSegment.selectedSegmentIndex = BCReadSortMode();
-    [_bcSegment addTarget:self action:@selector(bcSegmentChanged:)
-         forControlEvents:UIControlEventValueChanged];
-    [self.contentView addSubview:_bcSegment];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat W = self.contentView.bounds.size.width;
-    CGFloat H = self.contentView.bounds.size.height;
-    [_bcTitle sizeToFit];
-    _bcTitle.frame = CGRectMake(16, (H - _bcTitle.frame.size.height) / 2.0,
-                                _bcTitle.frame.size.width, _bcTitle.frame.size.height);
-    CGFloat x = CGRectGetMaxX(_bcTitle.frame) + 12;
-    _bcSegment.frame = CGRectMake(x, (H - 30) / 2.0, MAX(150, W - x - 16), 30);
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    if (w <= 0 || h <= 0) return;
+    _track.frame = self.bounds;
+    _track.layer.cornerRadius = h / 2.0;
+
+    NSInteger n = MAX(1, (NSInteger)_labels.count);
+    CGFloat inset = 2.0;
+    CGFloat itemW = (w - inset * 2) / n;
+    _thumb.frame = CGRectMake(inset + _selected * itemW, inset, itemW, h - inset * 2);
+    _thumb.layer.cornerRadius = MAX(4.0, (h - inset * 2) / 2.0 - 1.0);
+    for (NSInteger i = 0; i < n; i++) {
+        _labels[i].frame = CGRectMake(inset + i * itemW, 0, itemW, h);
+    }
 }
 
-- (void)bcSegmentChanged:(UISegmentedControl *)sender {
-    BCWriteSortMode(sender.selectedSegmentIndex);
-    [[NSNotificationCenter defaultCenter] postNotificationName:BCSortChangedNotification object:nil];
+- (void)bcTapped:(UITapGestureRecognizer *)gesture {
+    if (_labels.count < 2) return;
+    CGPoint p = [gesture locationInView:self];
+    NSInteger idx = (p.x < self.bounds.size.width / 2.0) ? 0 : 1;
+    if (idx == _selected) return;
+    _selected = idx;
+    [self bcApplySelection];
+    if (self.onChange) self.onChange(idx);
 }
 
 @end
@@ -458,7 +509,7 @@ static NSString *BCPowerLogEpoch(sqlite3 *db, double *nowValue) {
 //   rows/table/epoch/error 诊断信息
 static NSDictionary *BCReadPowerUsage(NSDate *since) {
     NSMutableDictionary *result = [@{
-        @"shares": @{}, @"mah": @{}, @"totalMah": @0.0,
+        @"shares": @{}, @"mah": @{}, @"nodes": @{}, @"totalMah": @0.0,
         @"rows": @0, @"table": @"", @"epoch": @"", @"error": @""
     } mutableCopy];
 
@@ -501,6 +552,9 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     double total = 0;
     NSInteger rows = 0;
     NSMutableDictionary<NSString *, NSNumber *> *sums = [NSMutableDictionary dictionary];
+    // 原始节点名 -> mAh。守护进程在 PowerLog 里也可能有独立节点（Daemon:xxx /
+    // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
+    NSMutableDictionary<NSString *, NSNumber *> *nodes = [NSMutableDictionary dictionary];
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
         sqlite3_bind_double(stmt, 1, start);
@@ -511,7 +565,11 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
             total += energy;
             const unsigned char *text = sqlite3_column_text(stmt, 0);
             if (!text) continue;
-            NSString *bid = BCBundleFromNode([NSString stringWithUTF8String:(const char *)text]);
+            NSString *nodeName = [NSString stringWithUTF8String:(const char *)text];
+            if (nodeName.length) {
+                nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
+            }
+            NSString *bid = BCBundleFromNode(nodeName);
             if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
         }
         sqlite3_finalize(stmt);
@@ -520,6 +578,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     }
 
     result[@"rows"] = @(rows);
+    result[@"nodes"] = nodes;
     result[@"table"] = gPLEnergyTable ?: @"";
     result[@"epoch"] = epoch ?: @"";
     if (total > 0 && sums.count > 0) {
@@ -759,91 +818,111 @@ static const CGFloat BCHeaderRingHeight = 96.0;
 #pragma mark - 说明页
 
 // 统计规则和诊断口径单独成页，主页面只留数字，不再被大段说明撑长。
-static NSAttributedString *BCInfoAttributedText(void) {
-    UIFont *headFont = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-    UIFont *bodyFont = [UIFont systemFontOfSize:14];
-    UIColor *bodyColor = [UIColor secondaryLabelColor];
-
-    NSMutableParagraphStyle *para = [NSMutableParagraphStyle new];
-    para.lineSpacing = 4.0;
-
-    NSMutableAttributedString *out = [NSMutableAttributedString new];
-    __block BOOL first = YES;
-    void (^addHead)(NSString *) = ^(NSString *text) {
-        if (!first) {
-            [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"
-                                                                       attributes:@{NSFontAttributeName: bodyFont}]];
-        }
-        first = NO;
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:text
-                                                                   attributes:@{
-            NSFontAttributeName: headFont,
-            NSForegroundColorAttributeName: [UIColor labelColor],
-            NSParagraphStyleAttributeName: para
-        }]];
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"
-                                                                   attributes:@{NSFontAttributeName: bodyFont}]];
-    };
-
-    addHead(@"统计规则");
-    NSArray *rules = @[
-        @"① 充满 100% 后拔掉充电器，本轮开始计时（首次使用需充满一次）。",
-        @"② 亮屏、熄屏按实测的屏幕状态分别累加，二者之和即本轮合计。",
-        @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始。",
-        @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新并把最近几秒补上，所以秒数连续跳动。",
-        @"⑤ 应用时长按进程存活累计，每秒刷新；列表可在「按时间」和「按耗电」之间切换排序。",
-        @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不估算。",
-        @"⑦ 插件停机（重启、注销）超过 10 分钟的空档不补记，单次最多补 1 小时，避免把停机时间算进结果。"
+// 0.4.6：原来把所有段落塞进一个 UILabel，多行文本在滚动视图里算不出高度，
+// 每段只显示一行就被截断成「…」。现在一段一个 label，竖着堆，逐段换行。
+static NSArray<NSDictionary *> *BCInfoBlocks(void) {
+    return @[
+        @{@"h": @"统计规则", @"b": @[
+            @"① 电量充满 100% 后拔掉充电器，本轮开始计时（第一次使用需要先充满一次）。",
+            @"② 亮屏、熄屏按实测的屏幕状态分别累加，两者之和就是本轮合计。",
+            @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始新的一轮。",
+            @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新，并把最近几秒补上，所以秒数连续跳动。",
+            @"⑤ 应用时长按进程存活累计，每秒刷新；「应用使用」第一行可在按时间 / 按耗电之间排序。",
+            @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不做估算。",
+            @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
+        ]},
+        @{@"h": @"应用耗电怎么来的", @"b": @[
+            @"优先读系统 PowerLog 里本轮的能耗记录，换算成 mAh 和占比。",
+            @"PowerLog 读不到时，按应用累计 CPU 时间占全部进程 CPU 时间的比例，分摊本轮总放电量。",
+            @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换显示。"
+        ]},
+        @{@"h": @"进程页看什么", @"b": @[
+            @"「其他进程」点进去是本轮所有进程的排行，可以切「按时长 / 按耗电」。",
+            @"耗电列按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量。它回答的是「谁最费 CPU」，不是精确电量。",
+            @"以 root 运行的系统守护进程，SpringBoard 无权读取 CPU，只能显示运行时长，耗电列显示「—」。"
+        ]},
+        @{@"h": @"诊断说明", @"b": @[
+            @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读，这份数据只用于耗电兜底折算。",
+            @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
+            @"本轮放电：拔线时电量与当前电量的百分比差乘电池容量。",
+            @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
+        ]}
     ];
-    for (NSString *rule in rules) {
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:rule attributes:@{
-            NSFontAttributeName: bodyFont,
-            NSForegroundColorAttributeName: bodyColor,
-            NSParagraphStyleAttributeName: para
-        }]];
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n"
-                                                                   attributes:@{NSFontAttributeName: bodyFont}]];
-    }
-
-    addHead(@"诊断说明");
-    NSArray *diag = @[
-        @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读，这份数据只用于耗电兜底折算。",
-        @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
-        @"本轮放电：拔线时电量与当前电量的百分比差乘电池容量。",
-        @"PowerLog 读不到时，每个应用的耗电按累计 CPU 时间占比分摊本轮总耗电。"
-    ];
-    for (NSString *line in diag) {
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:line attributes:@{
-            NSFontAttributeName: bodyFont,
-            NSForegroundColorAttributeName: bodyColor,
-            NSParagraphStyleAttributeName: para
-        }]];
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n"
-                                                                   attributes:@{NSFontAttributeName: bodyFont}]];
-    }
-    return out;
 }
 
 @interface BCInfoController : UIViewController
+@property(nonatomic,strong) NSMutableArray<UILabel *> *bcBodyLabels;
 @end
 
 @implementation BCInfoController
+
+- (UILabel *)bcLabelWithText:(NSString *)text
+                        font:(UIFont *)font
+                       color:(UIColor *)color
+                     spacing:(CGFloat)spacing {
+    UILabel *label = [UILabel new];
+    label.numberOfLines = 0;
+    label.font = font;
+    label.textColor = color;
+    label.lineBreakMode = NSLineBreakByWordWrapping;
+    if (spacing > 0) {
+        NSMutableParagraphStyle *para = [NSMutableParagraphStyle new];
+        para.lineSpacing = spacing;
+        para.lineBreakMode = NSLineBreakByWordWrapping;
+        label.attributedText = [[NSAttributedString alloc] initWithString:text attributes:@{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: color,
+            NSParagraphStyleAttributeName: para
+        }];
+    } else {
+        label.text = text;
+    }
+    // 竖排时不允许被压缩，否则又会被挤成一行。
+    [label setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                           forAxis:UILayoutConstraintAxisVertical];
+    [label setContentHuggingPriority:UILayoutPriorityRequired
+                             forAxis:UILayoutConstraintAxisVertical];
+    return label;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"说明";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.bcBodyLabels = [NSMutableArray array];
 
     UIScrollView *scroll = [UIScrollView new];
     scroll.alwaysBounceVertical = YES;
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:scroll];
 
-    UILabel *label = [UILabel new];
-    label.numberOfLines = 0;
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.attributedText = BCInfoAttributedText();
-    [scroll addSubview:label];
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 7.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+
+    BOOL firstBlock = YES;
+    for (NSDictionary *block in BCInfoBlocks()) {
+        UILabel *head = [self bcLabelWithText:block[@"h"]
+                                        font:[UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]
+                                       color:[UIColor labelColor]
+                                     spacing:2.0];
+        if (!firstBlock) [stack setCustomSpacing:18.0 afterView:stack.arrangedSubviews.lastObject];
+        [stack addArrangedSubview:head];
+        [stack setCustomSpacing:6.0 afterView:head];
+        firstBlock = NO;
+
+        for (NSString *line in block[@"b"]) {
+            UILabel *body = [self bcLabelWithText:line
+                                           font:[UIFont systemFontOfSize:14]
+                                          color:[UIColor secondaryLabelColor]
+                                        spacing:3.0];
+            [self.bcBodyLabels addObject:body];
+            [stack addArrangedSubview:body];
+        }
+    }
 
     UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
@@ -852,11 +931,24 @@ static NSAttributedString *BCInfoAttributedText(void) {
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
-        [label.topAnchor constraintEqualToAnchor:scroll.topAnchor constant:16],
-        [label.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:20],
-        [label.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:-28],
-        [label.widthAnchor constraintEqualToAnchor:scroll.widthAnchor constant:-40]
+        [stack.topAnchor constraintEqualToAnchor:scroll.topAnchor constant:16],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-20],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:-28]
     ]];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 给每个段落一个明确的换行宽度，滚动的长文本才能算出正确高度。
+    CGFloat width = CGRectGetWidth(self.view.bounds) - 40.0;
+    if (width <= 0) return;
+    for (UILabel *label in self.bcBodyLabels) {
+        if (fabs(label.preferredMaxLayoutWidth - width) > 0.5) {
+            label.preferredMaxLayoutWidth = width;
+            [label invalidateIntrinsicContentSize];
+        }
+    }
 }
 
 @end
@@ -1040,20 +1132,34 @@ static NSString *BCClock(double value) {
 
 @end
 
-#pragma mark - 设置页
-
 #pragma mark - 进程明细页
 
-// 「其他进程」点进去看到的页面：按本轮累计 CPU 时间列出所有进程。
+// 「其他进程」点进去看到的页面：本轮所有进程的排行。
 // 数据由 SpringBoard 侧用 proc_listpids + proc_pid_rusage 采集（cocoatop 用的也是这套）。
+// 0.4.6 起加「按耗电」：耗电 = 该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量，
+// 能直接看出谁最费 CPU。以 root 运行的守护进程读不到 CPU，只显示运行时长。
 @interface BCProcessController : PSListController
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,strong) NSArray<NSDictionary *> *rows;
 @property(nonatomic) NSUInteger rowCount;
+@property(nonatomic) NSInteger mode;          // 0 = 按时长，1 = 按耗电
+@property(nonatomic) double totalMah;
+@property(nonatomic) double maxRun;
+@property(nonatomic) double maxMah;
+@property(nonatomic) double powerLogTotal;
+@property(nonatomic) BOOL powerLoading;
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appMahMap;
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *nodeMahMap;
 @end
 
 static const NSInteger BCTagProcName  = 9301;
 static const NSInteger BCTagProcValue = 9302;
+static const NSInteger BCTagProcSub   = 9303;
+static const NSInteger BCTagProcBar   = 9304;
+static const NSInteger BCTagProcSort  = 9305;
+
+// 进程页也记住上次选的是时长还是耗电；默认按耗电，进来直接看最大的是谁。
+static NSInteger gProcSortMode = 1;
 
 @implementation BCProcessController
 
@@ -1062,13 +1168,50 @@ static const NSInteger BCTagProcValue = 9302;
     NSDictionary *appRun = [d[@"appRun"] isKindOfClass:NSDictionary.class] ? d[@"appRun"] : @{};
     NSDictionary *appSeen = [d[@"appSeen"] isKindOfClass:NSDictionary.class] ? d[@"appSeen"] : @{};
     NSDictionary *appNames = [d[@"appNames"] isKindOfClass:NSDictionary.class] ? d[@"appNames"] : @{};
+    NSDictionary *appCPU = [d[@"appCPU"] isKindOfClass:NSDictionary.class] ? d[@"appCPU"] : @{};
+    NSDictionary *appCPUOK = [d[@"appCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"appCPUOK"] : @{};
     NSDictionary *procRun = [d[@"procRun"] isKindOfClass:NSDictionary.class] ? d[@"procRun"] : @{};
     NSDictionary *procSeen = [d[@"procSeen"] isKindOfClass:NSDictionary.class] ? d[@"procSeen"] : @{};
+    NSDictionary *procCPU = [d[@"procCPU"] isKindOfClass:NSDictionary.class] ? d[@"procCPU"] : @{};
+    NSDictionary *procCPUOK = [d[@"procCPUOK"] isKindOfClass:NSDictionary.class] ? d[@"procCPUOK"] : @{};
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
 
-    // 只按运行时长排。运行时长每 5 秒才真正采一次（SpringBoard 侧），这里按
-    // 「上次累加时刻」把最近这几秒补上，页面每秒刷新时数字就在走。补的上限是 5 秒；
-    // 进程已经死掉时戳会变旧，超过 6.5 秒就不再补，避免给死进程续命。
+    double cpuTotal = [d[@"cpuTotal"] doubleValue];
+    double totalMah = BCTotalDischargeMah(d);
+    self.totalMah = totalMah;
+
+    // PowerLog 的 mAh 与「百分比差 × 容量」可能差一个比例（库里的单位不总是
+    // 1/1000 mAh），主页面有一个校准系数，这里跟着用同一套，两个页面才对得上。
+    double logScale = 1.0;
+    if (totalMah > 0 && self.powerLogTotal > 0) {
+        double s = totalMah / self.powerLogTotal;
+        if (s > 0.0001 && s < 100.0) logScale = s;
+    }
+
+    // 把 PowerLog 的节点名（Daemon:backboardd、com.apple.backboardd…）建成
+    // 「尾名 -> mAh」索引。守护进程能对上就直接用系统记录，对不上再退回 CPU 占比。
+    NSMutableDictionary<NSString *, NSNumber *> *nodeIndex = [NSMutableDictionary dictionary];
+    for (NSString *key in self.nodeMahMap) {
+        NSNumber *value = self.nodeMahMap[key];
+        if (![value isKindOfClass:NSNumber.class] || value.doubleValue <= 0) continue;
+        NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:key];
+        NSRange colon = [key rangeOfString:@":" options:NSBackwardsSearch];
+        if (colon.location != NSNotFound && colon.location + 1 < key.length) {
+            [candidates addObject:[key substringFromIndex:colon.location + 1]];
+        }
+        for (NSString *candidate in candidates) {
+            NSString *lower = candidate.lowercaseString;
+            if (nodeIndex[lower].doubleValue < value.doubleValue) nodeIndex[lower] = value;
+            NSRange dot = [candidate rangeOfString:@"." options:NSBackwardsSearch];
+            if (dot.location != NSNotFound && dot.location + 1 < candidate.length) {
+                NSString *tail = [[candidate substringFromIndex:dot.location + 1] lowercaseString];
+                if (nodeIndex[tail].doubleValue < value.doubleValue) nodeIndex[tail] = value;
+            }
+        }
+    }
+
+    // 运行时长每 5 秒才真正采一次（SpringBoard 侧），这里按「上次累加时刻」把
+    // 最近几秒补上，让页面每秒都在走；超过 6.5 秒说明进程已经不在了，不再补。
     NSMutableArray *list = [NSMutableArray array];
 
     for (NSString *bid in appRun) {
@@ -1079,9 +1222,26 @@ static const NSInteger BCTagProcValue = 9302;
             if (age > 0 && age < 6.5) run += MIN(5.0, age);
         }
         if (run < 1.0) continue;
+
+        double cpu = [appCPU[bid] doubleValue];
+        BOOL cpuOK = (cpu > 0) || [appCPUOK[bid] boolValue];
+        double mah = -1;
+        BOOL measured = NO;
+        NSNumber *logged = self.appMahMap[bid];
+        if ([logged isKindOfClass:NSNumber.class] && logged.doubleValue >= 0) {
+            mah = logged.doubleValue * logScale;
+            measured = YES;
+        } else if (cpuOK && cpu > 0 && cpuTotal > 0.001 && totalMah > 0) {
+            mah = cpu / cpuTotal * totalMah;
+        }
         NSString *name = [appNames[bid] isKindOfClass:NSString.class] ? appNames[bid] : bid;
         [list addObject:@{@"key": [@"app:" stringByAppendingString:bid],
-                          @"name": name, @"run": @(run), @"app": @YES}];
+                          @"name": name,
+                          @"run": @(run),
+                          @"cpu": @(cpuOK ? cpu : -1),
+                          @"mah": @(mah),
+                          @"measured": @(measured),
+                          @"app": @YES}];
     }
 
     for (NSString *name in procRun) {
@@ -1092,16 +1252,56 @@ static const NSInteger BCTagProcValue = 9302;
             if (age > 0 && age < 6.5) run += MIN(5.0, age);
         }
         if (run < 1.0) continue;
+
+        double cpu = [procCPU[name] doubleValue];
+        BOOL cpuOK = (cpu > 0) || [procCPUOK[name] boolValue];
+        double mah = -1;
+        NSNumber *noded = nodeIndex[name.lowercaseString];
+        if ([noded isKindOfClass:NSNumber.class] && noded.doubleValue > 0) {
+            mah = noded.doubleValue * logScale;
+        } else if (cpuOK && cpu > 0 && cpuTotal > 0.001 && totalMah > 0) {
+            mah = cpu / cpuTotal * totalMah;
+        }
         [list addObject:@{@"key": [@"proc:" stringByAppendingString:name],
-                          @"name": name, @"run": @(run), @"app": @NO}];
+                          @"name": name,
+                          @"run": @(run),
+                          @"cpu": @(cpuOK ? cpu : -1),
+                          @"mah": @(mah),
+                          @"measured": @NO,
+                          @"app": @NO}];
     }
 
-    [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        double ra = [a[@"run"] doubleValue], rb = [b[@"run"] doubleValue];
-        if (ra != rb) return ra > rb ? NSOrderedAscending : NSOrderedDescending;
-        return [a[@"name"] localizedCompare:b[@"name"]];
-    }];
+    if (self.mode == 1) {
+        // 有耗电数的排前面；都没有就按 CPU，再按运行时长。
+        [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ma = [a[@"mah"] doubleValue], mb = [b[@"mah"] doubleValue];
+            BOOL oa = (ma >= 0), ob = (mb >= 0);
+            if (oa != ob) return oa ? NSOrderedAscending : NSOrderedDescending;
+            if (oa && ma != mb) return ma > mb ? NSOrderedAscending : NSOrderedDescending;
+            double ca = [a[@"cpu"] doubleValue], cb = [b[@"cpu"] doubleValue];
+            if (ca != cb) return ca > cb ? NSOrderedAscending : NSOrderedDescending;
+            double ra = [a[@"run"] doubleValue], rb = [b[@"run"] doubleValue];
+            if (ra != rb) return ra > rb ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+    } else {
+        [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ra = [a[@"run"] doubleValue], rb = [b[@"run"] doubleValue];
+            if (ra != rb) return ra > rb ? NSOrderedAscending : NSOrderedDescending;
+            double ca = [a[@"cpu"] doubleValue], cb = [b[@"cpu"] doubleValue];
+            if (ca != cb) return ca > cb ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+    }
     if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
+
+    double maxRun = 0, maxMah = 0;
+    for (NSDictionary *row in list) {
+        maxRun = MAX(maxRun, [row[@"run"] doubleValue]);
+        maxMah = MAX(maxMah, [row[@"mah"] doubleValue]);
+    }
+    self.maxRun = maxRun;
+    self.maxMah = maxMah;
     self.rows = list;
 }
 
@@ -1110,11 +1310,18 @@ static const NSInteger BCTagProcValue = 9302;
     [self loadRows];
 
     NSMutableArray *items = [NSMutableArray array];
-    PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程"];
-    [group setProperty:@"右侧是本轮累计运行时长，每秒刷新（按最近一次采样外推）。"
-                      @"按运行时长从长到短排，点「其他进程」可返回上一页。"
+    PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程排行"];
+    [group setProperty:@"「耗电」按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量，用来看谁最费 CPU，不是精确电量。\n"
+                      @"以 root 运行的系统守护进程，SpringBoard 读不到 CPU，只能显示运行时长，耗电列是「—」。"
                 forKey:@"footerText"];
     [items addObject:group];
+
+    PSSpecifier *sortSpec = [PSSpecifier preferenceSpecifierNamed:@"排序"
+                                                           target:self set:NULL get:NULL
+                                                           detail:Nil cell:PSStaticTextCell edit:Nil];
+    [sortSpec setProperty:@"procsort" forKey:@"BatteryCycleKey"];
+    [sortSpec setProperty:@48 forKey:@"height"];
+    [items addObject:sortSpec];
 
     if (!self.rows.count) {
         PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有进程记录"
@@ -1128,7 +1335,7 @@ static const NSInteger BCTagProcValue = 9302;
                                                                target:self set:NULL get:NULL
                                                                detail:Nil cell:PSStaticTextCell edit:Nil];
             [spec setProperty:row[@"key"] forKey:@"BatteryCycleKey"];
-            [spec setProperty:@52 forKey:@"height"];
+            [spec setProperty:@56 forKey:@"height"];
             [items addObject:spec];
         }
     }
@@ -1138,7 +1345,19 @@ static const NSInteger BCTagProcValue = 9302;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"进程明细";
+    self.title = @"进程排行";
+    self.mode = gProcSortMode;
+    // 主页面没来得及读 PowerLog 时，进来自己补一次，保证「耗电」列不是空的。
+    if (!self.appMahMap.count && !self.nodeMahMap.count) [self bcLoadPowerUsage];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.mode != gProcSortMode) {
+        self.mode = gProcSortMode;
+        _specifiers = nil;
+        [self reloadSpecifiers];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1153,6 +1372,28 @@ static const NSInteger BCTagProcValue = 9302;
     [super viewDidDisappear:animated];
     [self.timer invalidate];
     self.timer = nil;
+}
+
+- (void)bcLoadPowerUsage {
+    if (self.powerLoading) return;
+    self.powerLoading = YES;
+    NSDictionary *state = BCReadState();
+    NSDate *since = [state[@"cycleStart"] isKindOfClass:NSDate.class] ? state[@"cycleStart"] : nil;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSDictionary *info = BCReadPowerUsage(since);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.powerLoading = NO;
+            strongSelf.appMahMap = [info[@"mah"] isKindOfClass:NSDictionary.class] ? info[@"mah"] : @{};
+            strongSelf.nodeMahMap = [info[@"nodes"] isKindOfClass:NSDictionary.class] ? info[@"nodes"] : @{};
+            strongSelf.powerLogTotal = [info[@"totalMah"] doubleValue];
+            strongSelf->_specifiers = nil;
+            [strongSelf reloadSpecifiers];
+            strongSelf.rowCount = strongSelf.rows.count;
+        });
+    });
 }
 
 - (void)tick {
@@ -1179,9 +1420,71 @@ static const NSInteger BCTagProcValue = 9302;
     [self configureCell:cell atIndexPath:indexPath];
 }
 
+- (void)bcInstallSortControlOnCell:(UITableViewCell *)cell {
+    UIView *content = cell.contentView;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
+
+    UILabel *title = [content viewWithTag:BCSortTitleTag];
+    if (!title) {
+        title = [UILabel new];
+        title.tag = BCSortTitleTag;
+        title.text = @"排序";
+        title.font = [UIFont systemFontOfSize:16];
+        title.textColor = [UIColor labelColor];
+        [content addSubview:title];
+    }
+    BCPillSwitch *sw = (BCPillSwitch *)[content viewWithTag:BCTagProcSort];
+    if (!sw) {
+        sw = [[BCPillSwitch alloc] initWithItems:@[@"按时长", @"按耗电"]];
+        sw.tag = BCTagProcSort;
+        __weak typeof(self) weakSelf = self;
+        sw.onChange = ^(NSInteger index) { [weakSelf bcSortChanged:index]; };
+        [content addSubview:sw];
+    }
+    title.hidden = NO;
+    sw.hidden = NO;
+    sw.selectedIndex = self.mode;
+
+    CGFloat W = content.bounds.size.width;
+    CGFloat H = content.bounds.size.height;
+    if (W <= 0) W = self.table.bounds.size.width;
+    if (H <= 0) H = 48;
+    [title sizeToFit];
+    title.frame = CGRectMake(16, (H - title.frame.size.height) / 2.0,
+                             title.frame.size.width, title.frame.size.height);
+    CGFloat x = CGRectGetMaxX(title.frame) + 12;
+    sw.frame = CGRectMake(x, (H - 30) / 2.0, MAX(150, W - x - 16), 30);
+    [sw setNeedsLayout];
+}
+
+- (void)bcSortChanged:(NSInteger)index {
+    gProcSortMode = index;
+    self.mode = index;
+    // 推迟一拍再重建：此刻还在处理分段控件自己的触摸事件。
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf loadRows];
+        strongSelf->_specifiers = nil;
+        [strongSelf reloadSpecifiers];
+        strongSelf.rowCount = strongSelf.rows.count;
+    });
+}
+
 - (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    if ([key isEqualToString:@"procsort"]) {
+        [self bcInstallSortControlOnCell:cell];
+        return;
+    }
+    UIView *staleSwitch = [cell.contentView viewWithTag:BCTagProcSort];
+    if (staleSwitch) staleSwitch.hidden = YES;
+    UIView *staleTitle = [cell.contentView viewWithTag:BCSortTitleTag];
+    if (staleTitle) staleTitle.hidden = YES;
     if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"]) return;
 
     NSDictionary *row = nil;
@@ -1203,22 +1506,92 @@ static const NSInteger BCTagProcValue = 9302;
         name.lineBreakMode = NSLineBreakByTruncatingTail;
         [content addSubview:name];
     }
-    name.text = row[@"name"];
-    name.textColor = [row[@"app"] boolValue] ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+
+    UILabel *sub = [content viewWithTag:BCTagProcSub];
+    if (!sub) {
+        sub = [UILabel new];
+        sub.tag = BCTagProcSub;
+        sub.font = [UIFont systemFontOfSize:11];
+        sub.textColor = [UIColor secondaryLabelColor];
+        sub.lineBreakMode = NSLineBreakByTruncatingTail;
+        [content addSubview:sub];
+    }
 
     UILabel *value = [content viewWithTag:BCTagProcValue];
     if (!value) {
         value = [UILabel new];
         value.tag = BCTagProcValue;
         value.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        value.textAlignment = NSTextAlignmentRight;
         [content addSubview:value];
     }
-    value.text = row ? BCClock([row[@"run"] doubleValue]) : @"—";
-    value.textColor = [UIColor labelColor];
-    [value sizeToFit];
-    value.frame = CGRectMake(W - 32 - value.frame.size.width, (H - 18) / 2.0 - 3, value.frame.size.width, 18);
 
-    name.frame = CGRectMake(32, (H - 18) / 2.0 - 3, MAX(60, value.frame.origin.x - 32 - 8), 18);
+    UIView *bar = [content viewWithTag:BCTagProcBar];
+    if (!bar) {
+        bar = [UIView new];
+        bar.tag = BCTagProcBar;
+        bar.layer.cornerRadius = 1.5;
+        bar.backgroundColor = BCOrange();
+        bar.userInteractionEnabled = NO;
+        [content addSubview:bar];
+    }
+
+    // 两次 tick 之间进程可能已经退出，specifier 还在但 row 没了；
+    // 给一个空壳，避免把 0mAh 当成真实数据画出来。
+    if (!row) {
+        row = @{@"name": spec.name ?: @"", @"run": @0, @"cpu": @(-1),
+                @"mah": @(-1), @"app": @NO, @"measured": @NO};
+    }
+
+    name.text = row[@"name"];
+    name.textColor = [row[@"app"] boolValue] ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+
+    double run = [row[@"run"] doubleValue];
+    double cpu = [row[@"cpu"] doubleValue];
+    double mah = [row[@"mah"] doubleValue];
+    BOOL measured = [row[@"measured"] boolValue];
+    BOOL cpuOK = (cpu >= 0);
+
+    NSString *cpuText = cpuOK ? [NSString stringWithFormat:@"CPU %@", BCClock(cpu)] : @"CPU 不可读";
+    NSString *sourceText = measured ? @"实测" : @"估算";
+    if (self.mode == 1) {
+        if (mah >= 0) {
+            double share = self.totalMah > 0 ? mah / self.totalMah * 100.0 : 0;
+            sub.text = [NSString stringWithFormat:@"%@ · 占比 %.0f%% · %@", cpuText, share, sourceText];
+        } else {
+            sub.text = [NSString stringWithFormat:@"%@ · 运行 %@", cpuText, BCClock(run)];
+        }
+        if (mah >= 0) {
+            value.text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
+                                  : [NSString stringWithFormat:@"%.0fmAh", mah];
+            value.textColor = [UIColor labelColor];
+        } else {
+            value.text = @"—";
+            value.textColor = [UIColor tertiaryLabelColor];
+        }
+    } else {
+        sub.text = (mah >= 0)
+            ? [NSString stringWithFormat:@"%@ · %.0fmAh %@", cpuText, mah, sourceText]
+            : cpuText;
+        value.text = BCClock(run);
+        value.textColor = [UIColor labelColor];
+    }
+    [value sizeToFit];
+
+    CGFloat vw = MIN(value.frame.size.width, W * 0.42);
+    value.frame = CGRectMake(W - 32 - vw, (H - 18) / 2.0 - 6, vw, 18);
+    name.frame = CGRectMake(32, 8, MAX(60, W - 32 - vw - 40), 18);
+    sub.frame = CGRectMake(32, 27, MAX(60, W - 32 - vw - 40), 14);
+
+    CGFloat frac = 0;
+    if (row) {
+        if (self.mode == 1 && mah >= 0) frac = self.maxMah > 0 ? mah / self.maxMah : 0;
+        else if (self.mode == 0) frac = self.maxRun > 0 ? run / self.maxRun : 0;
+    }
+    CGFloat barW = MAX(0, W - 64);
+    bar.hidden = (frac <= 0.001);
+    bar.frame = CGRectMake(32, H - 8, MAX(4, barW * MIN(1.0, frac)), 3);
+    bar.backgroundColor = [row[@"app"] boolValue] ? BCOrange() : [UIColor systemGray3Color];
 }
 
 @end
@@ -1277,11 +1650,11 @@ static const NSInteger BCTagDot   = 9104;
         @"只要应用还在运行就计入，不看前台后台：锁屏听歌、后台下载、分屏双开都会照常累计。\n"
         @"这段时长独立于亮屏与熄屏，不从屏幕时间里扣。\n"
         @"列表第一行可在「按时间 / 按耗电」之间切换；点按任意应用行，在看时长与看耗电（百分比 / mAh）之间切换；"
-        @"点「其他进程」查看各进程的运行时长。";
+        @"点「其他进程」查看各进程的时长与耗电排行。";
     [appGroup setProperty:footer forKey:@"footerText"];
     [items addObject:appGroup];
 
-    // 排序：自绘分段控件放在「应用使用」第一行，点标签即切，不依赖整行点击。
+    // 排序：自绘胶囊控件放在「应用使用」第一行，点哪边切哪边。
     PSSpecifier *sortSpec = [PSSpecifier preferenceSpecifierNamed:@"排序"
                                                            target:self
                                                               set:NULL
@@ -1289,7 +1662,6 @@ static const NSInteger BCTagDot   = 9104;
                                                            detail:Nil
                                                              cell:PSStaticTextCell
                                                              edit:Nil];
-    [sortSpec setProperty:[BCSortCell class] forKey:PSCellClassKey];
     [sortSpec setProperty:@"sort" forKey:@"BatteryCycleKey"];
     [sortSpec setProperty:@48 forKey:@"height"];
     [items addObject:sortSpec];
@@ -1334,6 +1706,7 @@ static const NSInteger BCTagDot   = 9104;
     [diag setProperty:@"用于反馈问题，各项含义见「说明」。" forKey:@"footerText"];
     [items addObject:diag];
     for (NSArray *row in @[@[@"diagVersion", @"插件版本"],
+                           @[@"diagRestart", @"本轮启动"],
                            @[@"diagHeartbeat", @"最近心跳"],
                            @[@"diagCPU", @"CPU 采集"],
                            @[@"diagProc", @"进程识别"],
@@ -1384,6 +1757,7 @@ static const NSInteger BCTagDot   = 9104;
     if (self.sortReloading) return;
     self.sortReloading = YES;
     self.lastSortMode = BCReadSortMode();
+    [self buildAppRows];        // 先按新顺序算好，-specifiers 才会用新数组
     _specifiers = nil;
     [self reloadSpecifiers];
     self.specifierAppCount = self.appRows.count;
@@ -1395,25 +1769,31 @@ static const NSInteger BCTagDot   = 9104;
     return 4 + BCHeaderRingHeight + 6 + 6 * BCHeaderRowHeight + 8;
 }
 
-// 卡片左右边距跟着表格自己的 layoutMargins 走，和下面的分组卡片对齐，
-// 不会再出现「圆环卡片比别处窄一截」。
-- (CGFloat)bcHeaderInset {
+// 分组卡片真正的左右边界：直接用第一行 cell 的 frame，而不是猜
+// layoutMargins。0.4.5 用 layoutMargins 算出来的顶图比下面宽了 20pt，
+// 现在两者严格同宽同起点，换机型 / 横屏也不会错位。
+- (CGRect)bcGroupCardFrame {
+    if ([self.table numberOfSections] > 0 && [self.table numberOfRowsInSection:0] > 0) {
+        CGRect rect = [self.table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+        if (rect.size.width > 120) return rect;
+    }
+    CGFloat width = self.table.bounds.size.width;
     CGFloat inset = self.table.layoutMargins.left;
     if (inset <= 0) inset = 16;
-    return inset;
+    return CGRectMake(inset, 0, MAX(0, width - inset * 2), 0);
 }
 
 - (void)buildHeader {
     CGFloat width = self.table.bounds.size.width;
     if (width <= 0) width = [UIScreen mainScreen].bounds.size.width;
-    CGFloat inset = [self bcHeaderInset];
+    CGRect group = [self bcGroupCardFrame];
     CGFloat cardH = [self bcHeaderCardHeight];
     CGFloat headerH = cardH + 12;
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, headerH)];
     header.backgroundColor = [UIColor clearColor];
-    BCHeaderView *card = [[BCHeaderView alloc] initWithFrame:CGRectMake(inset, 8, width - inset * 2, cardH)];
-    card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    BCHeaderView *card = [[BCHeaderView alloc] initWithFrame:CGRectMake(group.origin.x, 8, group.size.width, cardH)];
+    card.autoresizingMask = UIViewAutoresizingNone;
     [header addSubview:card];
     self.headerView = card;
     self.table.tableHeaderView = header;
@@ -1425,7 +1805,7 @@ static const NSInteger BCTagDot   = 9104;
     CGFloat width = self.table.bounds.size.width;
     if (!header || width <= 0) return;
 
-    CGFloat inset = [self bcHeaderInset];
+    CGRect group = [self bcGroupCardFrame];
     CGFloat cardH = [self bcHeaderCardHeight];
     CGFloat headerH = cardH + 12;
     if (fabs(header.frame.size.height - headerH) > 0.5 ||
@@ -1433,7 +1813,7 @@ static const NSInteger BCTagDot   = 9104;
         header.frame = CGRectMake(0, 0, width, headerH);
         self.table.tableHeaderView = header;   // 重新赋值，表格才会认新高度
     }
-    self.headerView.frame = CGRectMake(inset, 8, width - inset * 2, cardH);
+    self.headerView.frame = CGRectMake(group.origin.x, 8, group.size.width, cardH);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1465,11 +1845,18 @@ static const NSInteger BCTagDot   = 9104;
     return BCClock(value);
 }
 
+// 本轮开始 / 结束统一显示「2026年12月2日 23:38」，不再跟着系统区域
+// 变成 2/12/26 这种看不出年月日的短格式。
 - (NSString *)stringForDate:(NSDate *)date {
     if (![date isKindOfClass:NSDate.class]) return @"尚无记录";
-    return [NSDateFormatter localizedStringFromDate:date
-                                          dateStyle:NSDateFormatterShortStyle
-                                          timeStyle:NSDateFormatterShortStyle];
+    static NSDateFormatter *formatter = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        formatter = [NSDateFormatter new];
+        formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        formatter.dateFormat = @"yyyy年M月d日 HH:mm";
+    });
+    return [formatter stringFromDate:date];
 }
 
 #pragma mark - 应用使用数据
@@ -1497,12 +1884,8 @@ static const NSInteger BCTagDot   = 9104;
 // 不再用 MobileGestalt 的 BatteryCurrentCapacity —— 它给的是百分比，
 // 当 mAh 差值用会算出「剩余 49mAh」「放电 3139mAh」这种错数。
 - (double)totalDischargeMah:(NSDictionary *)d {
-    double capacity = [self batteryCapacityMah];
-    double start = [d[@"cycleStartPercent"] doubleValue];
-    double current = [d[@"lastBatteryPercent"] doubleValue];
-    if (capacity > 100 && start > 0 && current >= 0 && start > current) {
-        return (start - current) / 100.0 * capacity;
-    }
+    double value = BCTotalDischargeMah(d);
+    if (value > 0) return value;
     // PowerLog 能量总和（单位 1/1000 mAh）兜底，读得到才用。
     if (self.powerLogTotalMah > 0) return self.powerLogTotalMah;
     return 0;
@@ -1510,36 +1893,12 @@ static const NSInteger BCTagDot   = 9104;
 
 - (double)batteryCapacityMah {
     if (_batteryCapacityMah < 100) {
-        _batteryCapacityMah = BCCachedCapacityMah();
-        if (_batteryCapacityMah < 100) {
-            NSDictionary *d = BCReadState();
-            _batteryCapacityMah = [d[@"batteryCapacityMah"] doubleValue];
-        }
+        _batteryCapacityMah = BCCapacityFromState(BCReadState());
     }
     return _batteryCapacityMah >= 100 ? _batteryCapacityMah : 0;
 }
 
 #pragma mark - 排序
-
-- (id)getSortModeForSpecifier:(PSSpecifier *)spec {
-    return @(BCReadSortMode());
-}
-
-- (void)setSortMode:(id)value forSpecifier:(PSSpecifier *)spec {
-    BCWriteSortMode([value integerValue]);
-    // 分段控件在回调里改自己的选中态，这里延后一拍再重建列表，
-    // 避免把正在处理的控件连同 cell 一起释放。
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        [strongSelf buildAppRows];
-        strongSelf->_specifiers = nil;
-        [strongSelf reloadSpecifiers];
-        strongSelf.specifierAppCount = strongSelf.appRows.count;
-        [strongSelf refreshValues];
-    });
-}
 
 - (void)buildAppRows {
     NSDictionary *d = BCReadState();
@@ -1796,6 +2155,13 @@ static const NSInteger BCTagDot   = 9104;
     NSString *startPctText = (startPct > 0 && startPct <= 100)
         ? [NSString stringWithFormat:@"%.0f%%", startPct] : @"—";
 
+    // SpringBoard 每重启（注销）一次加一。配合「本轮开始」一起看：
+    // 开始时间没变，就说明注销没有把本轮清空。
+    NSInteger restarts = [d[@"resumeCount"] integerValue];
+    NSString *restartText = restarts > 0
+        ? [NSString stringWithFormat:@"本轮第 %ld 次（未重置）", (long)(restarts + 1)]
+        : @"本轮第 1 次";
+
     self.values = @{
         @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on],
                               @"c": BCOrange(), @"ic": BCOrange()},
@@ -1812,7 +2178,8 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.5-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.6-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
         @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
@@ -1888,6 +2255,11 @@ static const NSInteger BCTagDot   = 9104;
     NSString *bid = [key substringFromIndex:4];
     if ([bid isEqualToString:@"__other__"]) {
         BCProcessController *vc = [[BCProcessController alloc] init];
+        // 主页面刚读过的 PowerLog 结果直接带过去，进程页不用再查一次库。
+        vc.appMahMap = self.powerMahMap ?: @{};
+        vc.nodeMahMap = [self.powerInfo[@"nodes"] isKindOfClass:NSDictionary.class]
+                        ? self.powerInfo[@"nodes"] : @{};
+        vc.powerLogTotal = self.powerLogTotalMah;
         [self.navigationController pushViewController:vc animated:YES];
         return;
     }
@@ -1930,53 +2302,53 @@ static const NSInteger BCTagDot   = 9104;
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
 }
 
-// 排序行的兜底安装：无论 cell 是自定义类还是系统默认类，都保证
-// 「排序」标题 + 分段控件出现在正确位置、能点。
-- (void)bcInstallSortSegmentOnCell:(UITableViewCell *)cell {
+// 排序行的安装：无论 Preferences 给出哪种 cell，都保证「排序」标题
+// 和自绘胶囊出现、能点。胶囊只在第一次安装，之后每秒刷新只改选中态。
+- (void)bcInstallSortControlOnCell:(UITableViewCell *)cell {
     UIView *content = cell.contentView;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.accessoryType = UITableViewCellAccessoryNone;
     if ([cell respondsToSelector:@selector(textLabel)]) cell.textLabel.hidden = YES;
 
     UILabel *title = [content viewWithTag:BCSortTitleTag];
-    UISegmentedControl *seg = (UISegmentedControl *)[content viewWithTag:BCSortSegmentTag];
-
-    if (!seg) {
-        if (!title) {
-            title = [UILabel new];
-            title.tag = BCSortTitleTag;
-            title.text = @"排序";
-            title.font = [UIFont systemFontOfSize:16];
-            title.textColor = [UIColor labelColor];
-            [content addSubview:title];
-        }
-        seg = [[UISegmentedControl alloc] initWithItems:@[@"按时间", @"按耗电"]];
-        seg.tag = BCSortSegmentTag;
-        [seg addTarget:self action:@selector(bcSegmentValueChanged:)
-      forControlEvents:UIControlEventValueChanged];
-        [content addSubview:seg];
+    if (!title) {
+        title = [UILabel new];
+        title.tag = BCSortTitleTag;
+        title.text = @"排序";
+        title.font = [UIFont systemFontOfSize:16];
+        title.textColor = [UIColor labelColor];
+        [content addSubview:title];
     }
-    seg.selectedSegmentIndex = BCReadSortMode();
+
+    BCPillSwitch *sw = (BCPillSwitch *)[content viewWithTag:BCSortSegmentTag];
+    if (!sw) {
+        sw = [[BCPillSwitch alloc] initWithItems:@[@"按时间", @"按耗电"]];
+        sw.tag = BCSortSegmentTag;
+        __weak typeof(self) weakSelf = self;
+        sw.onChange = ^(NSInteger index) { [weakSelf bcSortControlChanged:index]; };
+        [content addSubview:sw];
+    }
+    title.hidden = NO;
+    sw.hidden = NO;
+    sw.selectedIndex = BCReadSortMode();
 
     CGFloat W = content.bounds.size.width;
     CGFloat H = content.bounds.size.height;
     if (W <= 0) W = self.table.bounds.size.width;
     if (H <= 0) H = 48;
-    CGFloat x = 16;
-    if (title) {
-        [title sizeToFit];
-        title.frame = CGRectMake(16, (H - title.frame.size.height) / 2.0,
-                                 title.frame.size.width, title.frame.size.height);
-        x = CGRectGetMaxX(title.frame) + 12;
-    }
-    seg.frame = CGRectMake(x, (H - 30) / 2.0, MAX(150, W - x - 16), 30);
+    [title sizeToFit];
+    title.frame = CGRectMake(16, (H - title.frame.size.height) / 2.0,
+                             title.frame.size.width, title.frame.size.height);
+    CGFloat x = CGRectGetMaxX(title.frame) + 12;
+    sw.frame = CGRectMake(x, (H - 30) / 2.0, MAX(150, W - x - 16), 30);
+    [sw setNeedsLayout];
 }
 
-- (void)bcSegmentValueChanged:(UISegmentedControl *)sender {
-    BCWriteSortMode(sender.selectedSegmentIndex);
+- (void)bcSortControlChanged:(NSInteger)index {
+    if (BCReadSortMode() == index) return;
+    BCWriteSortMode(index);
     [[NSNotificationCenter defaultCenter] postNotificationName:BCSortChangedNotification object:nil];
 }
-
 
 - (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
     PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
@@ -1985,12 +2357,18 @@ static const NSInteger BCTagDot   = 9104;
 
     NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
 
-    // 排序行兜底：万一 Preferences 忽略了 cellClass、用了默认 cell，
-    // 这里照样把分段控件装上去，保证一定有字、一定点得动。
+    // 排序行：无论 cell 是什么类，都把自绘胶囊装上去。
     if ([key isEqualToString:@"sort"]) {
-        [self bcInstallSortSegmentOnCell:cell];
+        [self bcInstallSortControlOnCell:cell];
         return;
     }
+
+    // PSStaticTextCell 是复用的：这一行如果拿到的 cell 之前装过排序控件，
+    // 先把它藏起来，免得胶囊跑到「亮屏」「诊断」这些行上。
+    UIView *staleSwitch = [cell.contentView viewWithTag:BCSortSegmentTag];
+    if (staleSwitch) staleSwitch.hidden = YES;
+    UIView *staleTitle = [cell.contentView viewWithTag:BCSortTitleTag];
+    if (staleTitle) staleTitle.hidden = YES;
 
     if ([key hasPrefix:@"app:"] && [cell isKindOfClass:[BCAppCell class]]) {
         BCAppCell *appCell = (BCAppCell *)cell;

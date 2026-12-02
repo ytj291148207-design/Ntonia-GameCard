@@ -102,13 +102,14 @@ static NSString * const BCLegacyFile = @"/var/mobile/Library/Preferences/com.net
 static const NSTimeInterval BCPollInterval  = 5.0;    // 屏幕 / 电池 / 进程采样周期
 static const NSTimeInterval BCFlushInterval = 30.0;   // 无变化时的落盘间隔
 static const NSTimeInterval BCMaxGap        = 3600.0; // 单次可补记的最大空档
-static const NSTimeInterval BCRestartGap    = 600.0;  // 进程重启后允许补记的空档
+static const NSTimeInterval BCRestartGap    = 120.0;  // 进程重启后允许补记的空档（注销一般 10~40 秒）
 
 static BOOL gReady = NO;
 static NSMutableDictionary *gState = nil;
 static int gScreenOn = -1;                 // 1 亮屏 / 0 熄屏 / -1 未知
 static NSString *gScreenSource = @"none";
 static BOOL gCharging = NO;
+static int gChargePending = 0;             // 连续几次采样与当前电源状态不同（防抖）
 static BOOL gSawFull = NO;
 static BOOL gDirty = NO;
 static NSTimeInterval gLastFlush = 0;
@@ -365,6 +366,8 @@ static void BCStartCycle(NSDate *now) {
     gState[@"lastTickScreenOn"] = @(gScreenOn == 1);
     gState[@"waitingForUnplug"] = @NO;
     gState[@"waitingForFullCharge"] = @NO;
+    gState[@"resumeCount"] = @0;
+    gChargePending = 0;
     gSawFull = NO;
     gDirty = YES;
     BCSaveState(YES);
@@ -667,21 +670,37 @@ static void BCSample(void) {
     // 2) 电池状态
     UIDeviceBatteryState batteryState = BCBatteryState();
     BOOL charging = BCIsCharging(batteryState);
+    // 刚启动、或刚打开电量监听时，系统可能先返回 Unknown。Unknown 绝不能
+    // 当成「拔线」：注销后如果正好停在这一瞬，旧代码会误开新一轮、把本轮清零。
+    BOOL stateKnown = (batteryState != UIDeviceBatteryStateUnknown);
     NSInteger percent = BCBatteryPercent();
     BOOL wasCharging = gCharging;
 
-    if (charging && (percent >= 100 || batteryState == UIDeviceBatteryStateFull)) gSawFull = YES;
+    if (stateKnown) {
+        if (charging && (percent >= 100 || batteryState == UIDeviceBatteryStateFull)) gSawFull = YES;
 
-    if (!wasCharging && charging) {
-        BCFreezeCycle(now);                     // 插电：结束本轮，数值保留
-        gState[@"waitingForUnplug"] = @YES;
-        gDirty = YES;
-    } else if (wasCharging && !charging) {
-        // 首次必须真正见过满电；之后任何一次充电后的拔线都开启新一轮。
-        if (BCFlag(@"hasStarted") || gSawFull) BCStartCycle(now);
-        else { gState[@"waitingForFullCharge"] = @YES; gDirty = YES; }
+        // 连续两次采样都确认电源状态变了，才真的开始 / 结束一轮。
+        // 5 秒的延迟换来「读数抖一下不会把本轮清空」。
+        if (charging == wasCharging) {
+            gChargePending = 0;
+        } else {
+            gChargePending++;
+            if (gChargePending >= 2) {
+                if (charging) {
+                    BCFreezeCycle(now);                 // 插电：结束本轮，数值保留
+                    gState[@"waitingForUnplug"] = @YES;
+                    gDirty = YES;
+                } else if (BCFlag(@"hasStarted") || gSawFull) {
+                    BCStartCycle(now);                  // 拔线：从 0 开始新一轮
+                } else {
+                    gState[@"waitingForFullCharge"] = @YES;
+                    gDirty = YES;
+                }
+                gCharging = charging;
+                gChargePending = 0;
+            }
+        }
     }
-    gCharging = charging;
 
     // 3) 剩余屏幕时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
@@ -739,9 +758,11 @@ static void BCStartTracker(void) {
     notify_register_dispatch("com.apple.iokit.hid.displayStatus", &gDisplayDispatchToken,
                              dispatch_get_main_queue(), ^(int token) { BCOnDisplayStatusChanged(token); });
 
-    gCharging = BCIsCharging(BCBatteryState());
+    UIDeviceBatteryState bootState = BCBatteryState();
+    BOOL bootStateKnown = (bootState != UIDeviceBatteryStateUnknown);
+    gCharging = BCIsCharging(bootState);
     gSawFull = BCFlag(@"sawFull") ||
-               (gCharging && (BCBatteryPercent() >= 100 || BCBatteryState() == UIDeviceBatteryStateFull));
+               (gCharging && (BCBatteryPercent() >= 100 || bootState == UIDeviceBatteryStateFull));
 
     // 关键修复：以实时探测值为准初始化，不继承文件里可能已经错掉的屏幕标志。
     int probed = BCProbeScreenOn();
@@ -750,6 +771,8 @@ static void BCStartTracker(void) {
 
     NSDate *now = [NSDate date];
     if (BCFlag(@"active")) {
+        // 注销 / 重启后继续本轮：只累加次数，不碰任何本轮数据。
+        gState[@"resumeCount"] = @([gState[@"resumeCount"] integerValue] + 1);
         NSDate *last = BCDate(@"lastTick");
         if (gCharging) {
             BCFreezeCycle(now);
@@ -758,7 +781,9 @@ static void BCStartTracker(void) {
         } else {
             gState[@"lastTick"] = now;          // 长空档无法判断屏幕状态，直接丢弃
         }
-    } else if (!gCharging && (gSawFull || BCFlag(@"waitingForUnplug"))) {
+    } else if (bootStateKnown && !gCharging && (gSawFull || BCFlag(@"waitingForUnplug"))) {
+        // 只有明确读到「未充电」才开新一轮。以前这里不看状态是否有效，
+        // 注销（尤其插着线注销）时会误判成已拔线，把刚冻结的一轮清零。
         BCStartCycle(now);
     }
 
