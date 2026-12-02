@@ -455,3 +455,10 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **滑块拉满但胶囊没填满**：设置页自绘轨道之前铺满整个 view，而 UISlider 的 trackRect 两端给把手让了半径，把手圆心停在 trackRect.maxX，右侧总留一截灰色。现在轨道改画在 trackRect 内、填充从轨道左端画到把手圆心，拉满时胶囊填到轨道最右端。
 
 <!-- retrigger 1.1-114 build (runner 排队被取消) -->
+
+## 1.1-115（2026-12-02）显示修复
+
+- **媒体卡进度条左端被挡**：起播时 `headX = clamp(progress*w, r, w-r)` 把白色把手夹到轨道左端圆头上，CA 回退版那团 30–52pt 高光带中心也在 `width*progress≈0`，把起点糊住。现在填充末端按真实 `progress*w` 走，只有把手夹进轨道；把手 core/bloom 在 1.2%–4.5% 淡入，CA 的星形把手与高光带 ≤2% 时隐藏。
+- **设置页顶栏未居中**：`pgHeaderView` 用 `self.view.bounds.width` 一次性算好 frame 塞进 `tableHeaderView`，首次布局 view 只有 320pt，表格撑到 430pt 后子视图不跟随（实测偏左 54pt）。新增 `PGHeaderView` 在 `layoutSubviews` 按自身 bounds 重新居中，并用 `viewDidLayoutSubviews + pgSyncHeaderWidth` 让页头宽度实时跟随。
+- **滑块拉满胶囊没填满**：`trackRectForBounds:` 返回整个 bounds，并不给把手让半径，而把手圆心两端各内缩 13pt。轨道两端改为按 `thumbRectForBounds:trackRect:value:`（最小/最大值）的把手圆心来画，填充末端 = 把手圆心 = 轨道末端。
+- 版本号统一到 `1.1-115`，页头版本改为从 bundle 读取。

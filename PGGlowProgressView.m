@@ -64,8 +64,10 @@ static NSString *const PGFluidShaderSource =
     "    float trackMask = 1.0f - smoothstep(-0.7f, 0.7f, dist);\n"
     "    float progress = clamp(u.progress, 0.0f, 1.0f);\n"
     "    float visible = step(0.0005f, progress);\n"
-    "    float headX = clamp(progress * w, r, max(r, w - r));\n"
-    "    float fillMask = 1.0f - smoothstep(headX - 0.8f, headX + 0.8f, p.x);\n"
+    "    // Fill head follows real progress; only the knob is clamped into the rail.\n"
+    "    float fillHeadX = progress * w;\n"
+    "    float headX = clamp(fillHeadX, r, max(r, w - r));\n"
+    "    float fillMask = 1.0f - smoothstep(fillHeadX - 0.8f, fillHeadX + 0.8f, p.x);\n"
     "    fillMask *= visible;\n"
     "    fillMask = max(fillMask, step(0.9995f, progress));\n"
     "    float3 deep = u.deepColor.rgb;\n"
@@ -91,10 +93,13 @@ static NSString *const PGFluidShaderSource =
     "    color = mix(color, fill, fillMask * trackMask);\n"
     "    alpha = max(alpha, trackMask * fillMask);\n"
     "    // Head: white-hot core with a same-hue bloom clipped to the rail height.\n"
+    "    // Fade the head in over the first ~1-4% so it never sits on (and hides) the\n"
+    "    // left rounded cap right after playback starts.\n"
     "    float2 hq = p - float2(headX, trackY);\n"
     "    float hd = length(hq);\n"
-    "    float core = (1.0f - smoothstep(r * 0.45f, r * 1.15f, hd)) * visible;\n"
-    "    float bloom = exp(-(hd * hd) / max(r * r * 3.4f, 0.001f)) * visible;\n"
+    "    float headFade = smoothstep(0.012f, 0.045f, progress);\n"
+    "    float core = (1.0f - smoothstep(r * 0.45f, r * 1.15f, hd)) * visible * headFade;\n"
+    "    float bloom = exp(-(hd * hd) / max(r * r * 3.4f, 0.001f)) * visible * headFade;\n"
     "    color = mix(color, float3(1.0f), clamp(core * 0.62f + bloom * 0.30f, 0.0f, 1.0f));\n"
     "    alpha = max(alpha, clamp((core * 0.95f + bloom * 0.62f), 0.0f, 1.0f));\n"
     "    alpha = clamp(alpha, 0.0f, 1.0f);\n"
@@ -563,11 +568,14 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _sparkLayer.frame = CGRectZero;
     _sparkMask.frame = CGRectZero;
 
+    // 把手（四角星 + 暖色光晕）只在真正开始播放后才出现：起播瞬间它正好落在轨道
+    // 左端的圆头上，把进度条的起点盖掉一角（真机上表现为「左边被挡了一块」）。
+    BOOL showHead = _progress > 0.02f;
     CGFloat headSize = 16.0;
     CGFloat headX = MIN(MAX(0.0, filled - headSize * 0.5), MAX(0.0, width - headSize));
     _thumbLayer.frame = CGRectMake(headX, (height - headSize) * 0.5, headSize, headSize);
-    _thumbLayer.shadowOpacity = _progress > 0.0001 ? 0.9 : 0.0;
-    _thumbLayer.hidden = _progress <= 0.0001;
+    _thumbLayer.shadowOpacity = showHead ? 0.9 : 0.0;
+    _thumbLayer.hidden = !showHead;
     CAShapeLayer *star = (CAShapeLayer *)_thumbLayer.sublayers.firstObject;
     star.frame = CGRectMake((headSize - 13.0) * 0.5, (headSize - 13.0) * 0.5, 13.0, 13.0);
 
@@ -581,6 +589,9 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     if (_usingFluid || width <= 1.0) return;
     // CPU fallback keeps the same progress-locked comet rather than sweeping
     // an unrelated sparkle across the entire track.
+    // 起播时这团高光是一段 30–52pt 宽的白光带，中心贴在 width*progress 上，
+    // 刚开始播放时相当于把轨道左端整个糊住——所以和把手一样，过 2% 再亮。
+    BOOL showSpark = _progress > 0.02f;
     CGFloat centerX = width * _progress;
     CGFloat glowWidth = MIN(52.0, MAX(30.0, width * 0.09));
     UIColor *sparkColor = PGLightenColor(_fluidColor, 0.46);
@@ -593,7 +604,8 @@ static UIColor *PGLightenColor(UIColor *color, CGFloat amount) {
     _sparkLayer.mask = nil;
     _sparkLayer.shadowColor = [PGLightenColor(_fluidColor, 0.30) CGColor];
     _sparkLayer.shadowRadius = 4.0;
-    _sparkLayer.shadowOpacity = _progress > 0.0001 ? 0.9 : 0.0;
+    _sparkLayer.shadowOpacity = showSpark ? 0.9 : 0.0;
+    _sparkLayer.hidden = !showSpark;
     [_sparkLayer removeAllAnimations];
     [_sheenLayer removeAllAnimations];
     [_fillLayer removeAnimationForKey:@"pg.hueShift"];

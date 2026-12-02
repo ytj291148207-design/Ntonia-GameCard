@@ -79,15 +79,30 @@ static const CGFloat PGNeonTrackHeight = 12.0;
     CGFloat height = CGRectGetHeight(self.bounds);
     if (width < 8.0 || height < 8.0) return;
 
-    // 轨道画在 UISlider 的 trackRect 内（trackRect 两端给把手让出了半径），
-    // 这样把手圆心正好落在轨道两端：拉满时填充到把手圆心 = 轨道右端，胶囊填满。
-    // 之前轨道铺满整个 view，把手圆心停在 trackRect.maxX，右侧总留一截灰色没填。
+    // 轨道两端严格对齐"把手圆心能走到的位置"，而不是 UISlider 的 trackRect：
+    // 真机上 trackRect 常常就是整个 bounds（没有给把手留半径），把手圆心到两头还差
+    // 半个把手，于是拉满时填充停在把手圆心、右边永远留一截没填的灰轨——这就是
+    // 「滑块拉满了胶囊却没填充完」。按把手上下限画轨道后，填充末端 = 把手圆心 =
+    // 轨道末端，拉满即填满，中间任何位置填充也和把手严丝合缝。
     CGRect sliderTrack = [slider trackRectForBounds:slider.bounds];
     CGRect trackHere = [self convertRect:sliderTrack fromView:slider];
     CGFloat trackMidY = CGRectGetMidY(trackHere);
     CGFloat trackHeight = MAX(6.0, MIN(PGNeonTrackHeight, CGRectGetHeight(trackHere) - 6.0));
-    CGRect track = CGRectMake(CGRectGetMinX(trackHere), trackMidY - trackHeight * 0.5,
-                              CGRectGetWidth(trackHere), trackHeight);
+
+    CGRect thumbMin = [slider thumbRectForBounds:slider.bounds
+                                       trackRect:sliderTrack
+                                           value:slider.minimumValue];
+    CGRect thumbMax = [slider thumbRectForBounds:slider.bounds
+                                       trackRect:sliderTrack
+                                           value:slider.maximumValue];
+    CGFloat railLeft = CGRectGetMidX([self convertRect:thumbMin fromView:slider]);
+    CGFloat railRight = CGRectGetMidX([self convertRect:thumbMax fromView:slider]);
+    if (!isfinite(railLeft) || !isfinite(railRight) || railRight - railLeft < trackHeight * 2.0) {
+        railLeft = CGRectGetMinX(trackHere);
+        railRight = CGRectGetMaxX(trackHere);
+    }
+    CGRect track = CGRectMake(railLeft, trackMidY - trackHeight * 0.5,
+                              railRight - railLeft, trackHeight);
     CGFloat radius = trackHeight * 0.5;
     UIBezierPath *channel = [UIBezierPath bezierPathWithRoundedRect:track cornerRadius:radius];
 
@@ -169,6 +184,77 @@ static const CGFloat PGNeonTrackHeight = 12.0;
         [fillPath stroke];
     }
     CGColorSpaceRelease(space);
+}
+
+@end
+
+#pragma mark - 顶部品牌区
+
+/// 页头（图标 + 名称 + 版本/作者）。
+/// 以前是在 pgHeaderView 里用 `self.view.bounds.width` 一次性算好 frame 再塞进
+/// tableHeaderView：设置页第一次布局时 view 还是默认的 320pt 宽，等 table 把它撑到
+/// 真机宽度后，子视图的 frame 不会跟着变，整块内容就整体偏左了（图标比标题还偏）。
+/// 现在所有子视图都按自身 bounds 在 layoutSubviews 里重新居中，父视图宽度怎么变都对得上。
+@interface PGHeaderView : UIView
+@property (nonatomic, strong) CAGradientLayer *glowLayer;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *subtitleLabel;
+@end
+
+@implementation PGHeaderView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.clearColor;
+
+    _glowLayer = [CAGradientLayer layer];
+    _glowLayer.type = kCAGradientLayerRadial;
+    _glowLayer.colors = @[(id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.34f].CGColor,
+                          (id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.0f].CGColor];
+    _glowLayer.startPoint = CGPointMake(0.5, 0.5);
+    _glowLayer.endPoint = CGPointMake(1.0, 1.0);
+    [self.layer addSublayer:_glowLayer];
+
+    _iconView = [UIImageView new];
+    _iconView.layer.cornerRadius = 11.0;
+    _iconView.layer.cornerCurve = kCACornerCurveContinuous;
+    _iconView.layer.masksToBounds = YES;
+    _iconView.contentMode = UIViewContentModeScaleAspectFill;
+    [self addSubview:_iconView];
+
+    _titleLabel = [UILabel new];
+    _titleLabel.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
+    _titleLabel.textColor = PGNeonTitle();
+    _titleLabel.textAlignment = NSTextAlignmentCenter;
+    _titleLabel.adjustsFontSizeToFitWidth = YES;
+    _titleLabel.minimumScaleFactor = 0.8;
+    [self addSubview:_titleLabel];
+
+    _subtitleLabel = [UILabel new];
+    _subtitleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    _subtitleLabel.textColor = PGNeonFaint();
+    _subtitleLabel.textAlignment = NSTextAlignmentCenter;
+    [self addSubview:_subtitleLabel];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = CGRectGetWidth(self.bounds);
+    if (width < 40.0) return;
+
+    // 图标：水平中轴居中（对齐到整数像素，避免半像素发虚）。
+    CGFloat iconSize = 46.0;
+    CGFloat iconX = floor((width - iconSize) * 0.5);
+    self.iconView.frame = CGRectMake(iconX, 12.0, iconSize, iconSize);
+    // 文字：整行铺满再居中，父视图多宽都落在正中。
+    self.titleLabel.frame = CGRectMake(0.0, 62.0, width, 22.0);
+    self.subtitleLabel.frame = CGRectMake(0.0, 84.0, width, 16.0);
+
+    self.glowLayer.frame = CGRectMake(-80.0, -140.0, width + 160.0, 320.0);
 }
 
 @end
@@ -394,54 +480,26 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
 #pragma mark - 深色霓虹主题
 
 /// 顶部品牌区：插件图标 + 名称 + 版本/作者，背后一团蓝色径向光。
+/// 内容全部交给 PGHeaderView 自己在 layoutSubviews 里居中，这里只负责塞数据和图标。
 - (UIView *)pgHeaderView {
-    CGFloat width = MAX(320.0, CGRectGetWidth(self.view.bounds));
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 108.0)];
-    header.backgroundColor = UIColor.clearColor;
-
-    CAGradientLayer *glow = [CAGradientLayer layer];
-    glow.type = kCAGradientLayerRadial;
-    glow.frame = CGRectMake(-80.0, -140.0, width + 160.0, 320.0);
-    glow.colors = @[(id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.34f].CGColor,
-                    (id)[UIColor colorWithRed:0.04f green:0.47f blue:1.0f alpha:0.0f].CGColor];
-    glow.startPoint = CGPointMake(0.5, 0.5);
-    glow.endPoint = CGPointMake(1.0, 1.0);
-    [header.layer addSublayer:glow];
+    CGFloat width = MAX(320.0, CGRectGetWidth((self.table ?: self.tableView).bounds));
+    if (width < 40.0) width = MAX(320.0, CGRectGetWidth(self.view.bounds));
+    PGHeaderView *header = [[PGHeaderView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 108.0)];
 
     NSBundle *bundle = [NSBundle bundleForClass:self.class];
     // 页头用 46pt 的专用图；列表那套是 29pt（之前 46pt 的图被列表原尺寸显示，
     // 所以显示得比别的插件大一圈）。
     UIImage *icon = [UIImage imageNamed:@"NtoniaPGIconHeader" inBundle:bundle compatibleWithTraitCollection:nil];
     if (!icon) icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
-    if (icon) {
-        UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
-        // 整栏居中：图标在中轴上方，名称与版本号各占一行居中排列。
-        iconView.frame = CGRectMake((width - 46.0) * 0.5, 12.0, 46.0, 46.0);
-        // 图标是满幅正方形（图案居中、四周留白均匀），这里按 iOS 图标规范裁一次圆角，
-        // 让它在页头和「越狱插件」列表里都是同一张圆角图。
-        iconView.layer.cornerRadius = 11.0;
-        iconView.layer.cornerCurve = kCACornerCurveContinuous;
-        iconView.layer.masksToBounds = YES;
-        iconView.contentMode = UIViewContentModeScaleAspectFill;
-        [header addSubview:iconView];
-    }
+    header.iconView.image = icon;
 
-    UILabel *title = [UILabel new];
-    title.text = @"Ntonia-游戏便捷信息卡片";
-    title.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
-    title.textColor = PGNeonTitle();
-    title.textAlignment = NSTextAlignmentCenter;
-    title.frame = CGRectMake(16.0, 63.0, width - 32.0, 22.0);
-    [header addSubview:title];
-
-    UILabel *subtitle = [UILabel new];
-    subtitle.text = @"版本 1.1-114 · 作者 Ntonia";
-    subtitle.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-    subtitle.textColor = PGNeonFaint();
-    subtitle.textAlignment = NSTextAlignmentCenter;
-    subtitle.frame = CGRectMake(16.0, 85.0, width - 32.0, 16.0);
-    [header addSubview:subtitle];
-
+    header.titleLabel.text = @"Ntonia-游戏便捷信息卡片";
+    // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
+    // 实际装的是 114 的情况。
+    NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
+    if (![version isKindOfClass:NSString.class] || version.length == 0) version = @"1.1-115";
+    header.subtitleLabel.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", version];
+    [header setNeedsLayout];
     return header;
 }
 
@@ -463,6 +521,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     } else if (fabs(CGRectGetHeight(table.tableHeaderView.frame) - 108.0) > 0.5) {
         table.tableHeaderView = [self pgHeaderView];
     }
+    [self pgSyncHeaderWidth];
 
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (bar) {
@@ -470,6 +529,28 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
         bar.tintColor = PGNeonAccent();
         bar.titleTextAttributes = @{NSForegroundColorAttributeName: PGNeonTitle()};
     }
+}
+
+/// 把页头宽度对齐到表格真实宽度：tableHeaderView 的宽度不会随表格自动变，
+/// 之前一直是创建时的宽度，内容自然就偏一侧了。
+- (void)pgSyncHeaderWidth {
+    UITableView *table = self.table ?: self.tableView;
+    UIView *header = table.tableHeaderView;
+    if (!table || !header) return;
+    CGFloat width = CGRectGetWidth(table.bounds);
+    if (width < 40.0) width = CGRectGetWidth(self.view.bounds);
+    if (width < 40.0) return;
+    if (fabs(CGRectGetWidth(header.frame) - width) < 0.5) return;
+    CGRect frame = header.frame;
+    frame.size.width = width;
+    header.frame = frame;
+    [header setNeedsLayout];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 首屏、旋转、分屏、从二级页返回都会走到这里，页头永远跟着表格宽度重新居中。
+    [self pgSyncHeaderWidth];
 }
 
 /// 滑块换成「蓝→青渐变 + 青色辉光」的轨道和发光圆点。
