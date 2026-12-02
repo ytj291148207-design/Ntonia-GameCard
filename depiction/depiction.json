@@ -1,0 +1,180 @@
+{
+  "class": "DepictionTabView",
+  "minVersion": "0.4",
+  "tintColor": "#2CB1C8",
+  "tabs": [
+    {
+      "class": "DepictionStackView",
+      "tabname": "插件介绍",
+      "views": [
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "游戏界面下拉通知栏，感受震动呼出信息卡片；再次下拉展开播放控制。卡片悬浮在游戏之上，不打断对局。",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionHeaderView",
+          "title": "功能"
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 下拉呼出媒体卡：时间、电量、温度、当前曲目\n- 再次下拉展开播放控制与进度条\n- 点击专辑封面回到正在播放的音乐 App\n- 长按卡片切换亮度 / 音量控制卡\n- 双指长按展开滑杆快速调节\n- 上滑收回卡片",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionHeaderView",
+          "title": "进度条样式"
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "内置流体光带、极简细线、霓虹灯管三种样式，填充色与卡片底色均可自定义。",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "版本",
+          "text": "1.1-121"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "作者",
+          "text": "Ntonia"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "兼容",
+          "text": "iOS 15.0 及以上"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "架构",
+          "text": "arm64 / arm64e（无根、隐根）"
+        }
+      ]
+    },
+    {
+      "class": "DepictionStackView",
+      "tabname": "更新日志",
+      "views": [
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-121",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 专辑封面缩小：紧凑卡片 64 → 54pt，展开卡片 72 → 61pt\n- 紧凑布局的封面改为在媒体区垂直居中，歌名/歌手跟随封面中线\n- Sileo 详情页新增更新日志与本源公告",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-120",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 修复点击专辑后界面卡住几秒：启动 App 改走 FrontBoard 异步接口，主线程不再等待启动事务\n- 先收起卡片再启动 App，点击后立即有反馈",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-119",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 新增：点击媒体卡专辑封面，回到正在播放的音乐 App\n- 仓库更名为 Ntonia-GameCard，包图标与歌词 User-Agent 同步",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-118",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 媒体卡歌名、歌手、歌词改为居中，与播放按键、进度条同轴\n- 产物命名恢复 Ntonia-GameCard",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-117",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 修复霓虹灯管切换到流体光带后灯条残留\n- 卡片圆角滑块移到卡片高度滑块下方\n- 修复从后台回到设置页后设置项空白\n- 播放控制图标再缩小到 18pt",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-116",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 移除滑块音效开关，音效改为常开\n- 播放控制按键缩小\n- 进度条新增流体光带 / 极简细线 / 霓虹灯管三种样式，可自定义颜色\n- 设置项顺序调整：开关类在前，颜色在后",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionSubheaderView",
+          "title": "版本 1.1-115",
+          "useBoldText": true,
+          "useBottomMargin": true
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- 修复进度条左端被卡片圆角遮挡\n- 设置页顶栏标题居中\n- 修复滑块拉满后胶囊未填满",
+          "useSpacing": false
+        }
+      ]
+    },
+    {
+      "class": "DepictionStackView",
+      "tabname": "本源公告",
+      "views": [
+        {
+          "class": "DepictionHeaderView",
+          "title": "反馈与更新"
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "遇到问题请附上机型、系统版本与设置截图，方便定位。\n\n源码与构建记录：[Ntonia-GameCard](https://github.com/ytj291148207-design/Ntonia-GameCard)",
+          "useSpacing": false
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "本插件仅在本源与作者指定渠道发布，请勿用于二次打包售卖。",
+          "useSpacing": false
+        }
+      ]
+    }
+  ]
+}
