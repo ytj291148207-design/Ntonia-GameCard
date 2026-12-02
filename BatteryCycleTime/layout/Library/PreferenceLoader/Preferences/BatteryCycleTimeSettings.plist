@@ -15,7 +15,7 @@
 		<key>isController</key>
 		<true/>
 		<key>label</key>
-		<string>电池周期-屏幕使用情况统计</string>
+		<string>电池周期</string>
 	</dict>
 </dict>
 </plist>
