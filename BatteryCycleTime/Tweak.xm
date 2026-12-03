@@ -350,7 +350,8 @@ static void BCStartCycle(NSDate *now) {
     gState[@"firstPercentAfterStart"] = @(-1);
     gMAhSource = @"percent";
     gState[@"mAhSource"] = gMAhSource;
-    for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appSeen", @"appCPU",
+    for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appRunOn", @"appRunOff",
+                            @"appSeen", @"appCPU",
                             @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames",
                             @"procCPUOK", @"appCPUOK", @"procCPUSource"]) {
         [gState removeObjectForKey:key];
@@ -516,6 +517,8 @@ static void BCSampleApps(NSDate *now) {
 
     BOOL active = BCFlag(@"active");
     NSMutableDictionary *run  = BCMap(@"appRun");
+    NSMutableDictionary *runOn  = BCMap(@"appRunOn");    // 亮屏运行时长
+    NSMutableDictionary *runOff = BCMap(@"appRunOff");   // 熄屏（暗屏）运行时长
     NSMutableDictionary *seen = BCMap(@"appSeen");
     NSMutableDictionary *cpus = BCMap(@"appCPU");
     NSMutableDictionary *names = BCMap(@"appNames");
@@ -583,6 +586,13 @@ static void BCSampleApps(NSDate *now) {
                     if (![runtimeCountedBundles containsObject:bid]) {
                         [runtimeCountedBundles addObject:bid];
                         run[bid] = @([run[bid] doubleValue] + delta);
+                        // 亮屏 / 熄屏分开累计，供设置页的双色条与「亮 / 暗 / 总」分解时长使用。
+                        // 屏幕状态未知（gScreenOn < 0）时不归桶，只计总时长，口径与 BCAdvanceTo 一致。
+                        if (gScreenOn == 1) {
+                            runOn[bid] = @([runOn[bid] doubleValue] + delta);
+                        } else if (gScreenOn == 0) {
+                            runOff[bid] = @([runOff[bid] doubleValue] + delta);
+                        }
                         seen[bid] = @(now.timeIntervalSince1970);
                     }
                     // CPU is process time, so continue summing every PID under this bundle.

@@ -90,8 +90,24 @@ static double BCTotalDischargeMah(NSDictionary *d) {
 }
 
 static UIColor *BCOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1.0]; }
-static UIColor *BCBlue(void)   { return [UIColor colorWithRed:0.33 green:0.43 blue:0.84 alpha:1.0]; }
 static UIColor *BCNeutral(void){ return [UIColor colorWithWhite:0.47 alpha:1.0]; }
+
+// 应用时长双色条：亮屏用「阳光黄」，熄屏（暗屏还在运行）用「夜蓝」。
+// 用 dynamicProvider 跟随系统深浅色自动切换，不写死一套颜色。
+static UIColor *BCSunYellow(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        BOOL dark = (tc.userInterfaceStyle == UIUserInterfaceStyleDark);
+        return dark ? [UIColor colorWithRed:1.00 green:0.78 blue:0.10 alpha:1.0]
+                    : [UIColor colorWithRed:0.98 green:0.68 blue:0.03 alpha:1.0];
+    }];
+}
+static UIColor *BCNightBlue(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        BOOL dark = (tc.userInterfaceStyle == UIUserInterfaceStyleDark);
+        return dark ? [UIColor colorWithRed:0.45 green:0.63 blue:1.00 alpha:1.0]
+                    : [UIColor colorWithRed:0.22 green:0.41 blue:0.87 alpha:1.0];
+    }];
+}
 
 static NSDictionary *BCReadState(void) {
     NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:BCStatePath];
@@ -628,9 +644,9 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     self.backgroundColor = [UIColor clearColor];
 
     _onTrack  = [self trackLayer];
-    _onArc    = [self arcLayerWithColor:BCOrange()];
+    _onArc    = [self arcLayerWithColor:BCSunYellow()];
     _offTrack = [self trackLayer];
-    _offArc   = [self arcLayerWithColor:BCBlue()];
+    _offArc   = [self arcLayerWithColor:BCNightBlue()];
 
     _onPercent  = [self percentLabel];
     _offPercent = [self percentLabel];
@@ -722,8 +738,8 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     [CATransaction commit];
     self.onPercent.text = [NSString stringWithFormat:@"%.0f%%", f * 100];
     self.offPercent.text = [NSString stringWithFormat:@"%.0f%%", (1.0 - f) * 100];
-    self.onPercent.textColor = BCOrange();
-    self.offPercent.textColor = BCBlue();
+    self.onPercent.textColor = BCSunYellow();
+    self.offPercent.textColor = BCNightBlue();
 }
 
 @end
@@ -977,8 +993,12 @@ static NSString *BCClock(double value) {
 @property(nonatomic,strong) UIImageView *appIcon;
 @property(nonatomic,strong) UILabel *appName;
 @property(nonatomic,strong) UILabel *appValue;
-@property(nonatomic,strong) UIView *barTrack;
-@property(nonatomic,strong) UIView *barFill;
+@property(nonatomic,strong) UILabel *onLabel;      // ☀️ 亮屏时长
+@property(nonatomic,strong) UILabel *offLabel;     // 🌙 暗屏时长
+@property(nonatomic,strong) UIView *barTrack;      // 亮屏轨道
+@property(nonatomic,strong) UIView *barFill;       // 亮屏填充（阳光黄）
+@property(nonatomic,strong) UIView *barTrackOff;   // 暗屏轨道
+@property(nonatomic,strong) UIView *barFillOff;    // 暗屏填充（夜蓝）
 @property(nonatomic,strong) UIImageView *chevron;
 @property(nonatomic,copy) void (^tapHandler)(void);
 - (void)applyRow:(NSDictionary *)row powerMode:(BOOL)powerMode maxSeconds:(double)maxSeconds;
@@ -1014,16 +1034,39 @@ static NSString *BCClock(double value) {
     _appValue.textAlignment = NSTextAlignmentRight;
     [self.contentView addSubview:_appValue];
 
+    _onLabel = [UILabel new];
+    _onLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _onLabel.textAlignment = NSTextAlignmentRight;
+    _onLabel.userInteractionEnabled = NO;
+    [self.contentView addSubview:_onLabel];
+
+    _offLabel = [UILabel new];
+    _offLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _offLabel.textAlignment = NSTextAlignmentRight;
+    _offLabel.userInteractionEnabled = NO;
+    [self.contentView addSubview:_offLabel];
+
     _barTrack = [UIView new];
-    _barTrack.layer.cornerRadius = 1.5;
+    _barTrack.layer.cornerRadius = 2;
     _barTrack.backgroundColor = [UIColor tertiarySystemFillColor];
     _barTrack.userInteractionEnabled = NO;
     [self.contentView addSubview:_barTrack];
 
     _barFill = [UIView new];
-    _barFill.layer.cornerRadius = 1.5;
+    _barFill.layer.cornerRadius = 2;
     _barFill.userInteractionEnabled = NO;
     [self.contentView addSubview:_barFill];
+
+    _barTrackOff = [UIView new];
+    _barTrackOff.layer.cornerRadius = 2;
+    _barTrackOff.backgroundColor = [UIColor tertiarySystemFillColor];
+    _barTrackOff.userInteractionEnabled = NO;
+    [self.contentView addSubview:_barTrackOff];
+
+    _barFillOff = [UIView new];
+    _barFillOff.layer.cornerRadius = 2;
+    _barFillOff.userInteractionEnabled = NO;
+    [self.contentView addSubview:_barFillOff];
 
     _chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
     _chevron.tintColor = [UIColor tertiaryLabelColor];
@@ -1053,6 +1096,8 @@ static NSString *BCClock(double value) {
     BOOL isOther = [row[@"other"] boolValue];
     NSString *bid = [row[@"bid"] isKindOfClass:NSString.class] ? row[@"bid"] : @"";
     double sec = [row[@"sec"] isKindOfClass:NSNumber.class] ? [row[@"sec"] doubleValue] : 0;
+    double onSec = [row[@"onSec"] isKindOfClass:NSNumber.class] ? [row[@"onSec"] doubleValue] : 0;
+    double offSec = [row[@"offSec"] isKindOfClass:NSNumber.class] ? [row[@"offSec"] doubleValue] : 0;
     double pct = [row[@"power"] isKindOfClass:NSNumber.class] ? [row[@"power"] doubleValue] : -1;
     double mah = [row[@"mah"] isKindOfClass:NSNumber.class] ? [row[@"mah"] doubleValue] : -1;
 
@@ -1099,16 +1144,43 @@ static NSString *BCClock(double value) {
     self.appValue.textColor = isOther ? [UIColor secondaryLabelColor] : [UIColor labelColor];
     [self.appValue sizeToFit];
 
-    double frac = 0;
+    double fracOn = 0, fracOff = 0;
+    BOOL dual = NO;   // 时间模式 = 亮屏 / 暗屏双条并列
     if (row) {
-        if (powerMode) frac = (pct >= 0) ? MIN(1.0, MAX(0.0, pct)) : 0;
-        else if (isOther) frac = 0;   // 时间不显示，进度条也不画
-        else frac = (maxSeconds > 0) ? MIN(1.0, sec / maxSeconds) : 0;
+        if (powerMode) {
+            // 耗电模式：保持橙色占比条（这是耗电占比，不是「亮 / 暗」时长）
+            fracOn = (pct >= 0) ? MIN(1.0, MAX(0.0, pct)) : 0;
+            fracOff = 0;
+        } else if (isOther) {
+            fracOn = 0; fracOff = 0;   // 时间不显示，进度条也不画
+        } else {
+            dual = YES;
+            if (maxSeconds > 0) {
+                fracOn = MIN(1.0, onSec / maxSeconds);
+                fracOff = MIN(1.0, offSec / maxSeconds);
+            }
+        }
     }
-    self.barFill.backgroundColor = isOther ? [UIColor systemGray3Color] : BCOrange();
-    self.barFill.hidden = (frac <= 0.001);
-    self.barFill.tag = (NSInteger)lround(MIN(1.0, MAX(0.0, frac)) * 10000.0);  // 比例，layout 里还原
-    self.barTrack.hidden = (row == nil);
+
+    // 方案 C：亮屏 / 暗屏各一条满宽条，左侧标签标注时长。
+    self.onLabel.hidden = !dual;
+    self.offLabel.hidden = !dual;
+    if (dual) {
+        self.onLabel.text = [NSString stringWithFormat:@"☀️ %@", BCClock(onSec)];
+        self.offLabel.text = [NSString stringWithFormat:@"🌙 %@", BCClock(offSec)];
+        self.onLabel.textColor = BCSunYellow();
+        self.offLabel.textColor = BCNightBlue();
+    }
+
+    self.barFill.backgroundColor = isOther ? [UIColor systemGray3Color]
+                                  : (powerMode ? BCOrange() : BCSunYellow());
+    self.barFillOff.backgroundColor = BCNightBlue();
+    self.barFill.hidden = (fracOn <= 0.001);
+    self.barFillOff.hidden = (fracOff <= 0.001) || !dual;
+    self.barFill.tag = (NSInteger)lround(MIN(1.0, MAX(0.0, fracOn)) * 10000.0);
+    self.barFillOff.tag = (NSInteger)lround(MIN(1.0, MAX(0.0, fracOff)) * 10000.0);
+    self.barTrack.hidden = (row == nil) || (!powerMode && !dual);
+    self.barTrackOff.hidden = !dual;
 
     self.chevron.hidden = !isOther;
     [self setNeedsLayout];
@@ -1126,17 +1198,41 @@ static NSString *BCClock(double value) {
         valueRight = right - 8 - 7;
     }
     CGFloat vw = self.appValue.bounds.size.width;
-    self.appValue.frame = CGRectMake(valueRight - vw, (H - 18) / 2.0 - 3, vw, 18);
 
-    self.appIcon.frame = CGRectMake(32, (H - 30) / 2.0 - 3, 30, 30);
-    self.appName.frame = CGRectMake(74, (H - 18) / 2.0 - 3,
-                                    MAX(40, self.appValue.frame.origin.x - 74 - 8), 18);
+    BOOL dual = !self.barTrackOff.hidden;
+    if (dual) {
+        // 方案 C：第一行「图标 + 名字 + 总时长」，下面两行「☀️ 亮屏」「🌙 暗屏」各一条满宽条。
+        self.appIcon.frame = CGRectMake(32, 9, 30, 30);
+        self.appName.frame = CGRectMake(74, 12,
+                                        MAX(40, self.appValue.frame.origin.x - 74 - 8), 18);
+        self.appValue.frame = CGRectMake(valueRight - vw, 12, vw, 18);
 
-    CGFloat barWidth = MAX(0, right - 74);
-    self.barTrack.frame = CGRectMake(74, H - 12, barWidth, 3);
-    CGFloat frac = (CGFloat)self.barFill.tag / 10000.0;
-    CGFloat fillWidth = (frac > 0) ? MAX(4, barWidth * frac) : 0;
-    self.barFill.frame = CGRectMake(74, H - 12, fillWidth, 3);
+        CGFloat trackX = 74 + 82;   // 时长标签占 74~150，右侧留 6pt 到轨道
+        CGFloat barWidth = MAX(0, right - trackX);
+        CGFloat fracOn = (CGFloat)self.barFill.tag / 10000.0;
+        CGFloat fracOff = (CGFloat)self.barFillOff.tag / 10000.0;
+        CGFloat onW = (fracOn > 0) ? MAX(3, barWidth * fracOn) : 0;
+        CGFloat offW = (fracOff > 0) ? MAX(3, barWidth * fracOff) : 0;
+
+        self.onLabel.frame = CGRectMake(74, 44, 76, 13);
+        self.offLabel.frame = CGRectMake(74, 62, 76, 13);
+        self.barTrack.frame = CGRectMake(trackX, 48, barWidth, 4);
+        self.barFill.frame = CGRectMake(trackX, 48, onW, 4);
+        self.barTrackOff.frame = CGRectMake(trackX, 66, barWidth, 4);
+        self.barFillOff.frame = CGRectMake(trackX, 66, offW, 4);
+    } else {
+        // 单条（耗电占比），「其他进程」无条时 barTrack 已 hidden，这里统一兜底。
+        self.appIcon.frame = CGRectMake(32, (H - 30) / 2.0 - 3, 30, 30);
+        self.appName.frame = CGRectMake(74, (H - 18) / 2.0 - 3,
+                                        MAX(40, self.appValue.frame.origin.x - 74 - 8), 18);
+        self.appValue.frame = CGRectMake(valueRight - vw, (H - 18) / 2.0 - 3, vw, 18);
+
+        CGFloat barWidth = MAX(0, right - 74);
+        self.barTrack.frame = CGRectMake(74, H - 12, barWidth, 3);
+        CGFloat fracOn = (CGFloat)self.barFill.tag / 10000.0;
+        CGFloat onW = (fracOn > 0) ? MAX(4, barWidth * fracOn) : 0;
+        self.barFill.frame = CGRectMake(74, H - 12, onW, 3);
+    }
 }
 
 @end
@@ -1709,7 +1805,9 @@ static const NSInteger BCTagDot   = 9104;
                                                                  cell:PSStaticTextCell
                                                                  edit:Nil];
             [spec setProperty:[@"app:" stringByAppendingString:row[@"bid"]] forKey:@"BatteryCycleKey"];
-            [spec setProperty:@54 forKey:@"height"];
+            // 方案 C 双条并列行更高；「其他进程」只做入口，保持单行高。
+            CGFloat h = [row[@"other"] boolValue] ? 54 : 78;
+            [spec setProperty:@(h) forKey:@"height"];
             [items addObject:spec];
         }
     }
@@ -1926,10 +2024,13 @@ static const NSInteger BCTagDot   = 9104;
 - (void)buildAppRows {
     NSDictionary *d = BCReadState();
     NSDictionary *run = [d[@"appRun"] isKindOfClass:NSDictionary.class] ? d[@"appRun"] : @{};
+    NSDictionary *runOn = [d[@"appRunOn"] isKindOfClass:NSDictionary.class] ? d[@"appRunOn"] : @{};
+    NSDictionary *runOff = [d[@"appRunOff"] isKindOfClass:NSDictionary.class] ? d[@"appRunOff"] : @{};
     NSDictionary *seen = [d[@"appSeen"] isKindOfClass:NSDictionary.class] ? d[@"appSeen"] : @{};
     NSDictionary *names = [d[@"appNames"] isKindOfClass:NSDictionary.class] ? d[@"appNames"] : @{};
     NSDictionary *cpus = [d[@"appCPU"] isKindOfClass:NSDictionary.class] ? d[@"appCPU"] : @{};
     NSArray *running = [d[@"appRunning"] isKindOfClass:NSArray.class] ? d[@"appRunning"] : @[];
+    BOOL screenOnNow = [d[@"screenOnNow"] isKindOfClass:NSNumber.class] ? [d[@"screenOnNow"] boolValue] : YES;
     double cpuTotal = [d[@"cpuTotal"] doubleValue];
     double totalMah = [self totalDischargeMah:d];
     double now = [NSDate date].timeIntervalSince1970;
@@ -1950,19 +2051,26 @@ static const NSInteger BCTagDot   = 9104;
     NSMutableArray *items = [NSMutableArray array];
     for (NSInteger i = (NSInteger)sorted.count - 1; i >= 0; i--) {
         NSString *bid = sorted[(NSUInteger)i];
+        double onSec = [runOn[bid] doubleValue];
+        double offSec = [runOff[bid] doubleValue];
         double sec = [run[bid] doubleValue];
         if ([running containsObject:bid]) {
             double stamp = [seen[bid] doubleValue];
-            if (stamp > 0) sec += MIN(12.0, MAX(0.0, now - stamp));
+            if (stamp > 0) {
+                double extra = MIN(12.0, MAX(0.0, now - stamp));
+                sec += extra;
+                // 外推的增量按「当前屏幕状态」归到亮 / 暗，亮暗数字也跟着秒表走。
+                if (screenOnNow) onSec += extra; else offSec += extra;
+            }
         }
         if (sec < 1.0) continue;
-        [items addObject:@{@"bid": bid, @"sec": @(sec)}];
+        [items addObject:@{@"bid": bid, @"sec": @(sec), @"onSec": @(onSec), @"offSec": @(offSec)}];
     }
 
     double maxSec = 0;
     for (NSDictionary *item in items) {
-        double sec = [item[@"sec"] doubleValue];
-        if (sec > maxSec) maxSec = sec;
+        double t = [item[@"onSec"] doubleValue] + [item[@"offSec"] doubleValue];
+        if (t > maxSec) maxSec = t;
     }
 
     NSMutableArray *rows = [NSMutableArray array];
@@ -1971,6 +2079,8 @@ static const NSInteger BCTagDot   = 9104;
     for (NSDictionary *item in items) {
         NSString *bid = item[@"bid"];
         double sec = [item[@"sec"] doubleValue];
+        double onSec = [item[@"onSec"] doubleValue];
+        double offSec = [item[@"offSec"] doubleValue];
         double pct = -1;
         NSNumber *fromLog = [power[bid] isKindOfClass:NSNumber.class] ? power[bid] : nil;
         if (fromLog) {
@@ -1994,6 +2104,8 @@ static const NSInteger BCTagDot   = 9104;
         [rows addObject:@{@"bid": bid,
                           @"name": name.length ? name : bid,
                           @"sec": @(sec),
+                          @"onSec": @(onSec),
+                          @"offSec": @(offSec),
                           @"power": @(pct),
                           @"mah": @(mah)}];
     }
@@ -2189,9 +2301,9 @@ static const NSInteger BCTagDot   = 9104;
 
     self.values = @{
         @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on],
-                              @"c": BCOrange(), @"ic": BCOrange()},
+                              @"c": BCSunYellow(), @"ic": BCSunYellow()},
         @"screenOffSeconds": @{@"t": @"熄屏", @"v": [self clock:off],
-                               @"c": BCBlue(), @"ic": BCBlue()},
+                               @"c": BCNightBlue(), @"ic": BCNightBlue()},
         @"totalSeconds": @{@"t": @"合计", @"v": [self clock:on + off],
                            @"c": [UIColor labelColor], @"ic": BCNeutral()},
         @"active": @{@"t": @"统计状态", @"v": status, @"c": [UIColor secondaryLabelColor], @"d": dotColor},
@@ -2203,7 +2315,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.6-4", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.7-1", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
