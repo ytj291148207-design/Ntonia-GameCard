@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>BetterCCVPN</string>
+	<string>VPN切换</string>
+	<key>CFBundleDisplayName</key>
+	<string>VPN切换</string>
 	<key>CFBundleExecutable</key>
 	<string>BetterCCVPN</string>
 	<key>CFBundleIdentifier</key>
@@ -15,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0-test2</string>
+	<string>0.2.0-test3</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>5</string>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>UIDeviceFamily</key>

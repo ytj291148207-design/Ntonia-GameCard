@@ -1,11 +1,11 @@
 Package: com.brkr1.tweaks.betterccvpn
-Name: BetterCCVPN
+Name: VPN切换cc模块
 Depends: mobilesubstrate, com.opa334.ccsupport, firmware (>= 15.0)
-Version: 0.2.0~test2
+Version: 0.2.0~test3
 Architecture: iphoneos-arm
-Description: Control Center VPN toggle - hold to pick which configured VPN is active.
-Maintainer: brkr1
-Author: brkr1
+Description: VPN switching Control Center module by Ntonia.
+Maintainer: Ntonia
+Author: Ntonia
 Section: Tweaks
 Depiction: https://brkr1.github.io/repo/depictions/com.brkr1.tweaks.betterccvpn/depiction.json
 SileoDepiction: https://brkr1.github.io/repo/depictions/com.brkr1.tweaks.betterccvpn/depiction.json

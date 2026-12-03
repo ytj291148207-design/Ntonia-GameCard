@@ -9,6 +9,49 @@ static const CGFloat kMaxExpandedHeight = 420.0;
 
 static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
+// Keep native UIScrollView inertia/touch cancellation. The inner list wins
+// vertical drags when it can move; outward drags at the list edges are left
+// to Control Center so the expanded module can still be dismissed.
+@interface BCVPNRowsScrollView : UIScrollView <UIGestureRecognizerDelegate>
+@end
+
+@implementation BCVPNRowsScrollView {
+    BOOL _listOwnsCurrentVerticalDrag;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) self.panGestureRecognizer.delegate = self;
+    return self;
+}
+
+- (BOOL)bcv_updatePanDecision {
+    [self layoutIfNeeded];
+    CGPoint velocity = [self.panGestureRecognizer velocityInView:self];
+    CGFloat maxOffset = MAX(0.0, self.contentSize.height - self.bounds.size.height);
+    BOOL vertical = fabs(velocity.y) > fabs(velocity.x) * 1.15 && fabs(velocity.y) > 12.0;
+    BOOL atTopPullingDown = self.contentOffset.y <= 0.5 && velocity.y > 0;
+    BOOL atBottomPullingUp = self.contentOffset.y >= maxOffset - 0.5 && velocity.y < 0;
+    _listOwnsCurrentVerticalDrag = vertical && maxOffset > 1.0 && !atTopPullingDown && !atBottomPullingUp;
+    return _listOwnsCurrentVerticalDrag;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer != self.panGestureRecognizer) return YES;
+    return [self bcv_updatePanDecision];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    // Critical direction: when this inner pan owns the drag, make the outer
+    // Control Center pan fail first; don't make the list wait for the parent.
+    if (gestureRecognizer != self.panGestureRecognizer ||
+        ![otherGestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) return NO;
+    [self bcv_updatePanDecision];
+    return _listOwnsCurrentVerticalDrag;
+}
+@end
+
 @interface BetterCCVPNContentViewController ()
 @property (nonatomic, strong) UIView *tileBackgroundView;
 @property (nonatomic, strong) UIImageView *glyphView;
@@ -74,6 +117,12 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 - (void)bcv_buildExpandedContent {
     self.expandedContainer = [[UIView alloc] init];
     self.expandedContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    self.expandedContainer.backgroundColor = [UIColor colorWithWhite:0.025 alpha:0.985];
+    self.expandedContainer.layer.cornerRadius = 28.0;
+    self.expandedContainer.layer.cornerCurve = kCACornerCurveContinuous;
+    self.expandedContainer.layer.borderWidth = 1.0;
+    self.expandedContainer.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.12].CGColor;
+    self.expandedContainer.clipsToBounds = YES;
     [self.view addSubview: self.expandedContainer];
 
     [NSLayoutConstraint activateConstraints: @[
@@ -85,16 +134,17 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
     self.expandedTitleLabel = [[UILabel alloc] init];
     self.expandedTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.expandedTitleLabel.text = @"VPN · 滑动列表切换";
+    self.expandedTitleLabel.text = @"VPN切换 · 上下滑动";
     self.expandedTitleLabel.font = [UIFont boldSystemFontOfSize: 17];
-    self.expandedTitleLabel.textColor = [UIColor labelColor];
+    self.expandedTitleLabel.textColor = [UIColor colorWithWhite:0.97 alpha:1.0];
     [self.expandedContainer addSubview: self.expandedTitleLabel];
 
-    self.rowsScrollView = [[UIScrollView alloc] init];
+    self.rowsScrollView = [[BCVPNRowsScrollView alloc] initWithFrame:CGRectZero];
     self.rowsScrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.rowsScrollView.alwaysBounceVertical = YES;
     self.rowsScrollView.showsVerticalScrollIndicator = YES;
     self.rowsScrollView.delaysContentTouches = NO;
+    self.rowsScrollView.panGestureRecognizer.delegate = (id<UIGestureRecognizerDelegate>)self.rowsScrollView;
     self.rowsScrollView.clipsToBounds = YES;
     [self.expandedContainer addSubview: self.rowsScrollView];
 
@@ -154,7 +204,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
             ? @"Nenhuma VPN configurada"
             : @"Não foi possível ler as VPNs";
         emptyLabel.font = [UIFont systemFontOfSize: 15];
-        emptyLabel.textColor = [UIColor secondaryLabelColor];
+        emptyLabel.textColor = [UIColor colorWithWhite:0.82 alpha:1.0];
         emptyLabel.numberOfLines = 0;
         emptyLabel.translatesAutoresizingMaskIntoConstraints = NO;
         [emptyLabel.heightAnchor constraintGreaterThanOrEqualToConstant: kRowHeight].active = YES;
@@ -167,7 +217,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
         [row.heightAnchor constraintEqualToConstant: kRowHeight].active = YES;
         row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         row.titleLabel.font = [UIFont systemFontOfSize: 16];
-        row.backgroundColor = [[UIColor labelColor] colorWithAlphaComponent: 0.06];
+        row.backgroundColor = [UIColor colorWithWhite:0.14 alpha:1.0];
         row.layer.cornerRadius = 10;
         row.layer.cornerCurve = kCACornerCurveContinuous;
         // contentEdgeInsets is deprecated but fine as long as .configuration
@@ -180,9 +230,10 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
         NSString *marker = entry.connected ? @"● " : (entry.active ? @"✓ " : @"");
         NSString *title = [NSString stringWithFormat: @"%@%@", marker, entry.displayName];
         [row setTitle: title forState: UIControlStateNormal];
-        UIColor *stateColor = entry.connected ? [UIColor systemGreenColor] :
-            (entry.active ? [UIColor systemBlueColor] : [UIColor labelColor]);
-        [row setTitleColor: stateColor forState: UIControlStateNormal];
+        UIColor *stateColor = entry.connected ? [UIColor colorWithRed:0.30 green:0.96 blue:0.55 alpha:1.0] :
+            (entry.active ? [UIColor colorWithRed:0.38 green:0.72 blue:1.0 alpha:1.0] :
+             [UIColor colorWithWhite:0.96 alpha:1.0]);
+        [row setTitleColor:stateColor forState:UIControlStateNormal];
 
         objc_setAssociatedObject(row, kBCVRowEntryKey, entry, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [row addTarget: self action: @selector(bcv_rowTapped:) forControlEvents: UIControlEventTouchUpInside];

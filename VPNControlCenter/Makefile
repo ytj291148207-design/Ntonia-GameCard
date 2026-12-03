@@ -32,6 +32,7 @@ endif
 BUNDLE_NAME = BetterCCVPN
 
 BetterCCVPN_BUNDLE_EXTENSION = bundle
+BetterCCVPN_RESOURCE_DIRS = Resources
 BetterCCVPN_CFLAGS = -fobjc-arc -Iheaders $(LX_PTRAUTH_CFLAGS)
 BetterCCVPN_FILES = $(wildcard *.m) $(wildcard *.xm)
 BetterCCVPN_LDFLAGS = Frameworks/ControlCenterUIKit.tbd

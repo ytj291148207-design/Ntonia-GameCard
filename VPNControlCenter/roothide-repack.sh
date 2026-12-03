@@ -19,7 +19,7 @@ LDID="${THEOS:-$HOME/theos}/bin/ldid"
 [ -x "$LDID" ] || LDID="$(command -v ldid)"
 test -n "$LDID"
 "$LDID" -S "$BIN"
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.2.0~test2+roothide/m' "$ROOT/DEBIAN/control"
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.2.0~test3+roothide/m' "$ROOT/DEBIAN/control"
 mkdir -p "$(dirname "$dst")"
 dpkg-deb -Zlzma --root-owner-group -b "$ROOT" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$ROOT" "$dst"
 dpkg-deb -f "$dst" Package Version Architecture Depends

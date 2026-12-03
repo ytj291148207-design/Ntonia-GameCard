@@ -1,0 +1,72 @@
+name: Build VPN切换 CC Module test3
+on:
+  push:
+    branches: [betterccvpn-app-tunnel-test]
+    paths:
+      - 'VPNControlCenter/**'
+      - '.github/workflows/build-betterccvpn-app-tunnel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      THEOS: /Users/runner/theos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Theos and ldid
+        run: |
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/bin"
+          if [ "$(uname -m)" = arm64 ]; then A=ldid_macosx_arm64; else A=ldid_macosx_x86_64; fi
+          curl -fsSL --retry 3 "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/$A" -o "$HOME/theos/bin/ldid"
+          chmod +x "$HOME/theos/bin/ldid"
+      - name: Install iPhoneOS 16.5 SDK
+        run: |
+          mkdir -p "$HOME/theos/sdks"
+          cd "$HOME/theos/sdks"
+          curl -fL --retry 3 "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o sdk.tar.xz
+          tar -xf sdk.tar.xz
+          rm sdk.tar.xz
+      - name: Install package tools
+        run: brew install dpkg xz
+      - name: Build rootless arm64 + arm64e package
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd VPNControlCenter
+          make clean || true
+          make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
+          mkdir -p dist
+          cp packages/*.deb dist/VPN切换_0.2.0-test3_rootless.deb
+          dpkg-deb -f dist/VPN切换_0.2.0-test3_rootless.deb Package Version Architecture Depends
+          MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
+          test -x "$MODULE"
+          for icon in Icon.png Icon@2x.png Icon@3x.png IconSquare.png SettingsIcon.png SettingsIcon@2x.png SettingsIcon@3x.png; do
+            test -s ".theos/obj/BetterCCVPN.bundle/$icon"
+          done
+          python3 - <<'PY'
+          import plistlib
+          d=plistlib.load(open('.theos/obj/BetterCCVPN.bundle/Info.plist','rb'))
+          assert d['CFBundleName']=='VPN切换'
+          assert d['CFBundleExecutable']=='BetterCCVPN'
+          assert d['CFBundleShortVersionString']=='0.2.0-test3'
+          PY
+          lipo "$MODULE" -verify_arch arm64 arm64e
+          otool -D "$MODULE"
+      - name: Build RootHide package
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd VPNControlCenter
+          chmod +x roothide-repack.sh
+          ./roothide-repack.sh dist/VPN切换_0.2.0-test3_rootless.deb dist/VPN切换_0.2.0-test3_RootHide.deb
+          shasum -a 256 dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPN切换-test3-${{ github.run_number }}
+          path: VPNControlCenter/dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
