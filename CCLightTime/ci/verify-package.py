@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path("Library/ControlCenter/Bundles/CCLightTimeModule.bundle")
-VERSION = "0.1.22+roothide.1"
+VERSION = "0.1.23+roothide.1"
 CPU_ARM64 = 0x0100000C
 MH_DYLIB = 6
 LC_CODE_SIGNATURE = 0x1D
@@ -135,7 +135,7 @@ def main(deb):
         require(stat.S_IMODE(binary.stat().st_mode) == 0o755, "module mode must be 0755")
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
         for key, value in {"CFBundleExecutable":"CCLightTimeModule", "CFBundlePackageType":"BNDL",
-                           "CFBundleShortVersionString":"0.1.22", "CFBundleVersion":"15",
+                           "CFBundleShortVersionString":"0.1.23", "CFBundleVersion":"16",
                            "NSPrincipalClass":"STTimeoutModule"}.items():
             require(info.get(key) == value, f"Info.plist {key} mismatch")
         advertised = set(info.get("CFBundleIconFiles", []))
