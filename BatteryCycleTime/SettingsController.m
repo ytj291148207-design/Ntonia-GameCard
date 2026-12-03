@@ -92,7 +92,7 @@ static double BCTotalDischargeMah(NSDictionary *d) {
 static UIColor *BCOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1.0]; }
 static UIColor *BCNeutral(void){ return [UIColor colorWithWhite:0.47 alpha:1.0]; }
 
-// 应用时长双色条：亮屏用「阳光黄」，熄屏（暗屏还在运行）用「夜蓝」。
+// 应用时长双色条：亮屏用「阳光黄」，息屏（暗屏还在运行）用「夜蓝」。
 // 用 dynamicProvider 跟随系统深浅色自动切换，不写死一套颜色。
 static UIColor *BCSunYellow(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
@@ -623,133 +623,89 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 #pragma mark - 顶部双环
 
 @interface BCRingsView : UIView
-@property(nonatomic,strong) CAShapeLayer *onTrack;
-@property(nonatomic,strong) CAShapeLayer *onArc;
-@property(nonatomic,strong) CAShapeLayer *offTrack;
-@property(nonatomic,strong) CAShapeLayer *offArc;
-@property(nonatomic,strong) UILabel *onPercent;
-@property(nonatomic,strong) UILabel *offPercent;
-@property(nonatomic,strong) UILabel *onName;
-@property(nonatomic,strong) UILabel *offName;
+@property(nonatomic,strong) UIView *barTrack;
+@property(nonatomic,strong) UIView *barOn;
+@property(nonatomic,strong) UIView *barOff;
+@property(nonatomic,strong) UILabel *onTitle;
+@property(nonatomic,strong) UILabel *offTitle;
 - (void)updateOnFraction:(double)onFrac;
 @end
 
-@implementation BCRingsView
+@implementation BCRingsView {
+    double _fraction;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    // 背景交给外层的 BCHeaderView 画，这样圆环卡片和下面的分组卡片
+    // 背景交给外层的 BCHeaderView 画，这样横柱条卡片和下面的分组卡片
     // 用同一个宽度与圆角，不会一边宽一边窄。
     self.backgroundColor = [UIColor clearColor];
 
-    _onTrack  = [self trackLayer];
-    _onArc    = [self arcLayerWithColor:BCSunYellow()];
-    _offTrack = [self trackLayer];
-    _offArc   = [self arcLayerWithColor:BCNightBlue()];
+    _onTitle = [UILabel new];
+    _onTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _onTitle.textAlignment = NSTextAlignmentLeft;
+    [self addSubview:_onTitle];
 
-    _onPercent  = [self percentLabel];
-    _offPercent = [self percentLabel];
-    _onName     = [self nameLabelWithText:@"亮屏"];
-    _offName    = [self nameLabelWithText:@"熄屏"];
+    _offTitle = [UILabel new];
+    _offTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _offTitle.textAlignment = NSTextAlignmentRight;
+    [self addSubview:_offTitle];
 
-    [self addSubview:_onPercent];
-    [self addSubview:_offPercent];
-    [self addSubview:_onName];
-    [self addSubview:_offName];
+    _barTrack = [UIView new];
+    _barTrack.backgroundColor = [UIColor tertiarySystemFillColor];
+    _barTrack.layer.cornerRadius = 6;
+    _barTrack.layer.cornerCurve = kCACornerCurveContinuous;
+    _barTrack.clipsToBounds = YES;
+    [self addSubview:_barTrack];
+
+    _barOn = [UIView new];
+    _barOn.backgroundColor = BCSunYellow();
+    [_barTrack addSubview:_barOn];
+
+    _barOff = [UIView new];
+    _barOff.backgroundColor = BCNightBlue();
+    [_barTrack addSubview:_barOff];
+
     return self;
-}
-
-- (CAShapeLayer *)trackLayer {
-    CAShapeLayer *l = [CAShapeLayer layer];
-    l.fillColor = nil;
-    l.strokeColor = [UIColor tertiarySystemFillColor].CGColor;
-    l.lineWidth = 8;
-    [self.layer addSublayer:l];
-    return l;
-}
-
-- (CAShapeLayer *)arcLayerWithColor:(UIColor *)color {
-    CAShapeLayer *l = [CAShapeLayer layer];
-    l.fillColor = nil;
-    l.strokeColor = color.CGColor;
-    l.lineWidth = 8;
-    l.lineCap = kCALineCapButt;
-    l.strokeEnd = 0;
-    [self.layer addSublayer:l];
-    return l;
-}
-
-- (UILabel *)percentLabel {
-    UILabel *l = [UILabel new];
-    l.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    l.textAlignment = NSTextAlignmentCenter;
-    return l;
-}
-
-- (UILabel *)nameLabelWithText:(NSString *)text {
-    UILabel *l = [UILabel new];
-    l.text = text;
-    l.font = [UIFont systemFontOfSize:12];
-    l.textColor = [UIColor secondaryLabelColor];
-    l.textAlignment = NSTextAlignmentCenter;
-    return l;
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
-    CGFloat h = self.bounds.size.height;
-    // 半径同时受宽度（两环并排不打架）和高度（留出名字那一行）约束。
-    CGFloat r = MIN(w * 0.21, MAX(22.0, (h - 22) / 2.0 - 4));
-    CGFloat cy = h / 2.0 - 9;
+    self.onTitle.frame = CGRectMake(0, 2, w / 2.0, 20);
+    self.offTitle.frame = CGRectMake(w / 2.0, 2, w / 2.0, 20);
+    self.barTrack.frame = CGRectMake(0, 28, w, 12);
+    [self bcRefreshBar];
+}
 
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    for (int i = 0; i < 2; i++) {
-        CGFloat cx = w * (i == 0 ? 0.27 : 0.73);
-        UIBezierPath *path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(cx, cy)
-                                                            radius:r
-                                                        startAngle:-M_PI_2
-                                                          endAngle:M_PI * 1.5
-                                                         clockwise:YES];
-        CAShapeLayer *track = (i == 0) ? self.onTrack : self.offTrack;
-        CAShapeLayer *arc   = (i == 0) ? self.onArc : self.offArc;
-        track.path = path.CGPath;
-        arc.path = path.CGPath;
-        track.frame = self.bounds;
-        arc.frame = self.bounds;
-    }
-    [CATransaction commit];
-
-    self.onPercent.frame  = CGRectMake(w * 0.27 - 44, cy - 10, 88, 20);
-    self.offPercent.frame = CGRectMake(w * 0.73 - 44, cy - 10, 88, 20);
-    self.onName.frame     = CGRectMake(w * 0.27 - 44, cy + r + 5, 88, 15);
-    self.offName.frame    = CGRectMake(w * 0.73 - 44, cy + r + 5, 88, 15);
+- (void)bcRefreshBar {
+    CGFloat w = self.barTrack.bounds.size.width;
+    if (w <= 0) return;
+    double f = MAX(0.0, MIN(1.0, _fraction));
+    CGFloat onW = w * f;
+    CGFloat h = self.barTrack.bounds.size.height;
+    self.barOn.frame = CGRectMake(0, 0, onW, h);
+    self.barOff.frame = CGRectMake(onW, 0, w - onW, h);
 }
 
 - (void)updateOnFraction:(double)onFrac {
-    double f = MAX(0.0, MIN(1.0, onFrac));
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.onArc.strokeEnd = f;
-    self.offArc.strokeStart = (f >= 0.999 ? 1.0 : f);
-    self.offArc.strokeEnd = 1.0;
-    [CATransaction commit];
-    self.onPercent.text = [NSString stringWithFormat:@"%.0f%%", f * 100];
-    self.offPercent.text = [NSString stringWithFormat:@"%.0f%%", (1.0 - f) * 100];
-    self.onPercent.textColor = BCSunYellow();
-    self.offPercent.textColor = BCNightBlue();
+    _fraction = MAX(0.0, MIN(1.0, onFrac));
+    self.onTitle.text = [NSString stringWithFormat:@"亮屏 %.0f%%", _fraction * 100];
+    self.offTitle.text = [NSString stringWithFormat:@"息屏 %.0f%%", (1.0 - _fraction) * 100];
+    self.onTitle.textColor = BCSunYellow();
+    self.offTitle.textColor = BCNightBlue();
+    [self bcRefreshBar];
 }
 
 @end
 
-#pragma mark - 顶部卡片（圆环 + 状态行）
+#pragma mark - 顶部卡片（横柱条 + 状态行）
 
-// 把「状态与时间」并进圆环卡片：省掉一整个分组的高度，状态信息就贴在
-// 百分比下面，一眼看完。卡片宽度跟下面的分组卡片用同一套边距与圆角。
+// 把「状态与时间」并进顶部卡片：省掉一整个分组的高度，状态信息就贴在
+// 亮屏 / 息屏横柱条下面，一眼看完。卡片宽度跟下面的分组卡片用同一套边距与圆角。
 static const CGFloat BCHeaderRowHeight = 29.0;
-static const CGFloat BCHeaderRingHeight = 96.0;
+static const CGFloat BCHeaderRingHeight = 56.0;
 
 @interface BCHeaderView : UIView
 @property(nonatomic,strong) BCRingsView *rings;
@@ -844,10 +800,10 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
     return @[
         @{@"h": @"统计规则", @"b": @[
             @"① 电量充满 100% 后拔掉充电器，本轮开始计时（第一次使用需要先充满一次）。",
-            @"② 亮屏、熄屏按实测的屏幕状态分别累加，两者之和就是本轮合计。",
+            @"② 亮屏、息屏按实测的屏幕状态分别累加，两者之和就是本轮合计。",
             @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始新的一轮。",
             @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新，并把最近几秒补上，所以秒数连续跳动。",
-            @"⑤ 应用时长按进程存活累计，每秒刷新；只要进程还在跑就算，不看前台后台 —— 锁屏听歌、后台下载、分屏双开都照常累计。这段时长独立于亮屏与熄屏，不从屏幕时间里扣。",
+            @"⑤ 应用时长按进程存活累计，每秒刷新；只要进程还在跑就算，不看前台后台 —— 锁屏听歌、后台下载、分屏双开都照常累计。这段时长独立于亮屏与息屏，不从屏幕时间里扣。",
             @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不做估算。",
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
@@ -1755,8 +1711,8 @@ static const NSInteger BCTagDot   = 9104;
 
     [items addObject:[PSSpecifier groupSpecifierWithName:@"本轮"]];
     for (NSArray *row in @[@[@"screenOnSeconds", @"亮屏", @"sun.max.fill"],
-                           @[@"screenOffSeconds", @"熄屏", @"moon.fill"],
-                           @[@"totalSeconds", @"合计", @"equal"]]) {
+                           @[@"screenOffSeconds", @"息屏", @"moon.stars.fill"],
+                           @[@"totalSeconds", @"合计", @"sum"]]) {
         PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[1]
                                                            target:self
                                                               set:NULL
@@ -2299,12 +2255,20 @@ static const NSInteger BCTagDot   = 9104;
         ? [NSString stringWithFormat:@"本轮第 %ld 次（未重置）", (long)(restarts + 1)]
         : @"本轮第 1 次";
 
+    // 亮屏 / 息屏 / 合计的百分比：按「各自时长 ÷ 本轮总时长」算，合计恒为 100%。
+    double total = on + off;
+    double onPct = total > 0 ? on / total * 100.0 : 0;
+    double offPct = total > 0 ? off / total * 100.0 : 0;
+
     self.values = @{
-        @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on],
+        @"screenOnSeconds": @{@"t": @"亮屏",
+                              @"v": [NSString stringWithFormat:@"%.0f%% · %@", onPct, [self clock:on]],
                               @"c": BCSunYellow(), @"ic": BCSunYellow()},
-        @"screenOffSeconds": @{@"t": @"熄屏", @"v": [self clock:off],
+        @"screenOffSeconds": @{@"t": @"息屏",
+                               @"v": [NSString stringWithFormat:@"%.0f%% · %@", offPct, [self clock:off]],
                                @"c": BCNightBlue(), @"ic": BCNightBlue()},
-        @"totalSeconds": @{@"t": @"合计", @"v": [self clock:on + off],
+        @"totalSeconds": @{@"t": @"合计",
+                           @"v": [NSString stringWithFormat:@"100%% · %@", [self clock:total]],
                            @"c": [UIColor labelColor], @"ic": BCNeutral()},
         @"active": @{@"t": @"统计状态", @"v": status, @"c": [UIColor secondaryLabelColor], @"d": dotColor},
         @"screenState": @{@"t": @"采样状态", @"v": screen, @"c": [UIColor secondaryLabelColor]},
@@ -2315,7 +2279,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.7-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.8-1", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
@@ -2325,10 +2289,9 @@ static const NSInteger BCTagDot   = 9104;
         @"diagMah": @{@"t": @"本轮放电", @"v": mahText, @"c": [UIColor secondaryLabelColor]}
     };
 
-    double total = on + off;
     [self.headerView.rings updateOnFraction:(total > 0 ? on / total : 0.5)];
 
-    // 状态行直接贴在圆环下面，不再单占一个分组。
+    // 状态行直接贴在横柱条下面，不再单占一个分组。
     [self.headerView updateRows:@[
         @{@"t": @"统计状态", @"v": status, @"c": dotColor},
         @{@"t": @"采样状态", @"v": screen, @"c": [UIColor secondaryLabelColor]},
