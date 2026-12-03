@@ -69,8 +69,10 @@ jobs:
           otool -D "$MODULE"
           mkdir -p dist
           python3 ci/verify-package.py "$ROOTLESS" rootless
-          cp "$ROOTLESS" "dist/CCLightTime_0.1.25_rootless.deb"
-          echo "ROOTLESS_DEB=CCLightTime/dist/CCLightTime_0.1.25_rootless.deb" >> "$GITHUB_ENV"
+          VER="$(awk '/^Version:/{print $2}' control)"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          cp "$ROOTLESS" "dist/CCLightTime_${VER}_rootless.deb"
+          echo "ROOTLESS_DEB=CCLightTime/dist/CCLightTime_${VER}_rootless.deb" >> "$GITHUB_ENV"
 
       - name: Build RootHide DEB from the rootless package
         run: |
@@ -79,10 +81,10 @@ jobs:
           export THEOS="$HOME/theos"
           cd CCLightTime
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh dist/CCLightTime_0.1.25_rootless.deb dist/CCLightTime_0.1.25_roothide.deb
-          dpkg-deb -f dist/CCLightTime_0.1.25_roothide.deb Package Version Architecture Depends
-          python3 ci/verify-package.py dist/CCLightTime_0.1.25_roothide.deb roothide
-          echo "ROOTHIDE_DEB=CCLightTime/dist/CCLightTime_0.1.25_roothide.deb" >> "$GITHUB_ENV"
+          ./roothide-repack.sh "dist/CCLightTime_${VER}_rootless.deb" "dist/CCLightTime_${VER}_roothide.deb"
+          dpkg-deb -f "dist/CCLightTime_${VER}_roothide.deb" Package Version Architecture Depends
+          python3 ci/verify-package.py "dist/CCLightTime_${VER}_roothide.deb" roothide
+          echo "ROOTHIDE_DEB=CCLightTime/dist/CCLightTime_${VER}_roothide.deb" >> "$GITHUB_ENV"
 
       - name: Checksums
         run: |
@@ -91,10 +93,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CCLightTime-0.1.25-iOS16-17.3.1
+          name: CCLightTime-${{ env.VER }}-iOS16-17.3.1
           path: |
-            CCLightTime/dist/CCLightTime_0.1.25_rootless.deb
-            CCLightTime/dist/CCLightTime_0.1.25_roothide.deb
+            CCLightTime/dist/CCLightTime_${{ env.VER }}_rootless.deb
+            CCLightTime/dist/CCLightTime_${{ env.VER }}_roothide.deb
             CCLightTime/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
@@ -105,12 +107,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="v0.1.25-i16-17.3.1.${GITHUB_RUN_NUMBER}"
+          TAG="v${VER}-i16-17.3.1.${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" \
-            "CCLightTime/dist/CCLightTime_0.1.25_rootless.deb#CCLightTime_0.1.25_rootless.deb" \
-            "CCLightTime/dist/CCLightTime_0.1.25_roothide.deb#CCLightTime_0.1.25_roothide.deb" \
-            --title "CCLightTime 0.1.25 · iOS 16–17.3.1（无根 / 隐根）" \
-            --notes "方案 E 浅雾灰直角图标 + 指定半透明 CC 磁贴线稿。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
+            "CCLightTime/dist/CCLightTime_${VER}_rootless.deb#CCLightTime_${VER}_rootless.deb" \
+            "CCLightTime/dist/CCLightTime_${VER}_roothide.deb#CCLightTime_${VER}_roothide.deb" \
+            --title "CCLightTime ${VER} · iOS 16–17.3.1（无根 / 隐根）" \
+            --notes "图一「时钟+锁」直角图标；CC 磁贴由 1024 母版直接渲染 105/70/35。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-# build-trigger: 2026-12-03 20:04:59 UTC
+# build-trigger: 2026-12-03 20:18:01 UTC
