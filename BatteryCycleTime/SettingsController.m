@@ -620,14 +620,108 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     return result;
 }
 
-#pragma mark - 顶部双环
+#pragma mark - 顶部信息卡
 
+// 参考图 2：插件图标置顶居中，下面依次是插件名称、小字版本号与作者。
+@interface BCHeroCard : UIView
+@property(nonatomic,strong) UIImageView *icon;
+@property(nonatomic,strong) UILabel *name;
+@property(nonatomic,strong) UILabel *meta;
+@end
+
+@implementation BCHeroCard
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.layer.cornerRadius = 10;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+
+    _icon = [UIImageView new];
+    _icon.layer.cornerRadius = 14;
+    _icon.layer.cornerCurve = kCACornerCurveContinuous;
+    _icon.clipsToBounds = YES;
+    _icon.contentMode = UIViewContentModeScaleAspectFill;
+    [self addSubview:_icon];
+
+    _name = [UILabel new];
+    _name.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    _name.textAlignment = NSTextAlignmentCenter;
+    _name.text = @"电池周期";
+    [self addSubview:_name];
+
+    _meta = [UILabel new];
+    _meta.font = [UIFont systemFontOfSize:12];
+    _meta.textColor = [UIColor secondaryLabelColor];
+    _meta.textAlignment = NSTextAlignmentCenter;
+    _meta.text = @"版本 1.0 · 作者 Ntonia";
+    [self addSubview:_meta];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    self.icon.frame = CGRectMake((w - 60.0) / 2.0, 16, 60, 60);
+    self.name.frame = CGRectMake(16, 88, w - 32, 22);
+    self.meta.frame = CGRectMake(16, 114, w - 32, 16);
+}
+
+@end
+
+// 顶部说明文字：正文 + 加粗署名。
+@interface BCDescCard : UIView
+@property(nonatomic,strong) UILabel *body;
+@property(nonatomic,strong) UILabel *sign;
+@end
+
+@implementation BCDescCard
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.layer.cornerRadius = 10;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+
+    _body = [UILabel new];
+    _body.numberOfLines = 0;
+    _body.font = [UIFont systemFontOfSize:13];
+    _body.textColor = [UIColor secondaryLabelColor];
+    _body.lineBreakMode = NSLineBreakByWordWrapping;
+    [self addSubview:_body];
+
+    _sign = [UILabel new];
+    _sign.numberOfLines = 1;
+    _sign.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    _sign.textColor = [UIColor labelColor];
+    [self addSubview:_sign];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    CGFloat textW = w - 32;
+    CGSize bodySize = [self.body sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
+    self.body.frame = CGRectMake(16, 14, textW, bodySize.height);
+    self.sign.frame = CGRectMake(16, 14 + bodySize.height + 8, textW, 18);
+}
+
+@end
+
+#pragma mark - 顶部短进度条
+
+// 亮屏 / 息屏占比的短横条：两端用太阳 / 月亮小图标代替文字，条本身缩短。
 @interface BCRingsView : UIView
+@property(nonatomic,strong) UIImageView *leftIcon;
+@property(nonatomic,strong) UIImageView *rightIcon;
 @property(nonatomic,strong) UIView *barTrack;
 @property(nonatomic,strong) UIView *barOn;
 @property(nonatomic,strong) UIView *barOff;
-@property(nonatomic,strong) UILabel *onTitle;
-@property(nonatomic,strong) UILabel *offTitle;
 - (void)updateOnFraction:(double)onFrac;
 @end
 
@@ -638,23 +732,23 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    // 背景交给外层的 BCHeaderView 画，这样横柱条卡片和下面的分组卡片
-    // 用同一个宽度与圆角，不会一边宽一边窄。
     self.backgroundColor = [UIColor clearColor];
 
-    _onTitle = [UILabel new];
-    _onTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _onTitle.textAlignment = NSTextAlignmentLeft;
-    [self addSubview:_onTitle];
+    _leftIcon = [UIImageView new];
+    _leftIcon.contentMode = UIViewContentModeScaleAspectFit;
+    _leftIcon.tintColor = BCSunYellow();
+    _leftIcon.image = [UIImage systemImageNamed:@"sun.max.fill"];
+    [self addSubview:_leftIcon];
 
-    _offTitle = [UILabel new];
-    _offTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _offTitle.textAlignment = NSTextAlignmentRight;
-    [self addSubview:_offTitle];
+    _rightIcon = [UIImageView new];
+    _rightIcon.contentMode = UIViewContentModeScaleAspectFit;
+    _rightIcon.tintColor = BCNightBlue();
+    _rightIcon.image = [UIImage systemImageNamed:@"moon.fill"];
+    [self addSubview:_rightIcon];
 
     _barTrack = [UIView new];
     _barTrack.backgroundColor = [UIColor tertiarySystemFillColor];
-    _barTrack.layer.cornerRadius = 6;
+    _barTrack.layer.cornerRadius = 5;
     _barTrack.layer.cornerCurve = kCACornerCurveContinuous;
     _barTrack.clipsToBounds = YES;
     [self addSubview:_barTrack];
@@ -673,9 +767,15 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
-    self.onTitle.frame = CGRectMake(0, 2, w / 2.0, 20);
-    self.offTitle.frame = CGRectMake(w / 2.0, 2, w / 2.0, 20);
-    self.barTrack.frame = CGRectMake(0, 28, w, 12);
+    CGFloat h = self.bounds.size.height;
+    CGFloat icon = 20.0;
+    CGFloat gap = 8.0;
+    CGFloat barH = 10.0;
+    self.leftIcon.frame = CGRectMake(0, (h - icon) / 2.0, icon, icon);
+    self.rightIcon.frame = CGRectMake(w - icon, (h - icon) / 2.0, icon, icon);
+    CGFloat barX = icon + gap;
+    CGFloat barW = MAX(0, w - (icon + gap) * 2.0);
+    self.barTrack.frame = CGRectMake(barX, (h - barH) / 2.0, barW, barH);
     [self bcRefreshBar];
 }
 
@@ -691,28 +791,28 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 
 - (void)updateOnFraction:(double)onFrac {
     _fraction = MAX(0.0, MIN(1.0, onFrac));
-    self.onTitle.text = [NSString stringWithFormat:@"亮屏 %.0f%%", _fraction * 100];
-    self.offTitle.text = [NSString stringWithFormat:@"息屏 %.0f%%", (1.0 - _fraction) * 100];
-    self.onTitle.textColor = BCSunYellow();
-    self.offTitle.textColor = BCNightBlue();
     [self bcRefreshBar];
 }
 
 @end
 
-#pragma mark - 顶部卡片（横柱条 + 状态行）
+#pragma mark - 顶部统计卡（亮屏/息屏/合计 + 短进度条 + 状态行）
 
-// 把「状态与时间」并进顶部卡片：省掉一整个分组的高度，状态信息就贴在
-// 亮屏 / 息屏横柱条下面，一眼看完。卡片宽度跟下面的分组卡片用同一套边距与圆角。
-static const CGFloat BCHeaderRowHeight = 29.0;
-static const CGFloat BCHeaderRingHeight = 56.0;
+// 三行（亮屏 / 息屏 / 合计）与短进度条、状态信息并进同一张卡片。
+static const CGFloat BCHeaderStatRowHeight = 46.0;
+static const CGFloat BCHeaderRingHeight   = 28.0;
+static const CGFloat BCHeaderRowHeight    = 29.0;
 
 @interface BCHeaderView : UIView
 @property(nonatomic,strong) BCRingsView *rings;
 @property(nonatomic,strong) UIView *separator;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *titles;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *values;
+@property(nonatomic,strong) NSMutableArray<UIView *> *statBoxes;
+@property(nonatomic,strong) NSMutableArray<UILabel *> *statNames;
+@property(nonatomic,strong) NSMutableArray<UILabel *> *statVals;
 - (void)updateRows:(NSArray<NSDictionary *> *)rows;
+- (void)updateStats:(NSArray<NSDictionary *> *)stats;
 @end
 
 @implementation BCHeaderView
@@ -723,6 +823,36 @@ static const CGFloat BCHeaderRingHeight = 56.0;
     self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     self.layer.cornerRadius = 10;
     self.layer.cornerCurve = kCACornerCurveContinuous;
+
+    _statBoxes = [NSMutableArray array];
+    _statNames = [NSMutableArray array];
+    _statVals  = [NSMutableArray array];
+    for (NSInteger i = 0; i < 3; i++) {
+        UIView *box = [UIView new];
+        box.layer.cornerRadius = 7;
+        box.layer.cornerCurve = kCACornerCurveContinuous;
+        UIImageView *iv = [UIImageView new];
+        iv.tag = 7701;
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+        iv.tintColor = [UIColor whiteColor];
+        [box addSubview:iv];
+        [self addSubview:box];
+        [_statBoxes addObject:box];
+
+        UILabel *n = [UILabel new];
+        n.font = [UIFont systemFontOfSize:15];
+        n.textColor = [UIColor labelColor];
+        [self addSubview:n];
+        [_statNames addObject:n];
+
+        UILabel *v = [UILabel new];
+        v.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        v.textAlignment = NSTextAlignmentRight;
+        v.adjustsFontSizeToFitWidth = YES;
+        v.minimumScaleFactor = 0.75;
+        [self addSubview:v];
+        [_statVals addObject:v];
+    }
 
     _rings = [[BCRingsView alloc] initWithFrame:CGRectZero];
     [self addSubview:_rings];
@@ -752,6 +882,26 @@ static const CGFloat BCHeaderRingHeight = 56.0;
     return self;
 }
 
+- (void)updateStats:(NSArray<NSDictionary *> *)stats {
+    for (NSInteger i = 0; i < (NSInteger)self.statBoxes.count; i++) {
+        UIView *box = self.statBoxes[i];
+        UILabel *n = self.statNames[i];
+        UILabel *v = self.statVals[i];
+        if (i < (NSInteger)stats.count) {
+            NSDictionary *s = stats[i];
+            box.hidden = NO; n.hidden = NO; v.hidden = NO;
+            box.backgroundColor = s[@"ic"] ?: [UIColor systemGrayColor];
+            UIImageView *iv = [box viewWithTag:7701];
+            iv.image = [UIImage systemImageNamed:s[@"icon"]];
+            n.text = s[@"t"];
+            v.text = s[@"v"];
+            v.textColor = s[@"c"] ?: [UIColor labelColor];
+        } else {
+            box.hidden = YES; n.hidden = YES; v.hidden = YES;
+        }
+    }
+}
+
 - (void)updateRows:(NSArray<NSDictionary *> *)rows {
     for (NSInteger i = 0; i < self.titles.count; i++) {
         UILabel *t = self.titles[i];
@@ -775,11 +925,34 @@ static const CGFloat BCHeaderRingHeight = 56.0;
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
-    self.rings.frame = CGRectMake(0, 4, w, BCHeaderRingHeight);
-    self.separator.frame = CGRectMake(16, 4 + BCHeaderRingHeight, w - 32, 0.5);
-    CGFloat y = 4 + BCHeaderRingHeight + 6;
+    CGFloat y = 8;
+
+    // 三行统计
+    for (NSInteger i = 0; i < (NSInteger)self.statBoxes.count; i++) {
+        UIView *box = self.statBoxes[i];
+        UILabel *n = self.statNames[i];
+        UILabel *v = self.statVals[i];
+        if (box.hidden) continue;
+        box.frame = CGRectMake(16, y + 9, 28, 28);
+        UIImageView *iv = [box viewWithTag:7701];
+        iv.frame = CGRectInset(box.bounds, 6, 6);
+        CGSize vs = [v sizeThatFits:CGSizeMake(w * 0.5, BCHeaderStatRowHeight)];
+        CGFloat vw = MIN(vs.width, w * 0.5);
+        n.frame = CGRectMake(56, y, w - 32 - 56 - vw - 8, BCHeaderStatRowHeight);
+        v.frame = CGRectMake(w - 32 - vw, y, vw, BCHeaderStatRowHeight);
+        y += BCHeaderStatRowHeight;
+    }
+
+    // 短进度条
+    self.rings.frame = CGRectMake(16, y, w - 32, BCHeaderRingHeight);
+    y += BCHeaderRingHeight + 2;
+
+    self.separator.frame = CGRectMake(16, y, w - 32, 0.5);
+    y += 6.5;
+
+    // 状态行
     CGFloat nameW = MIN(120.0, w * 0.42);
-    for (NSInteger i = 0; i < self.titles.count; i++) {
+    for (NSInteger i = 0; i < (NSInteger)self.titles.count; i++) {
         UILabel *t = self.titles[i];
         UILabel *v = self.values[i];
         if (t.hidden) continue;
@@ -787,6 +960,79 @@ static const CGFloat BCHeaderRingHeight = 56.0;
         v.frame = CGRectMake(16 + nameW + 8, y, w - 32 - nameW - 8, BCHeaderRowHeight);
         y += BCHeaderRowHeight;
     }
+}
+
+@end
+
+#pragma mark - 顶部整体（信息卡 + 说明 + 统计卡）
+
+// tableHeaderView 的内容：置顶图标卡 + 说明文字 + 本轮统计卡，竖着排。
+@interface BCTopHeaderView : UIView
+@property(nonatomic,strong) BCHeroCard *hero;
+@property(nonatomic,strong) BCDescCard *desc;
+@property(nonatomic,strong) BCHeaderView *stat;
+@property(nonatomic) CGFloat insetX;
+- (void)setIconImage:(UIImage *)img;
+- (CGFloat)contentHeight;
+@end
+
+@implementation BCTopHeaderView {
+    CGFloat _heroH;
+    CGFloat _descH;
+    CGFloat _statH;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor clearColor];
+
+    _heroH = 144.0;
+    _statH = 8 + 3 * BCHeaderStatRowHeight + BCHeaderRingHeight + 2 + 0.5 + 6 + 6 * BCHeaderRowHeight + 8;
+    _descH = 90.0;
+
+    _hero = [[BCHeroCard alloc] initWithFrame:CGRectZero];
+    [self addSubview:_hero];
+
+    _desc = [[BCDescCard alloc] initWithFrame:CGRectZero];
+    _desc.body.text = @"此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航是否有问题，可查的 app 的耗电量是否正常。";
+    _desc.sign.text = @"Ntonia —— 如其无用，卸之可也";
+    [self addSubview:_desc];
+
+    _stat = [[BCHeaderView alloc] initWithFrame:CGRectZero];
+    [self addSubview:_stat];
+
+    return self;
+}
+
+- (void)setIconImage:(UIImage *)img {
+    if (img) {
+        self.hero.icon.image = img;
+        self.hero.icon.backgroundColor = [UIColor clearColor];
+    }
+}
+
+- (CGFloat)contentHeight {
+    CGFloat w = self.bounds.size.width;
+    if (w <= 0) w = [UIScreen mainScreen].bounds.size.width;
+    CGFloat cw = w - self.insetX * 2;
+    if (cw <= 0) cw = w - 32;
+    CGSize bodySize = [self.desc.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
+    _descH = 14 + bodySize.height + 8 + 18 + 14;
+    return _heroH + 12 + _descH + 12 + _statH;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    CGFloat x = self.insetX;
+    CGFloat cw = w - x * 2;
+    CGSize bodySize = [self.desc.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
+    _descH = 14 + bodySize.height + 8 + 18 + 14;
+
+    self.hero.frame = CGRectMake(x, 0, cw, _heroH);
+    self.desc.frame = CGRectMake(x, _heroH + 12, cw, _descH);
+    self.stat.frame = CGRectMake(x, _heroH + 12 + _descH + 12, cw, _statH);
 }
 
 @end
@@ -1687,6 +1933,7 @@ static const NSInteger BCTagDot   = 9104;
 @interface BatteryCycleTimeSettingsController : PSListController
 @property(nonatomic,strong) NSTimer *refreshTimer;
 @property(nonatomic,strong) NSDictionary<NSString *, NSDictionary *> *values;
+@property(nonatomic,strong) BCTopHeaderView *topHeader;
 @property(nonatomic,strong) BCHeaderView *headerView;
 @property(nonatomic,strong) NSArray<NSDictionary *> *appRows;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *powerMap;
@@ -1709,22 +1956,8 @@ static const NSInteger BCTagDot   = 9104;
     if (_specifiers) return _specifiers;
     NSMutableArray *items = [NSMutableArray array];
 
-    [items addObject:[PSSpecifier groupSpecifierWithName:@"本轮"]];
-    for (NSArray *row in @[@[@"screenOnSeconds", @"亮屏", @"sun.max.fill"],
-                           @[@"screenOffSeconds", @"息屏", @"moon.stars.fill"],
-                           @[@"totalSeconds", @"合计", @"sum"]]) {
-        PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[1]
-                                                           target:self
-                                                              set:NULL
-                                                              get:NULL
-                                                           detail:Nil
-                                                             cell:PSStaticTextCell
-                                                             edit:Nil];
-        [spec setProperty:row[0] forKey:@"BatteryCycleKey"];
-        [spec setProperty:row[2] forKey:@"BatteryCycleIcon"];
-        [items addObject:spec];
-    }
-
+    // 亮屏 / 息屏 / 合计三行已经挪到顶部统计卡里（tableHeaderView），
+    // 这里不再作为 specifier 重复出现。
     [self buildAppRows];
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
     [items addObject:appGroup];
@@ -1842,8 +2075,12 @@ static const NSInteger BCTagDot   = 9104;
     self.sortReloading = NO;
 }
 
-- (CGFloat)bcHeaderCardHeight {
-    return 4 + BCHeaderRingHeight + 6 + 6 * BCHeaderRowHeight + 8;
+// 设置 bundle 里的插件图标，供顶部信息卡使用。
+- (UIImage *)bcSettingsIcon {
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    NSString *path = [bundle pathForResource:@"icon@3x" ofType:@"png"];
+    if (!path) path = [bundle pathForResource:@"icon" ofType:@"png"];
+    return path ? [UIImage imageWithContentsOfFile:path] : nil;
 }
 
 // 分组卡片真正的左右边界：直接用第一行 cell 的 frame，而不是猜
@@ -1864,33 +2101,34 @@ static const NSInteger BCTagDot   = 9104;
     CGFloat width = self.table.bounds.size.width;
     if (width <= 0) width = [UIScreen mainScreen].bounds.size.width;
     CGRect group = [self bcGroupCardFrame];
-    CGFloat cardH = [self bcHeaderCardHeight];
-    CGFloat headerH = cardH + 12;
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, headerH)];
-    header.backgroundColor = [UIColor clearColor];
-    BCHeaderView *card = [[BCHeaderView alloc] initWithFrame:CGRectMake(group.origin.x, 8, group.size.width, cardH)];
-    card.autoresizingMask = UIViewAutoresizingNone;
-    [header addSubview:card];
-    self.headerView = card;
-    self.table.tableHeaderView = header;
+    BCTopHeaderView *top = [[BCTopHeaderView alloc] initWithFrame:CGRectZero];
+    top.insetX = group.origin.x;
+    [top setIconImage:[self bcSettingsIcon]];
+    self.topHeader = top;
+    self.headerView = top.stat;
+
+    CGFloat headerH = top.contentHeight + 12;
+    top.frame = CGRectMake(0, 0, width, headerH);
+    self.table.tableHeaderView = top;
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    UIView *header = self.table.tableHeaderView;
+    BCTopHeaderView *top = self.topHeader;
     CGFloat width = self.table.bounds.size.width;
-    if (!header || width <= 0) return;
+    if (!top || width <= 0) return;
 
     CGRect group = [self bcGroupCardFrame];
-    CGFloat cardH = [self bcHeaderCardHeight];
-    CGFloat headerH = cardH + 12;
-    if (fabs(header.frame.size.height - headerH) > 0.5 ||
-        fabs(header.frame.size.width - width) > 0.5) {
-        header.frame = CGRectMake(0, 0, width, headerH);
-        self.table.tableHeaderView = header;   // 重新赋值，表格才会认新高度
+    top.insetX = group.origin.x;
+    CGFloat headerH = top.contentHeight + 12;
+    if (fabs(top.frame.size.height - headerH) > 0.5 ||
+        fabs(top.frame.size.width - width) > 0.5) {
+        top.frame = CGRectMake(0, 0, width, headerH);
+        self.table.tableHeaderView = top;
+    } else {
+        [top setNeedsLayout];
     }
-    self.headerView.frame = CGRectMake(group.origin.x, 8, group.size.width, cardH);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -2255,21 +2493,13 @@ static const NSInteger BCTagDot   = 9104;
         ? [NSString stringWithFormat:@"本轮第 %ld 次（未重置）", (long)(restarts + 1)]
         : @"本轮第 1 次";
 
-    // 亮屏 / 息屏 / 合计的百分比：按「各自时长 ÷ 本轮总时长」算，合计恒为 100%。
+    // 亮屏 / 息屏 / 合计：只显示时长，占比交给下面的短进度条。
     double total = on + off;
-    double onPct = total > 0 ? on / total * 100.0 : 0;
-    double offPct = total > 0 ? off / total * 100.0 : 0;
 
     self.values = @{
-        @"screenOnSeconds": @{@"t": @"亮屏",
-                              @"v": [NSString stringWithFormat:@"%.0f%% · %@", onPct, [self clock:on]],
-                              @"c": BCSunYellow(), @"ic": BCSunYellow()},
-        @"screenOffSeconds": @{@"t": @"息屏",
-                               @"v": [NSString stringWithFormat:@"%.0f%% · %@", offPct, [self clock:off]],
-                               @"c": BCNightBlue(), @"ic": BCNightBlue()},
-        @"totalSeconds": @{@"t": @"合计",
-                           @"v": [NSString stringWithFormat:@"100%% · %@", [self clock:total]],
-                           @"c": [UIColor labelColor], @"ic": BCNeutral()},
+        @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on], @"c": [UIColor labelColor], @"ic": BCSunYellow()},
+        @"screenOffSeconds": @{@"t": @"息屏", @"v": [self clock:off], @"c": [UIColor labelColor], @"ic": BCNightBlue()},
+        @"totalSeconds": @{@"t": @"合计", @"v": [self clock:total], @"c": [UIColor labelColor], @"ic": BCNeutral()},
         @"active": @{@"t": @"统计状态", @"v": status, @"c": [UIColor secondaryLabelColor], @"d": dotColor},
         @"screenState": @{@"t": @"采样状态", @"v": screen, @"c": [UIColor secondaryLabelColor]},
         @"lastCharging": @{@"t": @"电源状态",
@@ -2279,7 +2509,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"0.4.8-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"1.0", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
@@ -2289,6 +2519,12 @@ static const NSInteger BCTagDot   = 9104;
         @"diagMah": @{@"t": @"本轮放电", @"v": mahText, @"c": [UIColor secondaryLabelColor]}
     };
 
+    // 三行统计与短进度条都在顶部统计卡里，这里一并刷新。
+    [self.headerView updateStats:@[
+        @{@"t": @"亮屏", @"v": [self clock:on], @"c": [UIColor labelColor], @"ic": BCSunYellow(), @"icon": @"sun.max.fill"},
+        @{@"t": @"息屏", @"v": [self clock:off], @"c": [UIColor labelColor], @"ic": BCNightBlue(), @"icon": @"moon.fill"},
+        @{@"t": @"合计", @"v": [self clock:total], @"c": [UIColor labelColor], @"ic": BCNeutral(), @"icon": @"timer"}
+    ]];
     [self.headerView.rings updateOnFraction:(total > 0 ? on / total : 0.5)];
 
     // 状态行直接贴在横柱条下面，不再单占一个分组。
