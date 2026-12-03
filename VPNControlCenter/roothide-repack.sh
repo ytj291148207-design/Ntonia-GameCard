@@ -12,6 +12,11 @@ fi
 BUNDLE="$ROOT/Library/ControlCenter/Bundles/BetterCCVPN.bundle"
 BIN="$BUNDLE/BetterCCVPN"
 test -x "$BIN"
+RES="$(cd "$(dirname "$0")/Resources" && pwd)"
+for icon in Icon.png Icon@2x.png Icon@3x.png IconSquare.png SettingsIcon.png SettingsIcon@2x.png SettingsIcon@3x.png; do
+  test -s "$RES/$icon"
+  cp -f "$RES/$icon" "$BUNDLE/$icon"
+done
 chmod -R a+rX,u+w "$ROOT"
 chmod 0755 "$BIN"
 install_name_tool -id '@loader_path/.jbroot/Library/ControlCenter/Bundles/BetterCCVPN.bundle/BetterCCVPN' "$BIN"

@@ -1,6 +1,7 @@
 #import "BetterCCVPNContentViewController.h"
 #import "VPNStore.h"
 #import <objc/runtime.h>
+#import <math.h>
 
 static const CGFloat kRowHeight = 44.0;
 static const CGFloat kExpandedPadding = 16.0;
@@ -15,40 +16,38 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 @interface BCVPNRowsScrollView : UIScrollView <UIGestureRecognizerDelegate>
 @end
 
-@implementation BCVPNRowsScrollView {
-    BOOL _listOwnsCurrentVerticalDrag;
-}
-
+@implementation BCVPNRowsScrollView
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) self.panGestureRecognizer.delegate = self;
     return self;
 }
 
-- (BOOL)bcv_updatePanDecision {
+- (BOOL)bcv_listCanConsumePan {
     [self layoutIfNeeded];
     CGPoint velocity = [self.panGestureRecognizer velocityInView:self];
     CGFloat maxOffset = MAX(0.0, self.contentSize.height - self.bounds.size.height);
     BOOL vertical = fabs(velocity.y) > fabs(velocity.x) * 1.15 && fabs(velocity.y) > 12.0;
-    BOOL atTopPullingDown = self.contentOffset.y <= 0.5 && velocity.y > 0;
-    BOOL atBottomPullingUp = self.contentOffset.y >= maxOffset - 0.5 && velocity.y < 0;
-    _listOwnsCurrentVerticalDrag = vertical && maxOffset > 1.0 && !atTopPullingDown && !atBottomPullingUp;
-    return _listOwnsCurrentVerticalDrag;
+    BOOL atTopPullingDown = self.contentOffset.y <= 0.5 && velocity.y > 0.0;
+    BOOL atBottomPullingUp = self.contentOffset.y >= maxOffset - 0.5 && velocity.y < 0.0;
+    return vertical && maxOffset > 1.0 && !atTopPullingDown && !atBottomPullingUp;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer != self.panGestureRecognizer) return YES;
-    return [self bcv_updatePanDecision];
+    return [self bcv_listCanConsumePan];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // Critical direction: when this inner pan owns the drag, make the outer
-    // Control Center pan fail first; don't make the list wait for the parent.
     if (gestureRecognizer != self.panGestureRecognizer ||
         ![otherGestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) return NO;
-    [self bcv_updatePanDecision];
-    return _listOwnsCurrentVerticalDrag;
+    // Correct failure direction: the inner list pan requires an ancestor CC
+    // pan to fail if the list can scroll; it does not wait on its parent.
+    for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
+        if (otherGestureRecognizer.view == ancestor) return [self bcv_listCanConsumePan];
+    }
+    return NO;
 }
 @end
 
@@ -273,6 +272,9 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
     if (willTransition) {
         [self bcv_rebuildExpandedRows];
+        [self.rowsScrollView setContentOffset:CGPointZero animated:NO];
+    } else {
+        [self.rowsScrollView setContentOffset:CGPointZero animated:NO];
     }
 
     [UIView animateWithDuration: 0.2 animations: ^{
@@ -282,7 +284,11 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 }
 
 - (void)didTransitionToExpandedContentMode:(BOOL)didTransition {
-    if (!didTransition) {
+    if (didTransition) {
+        [self.view layoutIfNeeded];
+        [self.rowsScrollView layoutIfNeeded];
+        [self.rowsScrollView flashScrollIndicators];
+    } else {
         [self refreshCollapsedAppearance];
     }
 }
