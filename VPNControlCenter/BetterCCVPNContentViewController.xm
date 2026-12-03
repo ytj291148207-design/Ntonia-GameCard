@@ -9,7 +9,6 @@ extern CGFloat CCUIExpandedModuleContinuousCornerRadius(void);
 static const CGFloat kRowHeight = 44.0;
 static const CGFloat kExpandedPadding = 12.0;
 static const CGFloat kTitleHeight = 28.0;
-static const CGFloat kMaxExpandedHeight = 420.0;
 
 static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
@@ -48,6 +47,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
             BOOL vertical = fabs(velocity.y) > fabs(velocity.x) * 1.15 && fabs(velocity.y) > 12.0;
             BOOL atTopPullingDown = self.contentOffset.y <= 0.5 && velocity.y > 0.0;
             BOOL atBottomPullingUp = self.contentOffset.y >= maxOffset - 0.5 && velocity.y < 0.0;
+            // Outer CC pan must wait for the child scroll pan if the list can move.
             return vertical && maxOffset > 1.0 && !atTopPullingDown && !atBottomPullingUp;
         }
     }
@@ -61,6 +61,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 @property (nonatomic, strong) UIImageView *orbitTrackView;
 @property (nonatomic, strong) UIImageView *orbitArrowView;
 @property (nonatomic, strong) NSTimer *vpnStatusTimer;
+@property (nonatomic, strong) NSHashTable<UIGestureRecognizer *> *deferredAncestorPanRecognizers;
 @property (nonatomic, copy) NSString *lastVPNStateSignature;
 @property (nonatomic, assign) BOOL hasRenderedVPNState;
 @property (nonatomic, assign) BOOL lastRenderedVPNActive;
@@ -78,7 +79,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 @synthesize preferredExpandedContentWidth = _preferredExpandedContentWidth;
 @synthesize providesOwnPlatter = _providesOwnPlatter;
 
-- (BOOL)providesOwnPlatter { return YES; }
+- (BOOL)providesOwnPlatter { return _providesOwnPlatter; }
 
 - (void)dealloc {
     [self.vpnStatusTimer invalidate];
@@ -91,9 +92,6 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
     _providesOwnPlatter = YES;
     CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
-    // The CC preference width constant may encode a wide/landscape choice.
-    // This module is a vertical list; prefer the current screen width to avoid
-    // inventing a narrower inner platter that exposes a gray rail.
     _preferredExpandedContentWidth = screenWidth;
     _preferredExpandedContentHeight = kTitleHeight + kRowHeight + kExpandedPadding * 2;
 
@@ -269,6 +267,20 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     }
 }
 
+- (void)bcv_deferAncestorPansToList {
+    if (!self.rowsScrollView) return;
+    if (!self.deferredAncestorPanRecognizers) self.deferredAncestorPanRecognizers = [NSHashTable weakObjectsHashTable];
+    UIGestureRecognizer *listPan = self.rowsScrollView.panGestureRecognizer;
+    for (UIView *ancestor = self.rowsScrollView.superview; ancestor; ancestor = ancestor.superview) {
+        for (UIGestureRecognizer *recognizer in ancestor.gestureRecognizers) {
+            if (recognizer == listPan || ![recognizer isKindOfClass:[UIPanGestureRecognizer class]] ||
+                [self.deferredAncestorPanRecognizers containsObject:recognizer]) continue;
+            [recognizer requireGestureRecognizerToFail:listPan];
+            [self.deferredAncestorPanRecognizers addObject:recognizer];
+        }
+    }
+}
+
 - (NSString *)bcv_liveVPNStateSignature {
     // Include every configured entry and its current state so disconnecting in
     // Settings immediately changes the signature even if selection persists.
@@ -400,7 +412,6 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     // preferredExpandedContentHeight right after this to size the panel.
     NSArray<BCVPNEntry *> *entries = [[BCVPNStore sharedStore] availableVPNs];
     NSInteger rowCount = MAX((NSInteger) entries.count, 1);
-    CGFloat height = kTitleHeight + 4 + (rowCount * (kRowHeight + 4)) + kExpandedPadding * 2;
     _preferredExpandedContentHeight = MIN(
         kTitleHeight + (rowCount * (kRowHeight + 4)) + kExpandedPadding * 2,
         MAX(0.0, [UIScreen mainScreen].bounds.size.height - 220.0));
@@ -427,6 +438,7 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     if (didTransition) {
         [self.view layoutIfNeeded];
         [self.rowsScrollView layoutIfNeeded];
+        [self bcv_deferAncestorPansToList];
         [self.rowsScrollView flashScrollIndicators];
     } else {
         [self refreshCollapsedAppearance];
