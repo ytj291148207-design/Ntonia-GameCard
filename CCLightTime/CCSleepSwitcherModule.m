@@ -11,12 +11,12 @@
 #import <dlfcn.h>
 
 // ---------------------------------------------------------------------------
-// 版本 0.1.19
-// 1. 修复：只写 ManagedConfiguration 的 maxInactivity 时，SpringBoard 的
-//    "变暗计时器"（screen dim timer）不会跟着新时长重建。表现是自动锁定前
-//    屏幕变暗后，触摸只重置了锁定计时、背光却回不到原亮度。现在写入成功后
-//    主动让 SpringBoard 重建 idle timer，面板收起时再补一次。
-// 2. 版本 0.1.12 起：细线时钟加锁图标、方形 glyph 加柔和阴影、展开面板
+// 版本 0.1.20
+// 1. "自定义…" 不再单独占一行，填进 4×2 档位网格右下角的空位，面板高度
+//    从 440 收到 340，控制中心里更紧凑。
+// 2. 版本 0.1.19：写入自动锁定后重建 SpringBoard idle timer，修复自动锁定前
+//    屏幕变暗后触摸不能恢复亮度的问题。
+// 3. 版本 0.1.12 起：细线时钟加锁图标、方形 glyph 加柔和阴影、展开面板
 //    实体底色与描边、高对比文字。
 // ---------------------------------------------------------------------------
 
@@ -369,7 +369,7 @@ static UIColor *STSecondaryText(void) {
     UIButton *_customButton;
 }
 
-- (CGFloat)preferredExpandedContentHeight { return 440.0; }
+- (CGFloat)preferredExpandedContentHeight { return 340.0; }
 - (CGFloat)preferredExpandedContentWidth { return 360.0; }
 - (BOOL)providesOwnPlatter { return NO; }
 
@@ -459,7 +459,7 @@ static UIColor *STSecondaryText(void) {
         [pickerPanel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
         [pickerPanel.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor constant:-24],
         panelWidth,
-        [pickerPanel.heightAnchor constraintEqualToConstant:440]
+        [pickerPanel.heightAnchor constraintEqualToConstant:340]
     ]];
 
     UILabel *title = [UILabel new];
@@ -475,6 +475,20 @@ static UIColor *STSecondaryText(void) {
     header.axis = UILayoutConstraintAxisVertical;
     header.spacing = 3;
 
+    // 自定义按钮先建好，等会儿直接填进 4×2 网格右下角的空位。
+    _customButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_customButton setTitle:@"自定义…" forState:UIControlStateNormal];
+    _customButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _customButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+    _customButton.titleLabel.minimumScaleFactor = 0.8;
+    _customButton.layer.cornerRadius = 12;
+    _customButton.layer.masksToBounds = YES;
+    _customButton.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    _customButton.backgroundColor = STOptionFill(NO, NO);
+    _customButton.layer.borderColor = STOptionBorder(NO, NO).CGColor;
+    [_customButton setTitleColor:STOptionTitle(NO, NO) forState:UIControlStateNormal];
+    [_customButton addTarget:self action:@selector(customTapped) forControlEvents:UIControlEventTouchUpInside];
+
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
     for (NSUInteger index = 0; index < kPresetCount; index++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -488,7 +502,6 @@ static UIColor *STSecondaryText(void) {
         button.layer.borderColor = STOptionBorder(NO, NO).CGColor;
         [button setTitleColor:STOptionTitle(NO, NO) forState:UIControlStateNormal];
         [button addTarget:self action:@selector(optionTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [button.heightAnchor constraintEqualToConstant:52].active = YES;
         [_optionButtons addObject:button];
         [buttons addObject:button];
     }
@@ -497,30 +510,24 @@ static UIColor *STSecondaryText(void) {
         NSMutableArray *rowButtons = [NSMutableArray array];
         for (NSInteger col = 0; col < 2; col++) {
             NSInteger index = row * 2 + col;
-            [rowButtons addObject:index < (NSInteger)buttons.count ? buttons[index] : (id)[UIView new]];
+            if (index < (NSInteger)buttons.count) {
+                [rowButtons addObject:buttons[index]];
+            } else if (index == (NSInteger)buttons.count) {
+                [rowButtons addObject:_customButton];
+            } else {
+                [rowButtons addObject:(id)[UIView new]];
+            }
         }
         UIStackView *rowStack = [[UIStackView alloc] initWithArrangedSubviews:rowButtons];
         rowStack.axis = UILayoutConstraintAxisHorizontal;
         rowStack.distribution = UIStackViewDistributionFillEqually;
         rowStack.spacing = 12;
+        [rowStack.heightAnchor constraintEqualToConstant:52].active = YES;
         [rows addObject:rowStack];
     }
 
-    _customButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_customButton setTitle:@"自定义…" forState:UIControlStateNormal];
-    _customButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _customButton.layer.cornerRadius = 12;
-    _customButton.layer.masksToBounds = YES;
-    _customButton.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    _customButton.backgroundColor = STOptionFill(NO, NO);
-    _customButton.layer.borderColor = STOptionBorder(NO, NO).CGColor;
-    [_customButton setTitleColor:STOptionTitle(NO, NO) forState:UIControlStateNormal];
-    [_customButton addTarget:self action:@selector(customTapped) forControlEvents:UIControlEventTouchUpInside];
-    [_customButton.heightAnchor constraintEqualToConstant:52].active = YES;
-
     NSMutableArray *parts = [NSMutableArray arrayWithObject:header];
     [parts addObjectsFromArray:rows];
-    [parts addObject:_customButton];
     UIStackView *root = [[UIStackView alloc] initWithArrangedSubviews:parts];
     root.axis = UILayoutConstraintAxisVertical;
     root.spacing = 8;

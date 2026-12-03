@@ -57,14 +57,14 @@ jobs:
           otool -D "$MODULE"
           mkdir -p dist
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.19-r1_RootHide.deb
-          dpkg-deb -f dist/CCLightTime_0.1.19-r1_RootHide.deb Package Version Architecture Depends
-          python3 ci/verify-package.py dist/CCLightTime_0.1.19-r1_RootHide.deb
-          shasum -a 256 dist/CCLightTime_0.1.19-r1_RootHide.deb
+          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.20-r1_RootHide.deb
+          dpkg-deb -f dist/CCLightTime_0.1.20-r1_RootHide.deb Package Version Architecture Depends
+          python3 ci/verify-package.py dist/CCLightTime_0.1.20-r1_RootHide.deb
+          shasum -a 256 dist/CCLightTime_0.1.20-r1_RootHide.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: CCLightTime-0.1.19-r1-RootHide
-          path: CCLightTime/dist/CCLightTime_0.1.19-r1_RootHide.deb
+          name: CCLightTime-0.1.20-r1-RootHide
+          path: CCLightTime/dist/CCLightTime_0.1.20-r1_RootHide.deb
           if-no-files-found: error
           retention-days: 30
       - name: Publish release asset
@@ -73,10 +73,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="v0.1.19-r1-roothide.${{ github.run_number }}"
+          TAG="v0.1.20-r1-roothide.${{ github.run_number }}"
           gh release create "$TAG" \
-            "CCLightTime/dist/CCLightTime_0.1.19-r1_RootHide.deb#CCLightTime_0.1.19-r1_RootHide.deb" \
-            --title "CCLightTime 0.1.19 r1 RootHide" \
+            "CCLightTime/dist/CCLightTime_0.1.20-r1_RootHide.deb#CCLightTime_0.1.20-r1_RootHide.deb" \
+            --title "CCLightTime 0.1.20 r1 RootHide" \
             --notes "RootHide (隐根/无根) 版：新图标 + 面板对比度优化。构建号 ${{ github.run_number }}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
