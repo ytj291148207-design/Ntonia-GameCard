@@ -32,9 +32,7 @@
 }
 
 - (instancetype)init {
-    if ((self = [super init])) {
-        [self bcv_setUp];
-    }
+    if ((self = [super init])) [self bcv_setUp];
     return self;
 }
 
@@ -126,6 +124,9 @@
 
 - (BOOL)bcv_entryIsConnected:(BCVPNEntry *)entry {
     id connection = [self bcv_connectionForEntry: entry];
+    // VPNConnection.connected is status==3. Do not use
+    // notDisconnectedOrDisconnecting: App VPNs can retain cached sessions after
+    // Settings reports them as OFF.
     SEL selector = NSSelectorFromString(@"connected");
     if ([connection respondsToSelector: selector]) {
         @try { return ((BOOL (*)(id, SEL)) objc_msgSend)(connection, selector); }

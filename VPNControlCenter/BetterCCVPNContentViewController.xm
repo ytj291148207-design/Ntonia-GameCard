@@ -1,18 +1,21 @@
 #import "BetterCCVPNContentViewController.h"
 #import "VPNStore.h"
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
+extern CGFloat CCUIExpandedModuleContinuousCornerRadius(void);
+
 static const CGFloat kRowHeight = 44.0;
-static const CGFloat kExpandedPadding = 16.0;
+static const CGFloat kExpandedPadding = 12.0;
 static const CGFloat kTitleHeight = 28.0;
 static const CGFloat kMaxExpandedHeight = 420.0;
 
 static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
-// Keep native UIScrollView inertia/touch cancellation. The inner list wins
-// vertical drags when it can move; outward drags at the list edges are left
-// to Control Center so the expanded module can still be dismissed.
+// Keep native UIScrollView touch handling and inertia. The list's pan asks an
+// ancestor Control Center pan to fail only when there is content in the drag
+// direction; at edges it declines so Control Center can dismiss the module.
 @interface BCVPNRowsScrollView : UIScrollView <UIGestureRecognizerDelegate>
 @end
 
@@ -23,9 +26,10 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     return self;
 }
 
-- (BOOL)bcv_listCanConsumePan {
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer != self.panGestureRecognizer) return YES;
     [self layoutIfNeeded];
-    CGPoint velocity = [self.panGestureRecognizer velocityInView:self];
+    CGPoint velocity = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self];
     CGFloat maxOffset = MAX(0.0, self.contentSize.height - self.bounds.size.height);
     BOOL vertical = fabs(velocity.y) > fabs(velocity.x) * 1.15 && fabs(velocity.y) > 12.0;
     BOOL atTopPullingDown = self.contentOffset.y <= 0.5 && velocity.y > 0.0;
@@ -33,19 +37,19 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     return vertical && maxOffset > 1.0 && !atTopPullingDown && !atBottomPullingUp;
 }
 
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer != self.panGestureRecognizer) return YES;
-    return [self bcv_listCanConsumePan];
-}
-
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     if (gestureRecognizer != self.panGestureRecognizer ||
         ![otherGestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) return NO;
-    // Correct failure direction: the inner list pan requires an ancestor CC
-    // pan to fail if the list can scroll; it does not wait on its parent.
     for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
-        if (otherGestureRecognizer.view == ancestor) return [self bcv_listCanConsumePan];
+        if (otherGestureRecognizer.view == ancestor) {
+            CGPoint velocity = [self.panGestureRecognizer velocityInView:self];
+            CGFloat maxOffset = MAX(0.0, self.contentSize.height - self.bounds.size.height);
+            BOOL vertical = fabs(velocity.y) > fabs(velocity.x) * 1.15 && fabs(velocity.y) > 12.0;
+            BOOL atTopPullingDown = self.contentOffset.y <= 0.5 && velocity.y > 0.0;
+            BOOL atBottomPullingUp = self.contentOffset.y >= maxOffset - 0.5 && velocity.y < 0.0;
+            return vertical && maxOffset > 1.0 && !atTopPullingDown && !atBottomPullingUp;
+        }
     }
     return NO;
 }
@@ -54,6 +58,13 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 @interface BetterCCVPNContentViewController ()
 @property (nonatomic, strong) UIView *tileBackgroundView;
 @property (nonatomic, strong) UIImageView *glyphView;
+@property (nonatomic, strong) UIImageView *orbitTrackView;
+@property (nonatomic, strong) UIImageView *orbitArrowView;
+@property (nonatomic, strong) NSTimer *vpnStatusTimer;
+@property (nonatomic, copy) NSString *lastVPNStateSignature;
+@property (nonatomic, assign) BOOL hasRenderedVPNState;
+@property (nonatomic, assign) BOOL lastRenderedVPNActive;
+@property (nonatomic, assign) BOOL controlCenterVisible;
 @property (nonatomic, strong) UIView *expandedContainer;
 @property (nonatomic, strong) UILabel *expandedTitleLabel;
 @property (nonatomic, strong) UIScrollView *rowsScrollView;
@@ -67,12 +78,23 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 @synthesize preferredExpandedContentWidth = _preferredExpandedContentWidth;
 @synthesize providesOwnPlatter = _providesOwnPlatter;
 
+- (BOOL)providesOwnPlatter { return YES; }
+
+- (void)dealloc {
+    [self.vpnStatusTimer invalidate];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
 - (void)loadView {
     self.view = [[UIView alloc] init];
-    self.view.backgroundColor = [UIColor clearColor];
+    self.view.backgroundColor = [UIColor whiteColor];
 
-    _providesOwnPlatter = NO;
-    _preferredExpandedContentWidth = [UIScreen mainScreen].bounds.size.width * 0.856;
+    _providesOwnPlatter = YES;
+    CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
+    // The CC preference width constant may encode a wide/landscape choice.
+    // This module is a vertical list; prefer the current screen width to avoid
+    // inventing a narrower inner platter that exposes a gray rail.
+    _preferredExpandedContentWidth = screenWidth;
     _preferredExpandedContentHeight = kTitleHeight + kRowHeight + kExpandedPadding * 2;
 
     [self bcv_buildCollapsedContent];
@@ -85,14 +107,32 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     self.tileBackgroundView.translatesAutoresizingMaskIntoConstraints = NO;
     self.tileBackgroundView.layer.cornerRadius = 16;
     self.tileBackgroundView.layer.cornerCurve = kCACornerCurveContinuous;
+    self.tileBackgroundView.backgroundColor = [UIColor whiteColor];
     [self.view addSubview: self.tileBackgroundView];
 
-    self.glyphView = [[UIImageView alloc] initWithImage:
-        [[UIImage imageNamed: @"Icon" inBundle: [NSBundle bundleForClass: [self class]] compatibleWithTraitCollection: nil]
-            imageWithRenderingMode: UIImageRenderingModeAlwaysTemplate]];
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    UIImage *globe = [UIImage imageNamed:@"GlobeGlyph" inBundle:bundle compatibleWithTraitCollection:nil] ?: [UIImage imageNamed:@"Icon" inBundle:bundle compatibleWithTraitCollection:nil];
+    self.glyphView = [[UIImageView alloc] initWithImage:[globe imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
     self.glyphView.translatesAutoresizingMaskIntoConstraints = NO;
     self.glyphView.contentMode = UIViewContentModeScaleAspectFit;
-    [self.tileBackgroundView addSubview: self.glyphView];
+    [self.tileBackgroundView addSubview:self.glyphView];
+
+    UIImage *track = [UIImage imageNamed:@"OrbitTrack" inBundle:bundle compatibleWithTraitCollection:nil];
+    if (track) {
+        self.orbitTrackView = [[UIImageView alloc] initWithImage:[track imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+        self.orbitTrackView.translatesAutoresizingMaskIntoConstraints = NO;
+        self.orbitTrackView.contentMode = UIViewContentModeScaleAspectFit;
+        self.orbitTrackView.userInteractionEnabled = NO;
+        [self.tileBackgroundView addSubview:self.orbitTrackView];
+    }
+    UIImage *orbit = [UIImage imageNamed:@"OrbitArrow" inBundle:bundle compatibleWithTraitCollection:nil];
+    if (orbit) {
+        self.orbitArrowView = [[UIImageView alloc] initWithImage:[orbit imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+        self.orbitArrowView.translatesAutoresizingMaskIntoConstraints = NO;
+        self.orbitArrowView.contentMode = UIViewContentModeScaleAspectFit;
+        self.orbitArrowView.userInteractionEnabled = NO;
+        [self.tileBackgroundView addSubview:self.orbitArrowView];
+    }
 
     [NSLayoutConstraint activateConstraints: @[
         [self.tileBackgroundView.leadingAnchor constraintEqualToAnchor: self.view.leadingAnchor],
@@ -105,10 +145,29 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
         [self.glyphView.widthAnchor constraintEqualToConstant: 42],
         [self.glyphView.heightAnchor constraintEqualToConstant: 42],
     ]];
+    if (self.orbitTrackView) {
+        [NSLayoutConstraint activateConstraints:@[
+            [self.orbitTrackView.centerXAnchor constraintEqualToAnchor:self.tileBackgroundView.centerXAnchor],
+            [self.orbitTrackView.centerYAnchor constraintEqualToAnchor:self.tileBackgroundView.centerYAnchor],
+            [self.orbitTrackView.widthAnchor constraintEqualToConstant:42],
+            [self.orbitTrackView.heightAnchor constraintEqualToConstant:42],
+        ]];
+    }
+    if (self.orbitArrowView) {
+        [NSLayoutConstraint activateConstraints:@[
+            [self.orbitArrowView.centerXAnchor constraintEqualToAnchor:self.tileBackgroundView.centerXAnchor],
+            [self.orbitArrowView.centerYAnchor constraintEqualToAnchor:self.tileBackgroundView.centerYAnchor],
+            [self.orbitArrowView.widthAnchor constraintEqualToConstant:40],
+            [self.orbitArrowView.heightAnchor constraintEqualToConstant:40],
+        ]];
+    }
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget: self action: @selector(bcv_tileTapped)];
     [self.tileBackgroundView addGestureRecognizer: tap];
     self.tileBackgroundView.userInteractionEnabled = YES;
+    self.glyphView.layer.zPosition = 2.0;
+    self.orbitTrackView.layer.zPosition = 1.0;
+    self.orbitArrowView.layer.zPosition = 3.0;
 
     [self refreshCollapsedAppearance];
 }
@@ -116,26 +175,31 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 - (void)bcv_buildExpandedContent {
     self.expandedContainer = [[UIView alloc] init];
     self.expandedContainer.translatesAutoresizingMaskIntoConstraints = NO;
-    self.expandedContainer.backgroundColor = [UIColor colorWithWhite:0.025 alpha:0.985];
-    self.expandedContainer.layer.cornerRadius = 28.0;
+    self.expandedContainer.backgroundColor = [UIColor colorWithWhite:0.025 alpha:1.0];
+    CGFloat expandedRadius = CCUIExpandedModuleContinuousCornerRadius();
+    if (expandedRadius < 1.0) expandedRadius = 28.0;
+    self.expandedContainer.layer.cornerRadius = expandedRadius;
     self.expandedContainer.layer.cornerCurve = kCACornerCurveContinuous;
-    self.expandedContainer.layer.borderWidth = 1.0;
-    self.expandedContainer.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.12].CGColor;
+    self.expandedContainer.layer.borderWidth = 0.0;
+    self.expandedContainer.layer.borderColor = [UIColor clearColor].CGColor;
     self.expandedContainer.clipsToBounds = YES;
     [self.view addSubview: self.expandedContainer];
 
     [NSLayoutConstraint activateConstraints: @[
-        [self.expandedContainer.leadingAnchor constraintEqualToAnchor: self.view.leadingAnchor constant: kExpandedPadding],
-        [self.expandedContainer.trailingAnchor constraintEqualToAnchor: self.view.trailingAnchor constant: -kExpandedPadding],
-        [self.expandedContainer.topAnchor constraintEqualToAnchor: self.view.topAnchor constant: kExpandedPadding],
-        [self.expandedContainer.bottomAnchor constraintEqualToAnchor: self.view.bottomAnchor constant: -kExpandedPadding],
+        [self.expandedContainer.leadingAnchor constraintEqualToAnchor: self.view.leadingAnchor],
+        [self.expandedContainer.trailingAnchor constraintEqualToAnchor: self.view.trailingAnchor],
+        [self.expandedContainer.topAnchor constraintEqualToAnchor: self.view.topAnchor],
+        [self.expandedContainer.bottomAnchor constraintEqualToAnchor: self.view.bottomAnchor],
     ]];
 
     self.expandedTitleLabel = [[UILabel alloc] init];
     self.expandedTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     self.expandedTitleLabel.text = @"VPN切换 · 上下滑动";
+    self.expandedTitleLabel.adjustsFontSizeToFitWidth = YES;
+    self.expandedTitleLabel.minimumScaleFactor = 0.72;
+    self.expandedTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     self.expandedTitleLabel.font = [UIFont boldSystemFontOfSize: 17];
-    self.expandedTitleLabel.textColor = [UIColor colorWithWhite:0.97 alpha:1.0];
+    self.expandedTitleLabel.textColor = [UIColor whiteColor];
     [self.expandedContainer addSubview: self.expandedTitleLabel];
 
     self.rowsScrollView = [[BCVPNRowsScrollView alloc] initWithFrame:CGRectZero];
@@ -155,13 +219,13 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
     [NSLayoutConstraint activateConstraints: @[
         [self.expandedTitleLabel.topAnchor constraintEqualToAnchor: self.expandedContainer.topAnchor],
-        [self.expandedTitleLabel.leadingAnchor constraintEqualToAnchor: self.expandedContainer.leadingAnchor],
-        [self.expandedTitleLabel.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor],
+        [self.expandedTitleLabel.leadingAnchor constraintEqualToAnchor: self.expandedContainer.leadingAnchor constant: kExpandedPadding],
+        [self.expandedTitleLabel.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor constant: -kExpandedPadding],
         [self.expandedTitleLabel.heightAnchor constraintEqualToConstant: kTitleHeight],
 
         [self.rowsScrollView.topAnchor constraintEqualToAnchor: self.expandedTitleLabel.bottomAnchor constant: 4],
-        [self.rowsScrollView.leadingAnchor constraintEqualToAnchor: self.expandedContainer.leadingAnchor],
-        [self.rowsScrollView.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor],
+        [self.rowsScrollView.leadingAnchor constraintEqualToAnchor: self.expandedContainer.leadingAnchor constant: 12.0],
+        [self.rowsScrollView.trailingAnchor constraintEqualToAnchor: self.expandedContainer.trailingAnchor constant: -12.0],
         [self.rowsScrollView.bottomAnchor constraintEqualToAnchor: self.expandedContainer.bottomAnchor],
 
         [self.rowStack.topAnchor constraintEqualToAnchor: self.rowsScrollView.contentLayoutGuide.topAnchor],
@@ -172,20 +236,99 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     ]];
 }
 
-- (void)refreshCollapsedAppearance {
+- (void)bcv_setVPNActiveAppearance:(BOOL)active {
+    BOOL wasRendered = self.hasRenderedVPNState;
+    BOOL stateChanged = wasRendered && active != self.lastRenderedVPNActive;
+    self.hasRenderedVPNState = YES;
+    self.lastRenderedVPNActive = active;
+
+    // The platter stays white; the globe/orbit is dark navy off, blue on.
+    UIColor *stateColor = active
+        ? [UIColor colorWithRed:0.12 green:0.40 blue:0.96 alpha:1.0]
+        : [UIColor colorWithRed:0.06 green:0.14 blue:0.28 alpha:1.0];
+    self.tileBackgroundView.backgroundColor = [UIColor whiteColor];
+    self.glyphView.tintColor = stateColor;
+    self.orbitArrowView.tintColor = stateColor;
+    self.orbitTrackView.tintColor = active
+        ? [UIColor colorWithRed:0.14 green:0.42 blue:0.96 alpha:0.82]
+        : [UIColor colorWithWhite:0.18 alpha:0.82];
+
+    // Every actual VPN state change—connect or disconnect—gets one complete orbit.
+    // Repeated status polls with an unchanged state do not restart the animation.
+    if (stateChanged && self.orbitArrowView) {
+        [self.orbitArrowView.layer removeAnimationForKey:@"VPNOrbitRotation"];
+        self.orbitArrowView.transform = CGAffineTransformIdentity;
+        CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        spin.fromValue = @(0.0);
+        spin.toValue = @(M_PI * 2.0);
+        spin.duration = 0.95;
+        spin.repeatCount = 1.0;
+        spin.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [self.orbitArrowView.layer addAnimation:spin forKey:@"VPNOrbitRotation"];
+        self.orbitArrowView.transform = CGAffineTransformIdentity;
+    }
+}
+
+- (NSString *)bcv_liveVPNStateSignature {
+    // Include every configured entry and its current state so disconnecting in
+    // Settings immediately changes the signature even if selection persists.
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (BCVPNEntry *entry in [[BCVPNStore sharedStore] availableVPNs]) {
+        [parts addObject:[NSString stringWithFormat:@"%lu:%@:%d:%d", (unsigned long)entry.grade, entry.serviceID, entry.connected, entry.active]];
+    }
+    [parts sortUsingSelector:@selector(compare:)];
+    return [parts componentsJoinedByString:@"|"];
+}
+
+- (void)bcv_refreshVPNStatus:(NSTimer *)timer {
+    (void)timer;
+    if (!self.isViewLoaded || !self.controlCenterVisible) return;
+    NSString *signature = [self bcv_liveVPNStateSignature];
     BOOL active = [[BCVPNStore sharedStore] isAnyVPNActive];
-    self.tileBackgroundView.backgroundColor = active
-        ? [UIColor systemGreenColor]
-        : [[UIColor labelColor] colorWithAlphaComponent: 0.12];
-    self.glyphView.tintColor = [UIColor whiteColor];
+    BOOL rowsChanged = !self.lastVPNStateSignature || ![signature isEqualToString:self.lastVPNStateSignature];
+    BOOL connectionChanged = !self.hasRenderedVPNState || active != self.lastRenderedVPNActive;
+    self.lastVPNStateSignature = signature;
+    [self bcv_setVPNActiveAppearance:active];
+    BOOL stateChanged = connectionChanged || rowsChanged;
+    if (self.expanded && stateChanged) {
+        CGFloat oldOffset = self.rowsScrollView.contentOffset.y;
+        [self bcv_rebuildExpandedRows];
+        [self.view layoutIfNeeded];
+        CGFloat maxOffset = MAX(0.0, self.rowsScrollView.contentSize.height - self.rowsScrollView.bounds.size.height);
+        [self.rowsScrollView setContentOffset:CGPointMake(0.0, MIN(oldOffset, maxOffset)) animated:NO];
+    }
+}
+
+- (void)refreshCollapsedAppearance {
+    NSString *signature = [self bcv_liveVPNStateSignature];
+    BOOL connected = [[BCVPNStore sharedStore] isAnyVPNActive];
+    self.lastVPNStateSignature = signature;
+    [self bcv_setVPNActiveAppearance:connected];
+}
+
+- (void)bcv_startVPNStatusTimer {
+    if (self.vpnStatusTimer) return;
+    __weak typeof(self) weakSelf = self;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.75 repeats:YES block:^(NSTimer *tick) {
+        [weakSelf bcv_refreshVPNStatus:tick];
+    }];
+    self.vpnStatusTimer = timer;
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    [self bcv_refreshVPNStatus:nil];
+}
+
+- (void)bcv_stopVPNStatusTimer {
+    [self.vpnStatusTimer invalidate];
+    self.vpnStatusTimer = nil;
+    [self.orbitArrowView.layer removeAnimationForKey:@"VPNOrbitRotation"];
 }
 
 - (void)bcv_tileTapped {
     BOOL currentlyActive = [[BCVPNStore sharedStore] isAnyVPNActive];
-    [[BCVPNStore sharedStore] setAnyVPNActive: !currentlyActive];
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self refreshCollapsedAppearance];
+    [[BCVPNStore sharedStore] setAnyVPNActive:!currentlyActive];
+    // Wait for the system connection state; animate only if it really changed.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self bcv_refreshVPNStatus:nil];
     });
 }
 
@@ -243,15 +386,10 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 
 - (void)bcv_rowTapped:(UIButton *)sender {
     BCVPNEntry *entry = objc_getAssociatedObject(sender, kBCVRowEntryKey);
-    if (!entry) {
-        return;
-    }
-
-    [[BCVPNStore sharedStore] activateEntry: entry];
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self bcv_rebuildExpandedRows];
-        [self refreshCollapsedAppearance];
+    if (!entry) return;
+    [[BCVPNStore sharedStore] activateEntry:entry];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self bcv_refreshVPNStatus:nil];
     });
 }
 
@@ -263,7 +401,9 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
     NSArray<BCVPNEntry *> *entries = [[BCVPNStore sharedStore] availableVPNs];
     NSInteger rowCount = MAX((NSInteger) entries.count, 1);
     CGFloat height = kTitleHeight + 4 + (rowCount * (kRowHeight + 4)) + kExpandedPadding * 2;
-    _preferredExpandedContentHeight = MIN(height, kMaxExpandedHeight);
+    _preferredExpandedContentHeight = MIN(
+        kTitleHeight + (rowCount * (kRowHeight + 4)) + kExpandedPadding * 2,
+        MAX(0.0, [UIScreen mainScreen].bounds.size.height - 220.0));
     return YES;
 }
 
@@ -302,10 +442,14 @@ static const void *kBCVRowEntryKey = &kBCVRowEntryKey;
 // crashed the device once. willTransitionToExpandedContentMode: is enough.
 
 - (void)controlCenterWillPresent {
+    self.controlCenterVisible = YES;
     [self refreshCollapsedAppearance];
+    [self bcv_startVPNStatusTimer];
 }
 
 - (void)controlCenterDidDismiss {
+    self.controlCenterVisible = NO;
+    [self bcv_stopVPNStatusTimer];
 }
 
 - (BOOL)_canShowWhileLocked {

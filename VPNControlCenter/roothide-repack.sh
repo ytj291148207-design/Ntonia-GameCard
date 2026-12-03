@@ -13,7 +13,7 @@ BUNDLE="$ROOT/Library/ControlCenter/Bundles/BetterCCVPN.bundle"
 BIN="$BUNDLE/BetterCCVPN"
 test -x "$BIN"
 RES="$(cd "$(dirname "$0")/Resources" && pwd)"
-for icon in Icon.png Icon@2x.png Icon@3x.png IconSquare.png SettingsIcon.png SettingsIcon@2x.png SettingsIcon@3x.png; do
+for icon in Icon.png Icon@2x.png Icon@3x.png IconSquare.png SettingsIcon.png SettingsIcon@2x.png SettingsIcon@3x.png GlobeGlyph.png GlobeGlyph@2x.png GlobeGlyph@3x.png OrbitTrack.png OrbitTrack@2x.png OrbitTrack@3x.png OrbitArrow.png OrbitArrow@2x.png OrbitArrow@3x.png; do
   test -s "$RES/$icon"
   cp -f "$RES/$icon" "$BUNDLE/$icon"
 done
@@ -24,7 +24,7 @@ LDID="${THEOS:-$HOME/theos}/bin/ldid"
 [ -x "$LDID" ] || LDID="$(command -v ldid)"
 test -n "$LDID"
 "$LDID" -S "$BIN"
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.2.0~test3+roothide/m' "$ROOT/DEBIAN/control"
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.2.0~test4+roothide/m' "$ROOT/DEBIAN/control"
 mkdir -p "$(dirname "$dst")"
 dpkg-deb -Zlzma --root-owner-group -b "$ROOT" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$ROOT" "$dst"
 dpkg-deb -f "$dst" Package Version Architecture Depends
