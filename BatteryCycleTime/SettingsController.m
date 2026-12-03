@@ -25,14 +25,21 @@ static NSArray<NSString *> *BCPowerLogCandidateDirs(void) {
     NSMutableArray<NSString *> *dirs = [NSMutableArray array];
     [dirs addObject:BCPowerLogLegacyDir];
     [dirs addObject:BCPowerLogSystemGroup];
-    // system group 目录名未必就是写死的那个，遍历兜底。
+    // iOS 15/16/17 的 PowerLog 都放在 system group 容器里，但容器目录名
+    // （GUID）不保证一定含 "powerlog" 字样。为覆盖 17–17.3.1，遍历所有
+    // SystemGroup 子目录，凡是存在 Library/BatteryLife 的都纳入候选，
+    // 后面的 BCFindPowerLogInDir 会逐个验证可读性。
+    NSFileManager *fm = NSFileManager.defaultManager;
     NSString *sgRoot = @"/var/containers/Shared/SystemGroup";
-    NSArray *groups = [NSFileManager.defaultManager contentsOfDirectoryAtPath:sgRoot error:nil];
+    NSArray *groups = [fm contentsOfDirectoryAtPath:sgRoot error:nil];
     for (NSString *g in groups) {
-        if (![g.lowercaseString containsString:@"powerlog"]) continue;
         NSString *dir = [[sgRoot stringByAppendingPathComponent:g]
                          stringByAppendingPathComponent:@"Library/BatteryLife"];
-        if (![dirs containsObject:dir]) [dirs addObject:dir];
+        if ([dirs containsObject:dir]) continue;
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:dir isDirectory:&isDir] && isDir) {
+            [dirs addObject:dir];
+        }
     }
     return dirs;
 }
