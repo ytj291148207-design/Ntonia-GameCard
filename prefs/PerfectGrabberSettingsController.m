@@ -555,7 +555,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (!icon) icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
     header.iconView.image = icon;
 
-    header.titleLabel.text = @"游戏便捷信息";
+    header.titleLabel.text = @"游戏便捷卡片";
     // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
     // 实际装的是 114 的情况。
     NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
@@ -740,7 +740,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
     NSMutableArray *items = [NSMutableArray array];
 
-    PSSpecifier *main = [self boldGroupNamed:@"游戏便捷信息"];
+    PSSpecifier *main = [self boldGroupNamed:@"游戏便捷卡片"];
     [main setProperty:@"游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）\n1.长按进入亮度/音量调节\n2.双指长按展开滑块调节卡片\n3.上滑关闭卡片"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
@@ -772,7 +772,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
 
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"游戏便捷信息 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
+    [footer setProperty:@"游戏便捷卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
     [items addObject:footer];
     _pgCachedSpecifiers = items;
     return _pgCachedSpecifiers;
@@ -991,7 +991,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             } else {
                 // 有些系统上 PSGroupCell 的标题不在 textLabel 里：用长度/标点做兜底判断，
                 // 短句是分组标题，长句（含句号或换行）是脚注说明。
-                // 标题「游戏便捷信息」是 6 个字符，之前 14 的上限把长标题误判成脚注，
+                // 标题「游戏便捷卡片」是 6 个字符，之前 14 的上限把长标题误判成脚注，
                 // 结果分组小标题一直没居中——上限放宽到 30，脚注仍靠句号/换行排除。
                 isHeader = text.length > 0 && text.length <= 30
                     && [text rangeOfString:@"。"].location == NSNotFound

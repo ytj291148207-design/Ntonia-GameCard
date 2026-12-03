@@ -542,3 +542,8 @@ make clean && make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
 - **改名**：插件名改为「游戏便捷信息」，`control`、`Root.plist`、`Info.plist`、设置页页头全部同步。
 - **删按钮**：设置页移除「恢复默认设置」与「注销桌面」两个按钮及对应实现（含 `posix_spawn` 注销逻辑）。
 - **版本号**：按用户要求从 2.3 回到 2.1。设备上装过 2.2/2.3 的必须先卸载再装，dpkg 把 2.1 视为降级。
+
+## 3.0（2026-12-03）
+
+- **修正设置入口名称**：截图里系统设置「越狱插件」列表显示的名字来自 `layout/Library/PreferenceLoader/Preferences/PerfectGrabberSettings.plist` 的 `entry.label`，之前几版只改了 control 与设置页内部，漏了这个文件，所以列表里一直显示旧的「Ntonia-游戏便捷信息卡片」。现在统一为「游戏便捷卡片」：control `Name`、PreferenceLoader 入口 label、`Root.plist` title、`Info.plist` CFBundleDisplayName、设置页页头与分组标题全部同步。
+- 版本号 2.1 → 3.0。
