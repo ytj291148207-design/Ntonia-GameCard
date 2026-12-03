@@ -601,6 +601,18 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     if (elapsed < 0 || elapsed > 7 * 86400.0) elapsed = 86400.0;
     double start = nowEpoch - elapsed;
 
+    // 表总行数：诊断用，用来区分「能量表本身是空的」和「本轮时间窗口没对上」。
+    NSInteger tableRows = 0;
+    {
+        NSString *countSql = [NSString stringWithFormat:@"SELECT COUNT(*) FROM %@",
+                              BCQuotedIdentifier(gPLEnergyTable)];
+        sqlite3_stmt *cs = NULL;
+        if (sqlite3_prepare_v2(db, countSql.UTF8String, -1, &cs, NULL) == SQLITE_OK) {
+            if (sqlite3_step(cs) == SQLITE_ROW) tableRows = sqlite3_column_int(cs, 0);
+            sqlite3_finalize(cs);
+        }
+    }
+
     NSString *sql = [NSString stringWithFormat:
         @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
          "WHERE e.%@ >= ? GROUP BY n.%@",
@@ -615,33 +627,48 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     // 原始节点名 -> mAh。守护进程在 PowerLog 里也可能有独立节点（Daemon:xxx /
     // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
     NSMutableDictionary<NSString *, NSNumber *> *nodes = [NSMutableDictionary dictionary];
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
-        sqlite3_bind_double(stmt, 1, start);
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            rows++;
-            double energy = sqlite3_column_double(stmt, 1);
-            if (energy <= 0) continue;
-            total += energy;
-            const unsigned char *text = sqlite3_column_text(stmt, 0);
-            if (!text) continue;
-            NSString *nodeName = [NSString stringWithUTF8String:(const char *)text];
-            if (nodeName.length) {
-                nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
+
+    // 两轮查询：先按「本轮」窗口查；PowerLog 能量是每小时整点写一条，本轮
+    // 窗口内可能还没落库。查不到就放宽到全表兜底，尽量把耗电读出来，而不是
+    // 直接报「没有记录」。start 用 -1 表示不过滤时间。
+    NSArray<NSNumber *> *windows = @[@(start), @(-1.0)];
+    BOOL queryFailed = NO;
+    for (NSNumber *ws in windows) {
+        [sums removeAllObjects];
+        [nodes removeAllObjects];
+        total = 0; rows = 0;
+        sqlite3_stmt *stmt = NULL;
+        if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(stmt, 1, ws.doubleValue);
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                rows++;
+                double energy = sqlite3_column_double(stmt, 1);
+                if (energy <= 0) continue;
+                total += energy;
+                const unsigned char *text = sqlite3_column_text(stmt, 0);
+                if (!text) continue;
+                NSString *nodeName = [NSString stringWithUTF8String:(const char *)text];
+                if (nodeName.length) {
+                    nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
+                }
+                NSString *bid = BCBundleFromNode(nodeName);
+                if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
             }
-            NSString *bid = BCBundleFromNode(nodeName);
-            if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
+            sqlite3_finalize(stmt);
+        } else {
+            queryFailed = YES;
         }
-        sqlite3_finalize(stmt);
-    } else {
-        result[@"error"] = @"PowerLog 查询失败";
+        if (total > 0) break;
     }
 
     result[@"rows"] = @(rows);
     result[@"nodes"] = nodes;
     result[@"table"] = gPLEnergyTable ?: @"";
     result[@"epoch"] = epoch ?: @"";
-    if (total > 0 && sums.count > 0) {
+    result[@"tableRows"] = @(tableRows);
+    if (queryFailed) {
+        result[@"error"] = @"PowerLog 查询失败";
+    } else if (total > 0 && sums.count > 0) {
         NSMutableDictionary *shares = [NSMutableDictionary dictionary];
         NSMutableDictionary *mah = [NSMutableDictionary dictionary];
         for (NSString *bid in sums) {
@@ -652,8 +679,12 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         result[@"shares"] = shares;
         result[@"mah"] = mah;
         result[@"totalMah"] = @(total / 1000.0);
+    } else if (total > 0) {
+        result[@"error"] = @"能量行存在，但没有应用节点";
+    } else if (tableRows == 0) {
+        result[@"error"] = @"能量表为空（系统未写入）";
     } else {
-        result[@"error"] = total > 0 ? @"能量行存在，但没有应用节点" : @"本轮没有能量记录";
+        result[@"error"] = @"能量表有记录但无法解析";
     }
 
     sqlite3_close(db);
@@ -695,7 +726,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     _meta.font = [UIFont systemFontOfSize:12];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
-    _meta.text = @"版本 2.0-1 · 作者 Ntonia";
+    _meta.text = @"版本 2.0-2 · 作者 Ntonia";
     [self addSubview:_meta];
 
     return self;
@@ -1094,10 +1125,9 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
         @{@"h": @"应用耗电怎么来的", @"b": @[
-            @"优先读系统 PowerLog 里本轮的能耗记录，换算成 mAh 和占比。",
-            @"PowerLog 读不到时，按应用累计 CPU 时间占全部进程 CPU 时间的比例，分摊本轮总放电量。",
-            @"应用耗电只算它自己的 CPU（及 PowerLog 记下的能耗）。亮屏时的大头是屏幕、蜂窝与 Wi-Fi 射频，这些记在进程页的「未归类」里，不落到任何应用头上。所以刷很久微信、QQ，它们本身的耗电往往也就几十 mAh，属正常。",
-            @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换显示。"
+            @"优先读系统 PowerLog 的能量记录；读不到时，按该应用 CPU 时间占全部进程 CPU 时间的比例，分摊本轮总放电量。",
+            @"应用耗电只算它自己的 CPU 与能耗。亮屏的大头是屏幕、蜂窝与 Wi-Fi 射频，这些记在进程页的「未归类」里，不落到应用头上，所以刷很久微信、QQ，它们本身往往也就几十 mAh，属正常。",
+            @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换。"
         ]},
         @{@"h": @"应用列表怎么操作", @"b": @[
             @"列表第一行可在「按时间 / 按耗电」之间切换：按时间看本轮跑了多久，按耗电看本轮用了多少电。",
@@ -1105,10 +1135,10 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"点「其他进程」进入进程排行（本轮所有进程，含应用）；这一行的耗电就是本轮全部放电量。"
         ]},
         @{@"h": @"进程页看什么", @"b": @[
-            @"「其他进程」点进去是本轮所有进程的排行，可以切「按时长 / 按耗电」。",
-            @"耗电列按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量。它回答的是「谁最费 CPU」，不是精确电量。",
-            @"以 root 运行的系统守护进程，SpringBoard 无权读取 CPU，只能显示运行时长，耗电列显示「—」。",
-            @"本轮放电量（比如 1927mAh）是整机总耗电；各进程耗电加起来通常比它小，缺掉的那块是屏幕、蜂窝与 Wi-Fi 射频、扬声器、内核等没有进程归属的耗电。列表最后一行「屏幕 / 射频 / 系统（未归类）」就是这一块，两者相加正好等于本轮总放电量。"
+            @"「其他进程」点进去是本轮所有进程的排行（含应用），可切「按时长 / 按耗电」。",
+            @"耗电列按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量，回答的是「谁最费 CPU」，不是精确电量。",
+            @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。",
+            @"顶部「屏幕 / 射频 / 系统（未归类）」是屏幕、蜂窝、Wi-Fi、扬声器、内核等没有进程归属的耗电，与各进程耗电相加正好等于本轮总放电量。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
@@ -2535,7 +2565,11 @@ static const NSInteger BCTagDot   = 9104;
     if (self.powerInfo) {
         NSString *err = self.powerInfo[@"error"];
         if ([err isKindOfClass:NSString.class] && err.length) {
-            plText = err;
+            // 附上全表行数，一眼看出是「表空」还是「时间窗口没对上」。
+            NSNumber *tr = self.powerInfo[@"tableRows"];
+            plText = (tr && tr.integerValue >= 0)
+                ? [NSString stringWithFormat:@"%@（全表 %@ 行）", err, tr]
+                : err;
         } else {
             plText = [NSString stringWithFormat:@"%@ · %@ · %@ 行",
                       self.powerInfo[@"table"] ?: @"", self.powerInfo[@"epoch"] ?: @"",
@@ -2577,7 +2611,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.0-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.0-2", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
