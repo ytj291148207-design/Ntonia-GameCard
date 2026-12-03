@@ -563,10 +563,11 @@ static NSString *BCPowerLogEpoch(sqlite3 *db, double *nowValue) {
 }
 
 // 返回：
-//   shares   bundle id -> 占总能量比例（0~1）
-//   mah      bundle id -> 本轮能量换算的 mAh（PowerLog 单位按 1/1000 mAh 处理）
-//   totalMah 全表能量换算的总 mAh
-//   rows/table/epoch/error 诊断信息
+//   shares   bundle id -> 该 app 能耗占总能耗比例（0~1，即苹果「设置-电池」的百分比口径）
+//   mah      bundle id -> 能耗换算的中间值，调用方会用「本轮总放电」重新校准成 mAh
+//   totalMah 能量表所有节点的能耗总和（量纲不保证，仅作诊断 / 校准用）
+//   nodes    原始节点名 -> 能耗，供进程页按名匹配
+//   rows/table/epoch/error/tableRows 诊断信息
 static NSDictionary *BCReadPowerUsage(NSDate *since) {
     NSMutableDictionary *result = [@{
         @"shares": @{}, @"mah": @{}, @"nodes": @{}, @"totalMah": @0.0,
@@ -628,10 +629,14 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
     NSMutableDictionary<NSString *, NSNumber *> *nodes = [NSMutableDictionary dictionary];
 
-    // 两轮查询：先按「本轮」窗口查；PowerLog 能量是每小时整点写一条，本轮
-    // 窗口内可能还没落库。查不到就放宽到全表兜底，尽量把耗电读出来，而不是
-    // 直接报「没有记录」。start 用 -1 表示不过滤时间。
-    NSArray<NSNumber *> *windows = @[@(start), @(-1.0)];
+    // 时间窗口分三档依次放宽，保证能读出每个 app 的耗电占比：
+    //   1) 本轮开始以来（cycleStart）——最贴合「本轮」，但刚拔线时往往还没有新行；
+    //   2) 最近 24 小时——苹果「设置-电池」默认也是这个口径，数据完整；
+    //   3) 全表兜底。
+    // PowerLog 的能量表每小时整点才写一条，timestamp 是「该小时起始时间」，
+    // 所以刚拔线不到一小时，按本轮窗口过滤必然一条都查不到，会误判成「没有记录」。
+    double dayAgo = nowEpoch - 86400.0;
+    NSArray<NSNumber *> *windows = @[@(start), @(dayAgo), @(-1.0)];
     BOOL queryFailed = NO;
     for (NSNumber *ws in windows) {
         [sums removeAllObjects];
@@ -674,7 +679,9 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         for (NSString *bid in sums) {
             double energy = [sums[bid] doubleValue];
             shares[bid] = @(energy / total);
-            mah[bid] = @(energy / 1000.0);   // iOS 10+ RootNodeEnergy 单位为 1/1000 mAh
+            // 这里只是中间值（量纲不保证），真正的 mAh 由 buildAppRows 用
+            // 「占比 × 本轮实际放电量」算出来，单位换算问题在那里被完全抵消。
+            mah[bid] = @(energy / 1000.0);
         }
         result[@"shares"] = shares;
         result[@"mah"] = mah;
@@ -726,7 +733,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     _meta.font = [UIFont systemFontOfSize:12];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
-    _meta.text = @"版本 2.0-2 · 作者 Ntonia";
+    _meta.text = @"版本 2.1 · 作者 Ntonia";
     [self addSubview:_meta];
 
     return self;
@@ -1125,8 +1132,10 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
         @{@"h": @"应用耗电怎么来的", @"b": @[
-            @"优先读系统 PowerLog 的能量记录；读不到时，按该应用 CPU 时间占全部进程 CPU 时间的比例，分摊本轮总放电量。",
-            @"应用耗电只算它自己的 CPU 与能耗。亮屏的大头是屏幕、蜂窝与 Wi-Fi 射频，这些记在进程页的「未归类」里，不落到应用头上，所以刷很久微信、QQ，它们本身往往也就几十 mAh，属正常。",
+            @"每个应用的耗电百分比，和苹果「设置-电池」里看到的是同一份数据，都来自系统自带的耗电数据库。",
+            @"这份数据把屏幕、CPU、网络等耗电都记到「当时正在用的那个应用」头上。所以微信刷得久，屏幕那部分耗电也算微信的，和苹果显示的口径一致，不是只算 CPU。",
+            @"本插件只多算一步：把百分比换成 mAh，用「该应用百分比 × 本轮实际放电量」。实际放电量是拔线后掉的电量 × 电池容量，实测得来。",
+            @"刚拔线不到一小时，系统还没写新数据，会先用最近 24 小时的比例；实在读不到才退回按 CPU 时间估算。",
             @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换。"
         ]},
         @{@"h": @"应用列表怎么操作", @"b": @[
@@ -1136,9 +1145,9 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         ]},
         @{@"h": @"进程页看什么", @"b": @[
             @"「其他进程」点进去是本轮所有进程的排行（含应用），可切「按时长 / 按耗电」。",
-            @"耗电列按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量，回答的是「谁最费 CPU」，不是精确电量。",
-            @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。",
-            @"顶部「屏幕 / 射频 / 系统（未归类）」是屏幕、蜂窝、Wi-Fi、扬声器、内核等没有进程归属的耗电，与各进程耗电相加正好等于本轮总放电量。"
+            @"注意：进程页的耗电按「CPU 时间占比」估算，只算 CPU 这一块；应用页读的是苹果的耗电数据库（含屏幕、网络）。两者口径不同，别拿来直接对比。",
+            @"所以进程页里，屏幕、蜂窝、Wi-Fi、内核这些不进 CPU 的耗电，统一放在顶部「屏幕 / 射频 / 系统（未归类）」，与各进程耗电相加正好等于本轮总放电量。",
+            @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
@@ -2611,7 +2620,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.0-2", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
