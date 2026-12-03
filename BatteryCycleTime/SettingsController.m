@@ -10,48 +10,81 @@
 
 static NSString * const BCStatePath       = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static NSString * const BCLegacyStatePath = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
-static NSString * const BCPowerLogDir     = @"/var/mobile/Library/BatteryLife";
+static NSString * const BCPowerLogLegacyDir   = @"/var/mobile/Library/BatteryLife";
+static NSString * const BCPowerLogSystemGroup  = @"/var/containers/Shared/SystemGroup/systemgroup.com.apple.powerlog/Library/BatteryLife";
 
-// PowerLog 的文件名不保证一直是 CurrentPowerlog.PLSQL，RootHide 下
-// Preferences 进程还可能被沙盒直接挡住。这里实地探测一次，把「到底哪一步
-// 失败」写进诊断，而不是笼统地说「不可读」。返回 nil 时 gPLPathError 有效。
+// PowerLog 数据库位置随系统版本变化：
+//   iOS 9–14   /var/mobile/Library/BatteryLife
+//   iOS 15+    /var/containers/Shared/SystemGroup/systemgroup.com.apple.powerlog/Library/BatteryLife
+// 老代码只认第一个路径，所以 iOS 15/16 上必然「读不到」。这里把两个位置都
+// 探测一遍，并对 system group 目录名做模糊兜底。RootHide 下 Preferences
+// 进程仍可能被沙盒挡住——失败原因写进 gPLPathError 供诊断页显示。
 static NSString *gPLPathError = nil;
+
+static NSArray<NSString *> *BCPowerLogCandidateDirs(void) {
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    [dirs addObject:BCPowerLogLegacyDir];
+    [dirs addObject:BCPowerLogSystemGroup];
+    // system group 目录名未必就是写死的那个，遍历兜底。
+    NSString *sgRoot = @"/var/containers/Shared/SystemGroup";
+    NSArray *groups = [NSFileManager.defaultManager contentsOfDirectoryAtPath:sgRoot error:nil];
+    for (NSString *g in groups) {
+        if (![g.lowercaseString containsString:@"powerlog"]) continue;
+        NSString *dir = [[sgRoot stringByAppendingPathComponent:g]
+                         stringByAppendingPathComponent:@"Library/BatteryLife"];
+        if (![dirs containsObject:dir]) [dirs addObject:dir];
+    }
+    return dirs;
+}
+
+// 在某目录里找可读的 PowerLog 文件。返回 path，或返回 nil 并把失败原因写进 reason。
+static NSString *BCFindPowerLogInDir(NSString *dir, NSString **reason) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSString *name in @[@"CurrentPowerlog.PLSQL", @"CurrentPowerlog.plsql",
+                             @"CurrentPowerlog.PLSQL.gz", @"CurrentPowerlog.sqlite"]) {
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        if ([fm isReadableFileAtPath:path]) return path;
+    }
+
+    NSError *err = nil;
+    NSArray *list = [fm contentsOfDirectoryAtPath:dir error:&err];
+    if (list) {
+        for (NSString *name in list) {
+            if (![name.lowercaseString hasSuffix:@".plsql"]) continue;
+            NSString *path = [dir stringByAppendingPathComponent:name];
+            if ([fm isReadableFileAtPath:path]) return path;
+            if (reason) *reason = [NSString stringWithFormat:@"无权限 %@", name];
+            return nil;
+        }
+        if (reason) *reason = [NSString stringWithFormat:@"目录内无 PLSQL（%lu 项）", (unsigned long)list.count];
+        return nil;
+    }
+    // NSError.code 用的是 Cocoa 域，不是 POSIX errno：
+    // 260 = NSFileReadNoSuchFileError（文件/目录不存在），257 = 无权限。
+    if (reason) {
+        if (err.code == NSFileReadNoSuchFileError || err.code == 260 || err.code == ENOENT) {
+            *reason = @"目录不存在";
+        } else if (err.code == NSFileReadNoPermissionError || err.code == 257 || err.code == EACCES) {
+            *reason = @"沙盒拒绝";
+        } else {
+            *reason = [NSString stringWithFormat:@"读取失败（%ld）", (long)err.code];
+        }
+    }
+    return nil;
+}
+
 static NSString *BCResolvePowerLogPath(void) {
     static NSString *cached = nil;
     static BOOL tried = NO;
     if (tried) return cached;
     tried = YES;
 
-    NSFileManager *fm = NSFileManager.defaultManager;
-    for (NSString *name in @[@"CurrentPowerlog.PLSQL", @"CurrentPowerlog.plsql",
-                             @"CurrentPowerlog.PLSQL.gz", @"CurrentPowerlog.sqlite"]) {
-        NSString *path = [BCPowerLogDir stringByAppendingPathComponent:name];
-        if ([fm isReadableFileAtPath:path]) { cached = path; return cached; }
+    NSString *lastReason = nil;
+    for (NSString *dir in BCPowerLogCandidateDirs()) {
+        NSString *path = BCFindPowerLogInDir(dir, &lastReason);
+        if (path) { cached = path; return cached; }
     }
-
-    NSError *err = nil;
-    NSArray *list = [fm contentsOfDirectoryAtPath:BCPowerLogDir error:&err];
-    if (list) {
-        for (NSString *name in list) {
-            if ([name.lowercaseString hasSuffix:@".plsql"]) {
-                NSString *path = [BCPowerLogDir stringByAppendingPathComponent:name];
-                if ([fm isReadableFileAtPath:path]) { cached = path; return cached; }
-                gPLPathError = [NSString stringWithFormat:@"无权限 %@", name];
-                return nil;
-            }
-        }
-        gPLPathError = [NSString stringWithFormat:@"目录内无 PLSQL（%lu 项）", (unsigned long)list.count];
-        return nil;
-    }
-    // NSError.code 用的是 Cocoa 域，不是 POSIX errno：
-    // 260 = NSFileReadNoSuchFileError（文件/目录不存在），257 = 无权限。
-    if (err.code == NSFileReadNoSuchFileError || err.code == 260 || err.code == ENOENT) {
-        gPLPathError = @"目录不存在";
-    } else if (err.code == NSFileReadNoPermissionError || err.code == 257 || err.code == EACCES) {
-        gPLPathError = @"沙盒拒绝";
-    } else {
-        gPLPathError = [NSString stringWithFormat:@"读取失败（%ld）", (long)err.code];
-    }
+    gPLPathError = lastReason.length ? lastReason : @"找不到 PowerLog";
     return nil;
 }
 
@@ -655,7 +688,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     _meta.font = [UIFont systemFontOfSize:12];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
-    _meta.text = @"版本 2.0 · 作者 Ntonia";
+    _meta.text = @"版本 2.0-1 · 作者 Ntonia";
     [self addSubview:_meta];
 
     return self;
@@ -2537,7 +2570,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.0", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.0-1", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},

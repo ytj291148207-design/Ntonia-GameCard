@@ -1,10 +1,14 @@
-# 电池周期（2.0）
+# 电池周期（2.0-1）
 
 > 拔掉充电器之后，手机到底亮屏了多久、息屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 2.0-1 更新
+
+- **修复 iOS 15/16 读不到 PowerLog**：PowerLog 数据库在 iOS 15 起从 `/var/mobile/Library/BatteryLife` 移到了 `/var/containers/Shared/SystemGroup/systemgroup.com.apple.powerlog/Library/BatteryLife`，老代码只认旧路径，所以在 iOS 15/16 上必然读不到。现在两个位置都探测，并对 system group 目录名做模糊兜底。
 
 ## 2.0 更新
 
