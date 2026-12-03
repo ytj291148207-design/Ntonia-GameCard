@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>title</key>
-	<string>游戏便捷卡片</string>
+	<string>游戏便捷信息</string>
 	<key>items</key>
 	<array>
 		<dict>
@@ -264,26 +264,6 @@
 			<string>chooseProgressColor</string>
 			<key>height</key>
 			<integer>46</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>恢复默认设置</string>
-			<key>action</key>
-			<string>onResetSettings</string>
-			<key>height</key>
-			<integer>32</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>注销桌面</string>
-			<key>action</key>
-			<string>onRespring</string>
-			<key>height</key>
-			<integer>32</integer>
 		</dict>
 	</array>
 </dict>

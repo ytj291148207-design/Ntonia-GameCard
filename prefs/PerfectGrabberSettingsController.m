@@ -1,14 +1,11 @@
 #import "PerfectGrabberSettingsController.h"
 #import <Preferences/PSSpecifier.h>
 #import <math.h>
-#import <spawn.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
 #import "PGSliderCell.h"
 #import "PGSliderBar.h"
 #import "PGSpecifierKeys.h"
-
-extern char **environ;
 
 static NSString *const PGDomain = @"com.netskao.perfectgrabber";
 static CFStringRef const PGChanged = CFSTR("com.netskao.perfectgrabber.settingschanged");
@@ -558,7 +555,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (!icon) icon = [UIImage imageNamed:@"NtoniaPGIcon" inBundle:bundle compatibleWithTraitCollection:nil];
     header.iconView.image = icon;
 
-    header.titleLabel.text = @"游戏便捷卡片";
+    header.titleLabel.text = @"游戏便捷信息";
     // 版本号从 bundle 的 Info.plist 读，改版本只改一处，不会再出现页头写着 113、
     // 实际装的是 114 的情况。
     NSString *version = [bundle objectForInfoDictionaryKey:@"PGVersion"];
@@ -743,7 +740,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if (_pgCachedSpecifiers) return _pgCachedSpecifiers;
     NSMutableArray *items = [NSMutableArray array];
 
-    PSSpecifier *main = [self boldGroupNamed:@"游戏便捷卡片"];
+    PSSpecifier *main = [self boldGroupNamed:@"游戏便捷信息"];
     [main setProperty:@"游戏界面下拉通知栏感受震动呼出卡片（再次下拉展开播放控制）\n1.长按进入亮度/音量调节\n2.双指长按展开滑块调节卡片\n3.上滑关闭卡片"
                forKey:PGPSFooterTextGroupKey];
     [items addObject:main];
@@ -774,10 +771,8 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     [items addObject:[self buttonNamed:[self backgroundButtonTitle] action:@selector(chooseBackgroundColor)]];
     [items addObject:[self buttonNamed:[self progressColorButtonTitle] action:@selector(chooseProgressColor)]];
 
-    [items addObject:[self buttonNamed:@"恢复默认设置" action:@selector(onResetSettings)]];
-    [items addObject:[self buttonNamed:@"注销桌面" action:@selector(onRespring)]];
     PSSpecifier *footer = [PSSpecifier emptyGroupSpecifier];
-    [footer setProperty:@"游戏便捷卡片 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
+    [footer setProperty:@"游戏便捷信息 · 顶部单卡播放器" forKey:PGPSFooterTextGroupKey];
     [items addObject:footer];
     _pgCachedSpecifiers = items;
     return _pgCachedSpecifiers;
@@ -929,7 +924,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
     if ([rawValue isKindOfClass:NSString.class] && [rawValue length]) {
         [self pgDecorateButtonCell:cell value:(NSString *)rawValue];
     } else {
-        // cell 复用：别的行留下的取值/箭头要收掉，否则「恢复默认设置」右边会残留文字。
+        // cell 复用：别的行留下的取值/箭头要收掉，否则按钮行右边会残留文字。
         [cell.contentView viewWithTag:0x9E73].hidden = YES;
         [cell.contentView viewWithTag:0x9E74].hidden = YES;
     }
@@ -996,7 +991,7 @@ static const void *PGGroupBoldKey = &PGGroupBoldKey;
             } else {
                 // 有些系统上 PSGroupCell 的标题不在 textLabel 里：用长度/标点做兜底判断，
                 // 短句是分组标题，长句（含句号或换行）是脚注说明。
-                // 标题「游戏便捷卡片」是 6 个字符，之前 14 的上限把长标题误判成脚注，
+                // 标题「游戏便捷信息」是 6 个字符，之前 14 的上限把长标题误判成脚注，
                 // 结果分组小标题一直没居中——上限放宽到 30，脚注仍靠句号/换行排除。
                 isHeader = text.length > 0 && text.length <= 30
                     && [text rangeOfString:@"。"].location == NSNotFound
@@ -1356,47 +1351,6 @@ static double PGSliderSnappedValue(UISlider *slider, double value) {
     [self storeSelectedColor:viewController.selectedColor];
     self.activeColorKey = nil;
     [self pgReloadSpecifiers];
-}
-
-- (void)onResetSettings {
-    NSArray *keys = @[@"EnabledPerfectGrabber", @"VibrationFeedback",
-                      @"LyricsLookupEnabled", @"FontSize", @"FontWeight", @"TextColor", @"CardWidth", @"CardScale",
-                      @"CardHeightScale",
-                      @"CardBlur", @"CardOpacity", @"CardCornerRadius", @"CardBackgroundColor",
-                      @"ProgressColor", @"CornerStyle", @"BackgroundMode", @"EdgeSnap", @"EdgeSnapV2"];
-    for (NSString *key in keys) {
-        CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, (__bridge CFStringRef)PGDomain);
-    }
-    CFPreferencesAppSynchronize((__bridge CFStringRef)PGDomain);
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), PGChanged,
-                                         NULL, NULL, YES);
-    [self pgApplyTheme];
-    [self pgReloadSpecifiers];
-}
-
-- (NSString *)jailbreakRoot {
-    NSString *executable = [NSBundle bundleForClass:self.class].executablePath;
-    NSRange marker = [executable rangeOfString:@"/Library/PreferenceBundles/"];
-    return marker.location == NSNotFound ? @"" : [executable substringToIndex:marker.location];
-}
-
-- (void)onRespring {
-    NSString *root = [self jailbreakRoot];
-    NSArray<NSString *> *candidates = @[
-        [root stringByAppendingPathComponent:@"usr/bin/sbreload"],
-        [root stringByAppendingPathComponent:@"usr/bin/killall"],
-        @"/usr/bin/sbreload", @"/usr/bin/killall"
-    ];
-    for (NSString *path in candidates) {
-        if (access(path.fileSystemRepresentation, X_OK) != 0) continue;
-        pid_t pid = 0;
-        BOOL killall = [path.lastPathComponent isEqualToString:@"killall"];
-        char *const sbreloadArgs[] = {(char *)path.fileSystemRepresentation, NULL};
-        char *const killallArgs[] = {(char *)path.fileSystemRepresentation, "-9", "SpringBoard", NULL};
-        posix_spawn(&pid, path.fileSystemRepresentation, NULL, NULL,
-                    killall ? killallArgs : sbreloadArgs, environ);
-        return;
-    }
 }
 
 @end
