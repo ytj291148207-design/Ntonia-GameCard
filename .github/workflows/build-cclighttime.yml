@@ -80,4 +80,4 @@ jobs:
             --notes "RootHide (隐根/无根) 版：新图标 + 面板对比度优化。构建号 ${{ github.run_number }}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-# build-trigger: 2026-12-01 21:04:38
+# build-trigger: 2026-12-04 01:40:50
