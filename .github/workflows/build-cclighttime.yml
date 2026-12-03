@@ -1,4 +1,5 @@
-name: Build CCLightTime RootHide DEB
+name: Build CCLightTime DEBs (rootless + roothide)
+
 on:
   push:
     branches: [main, cclighttime-rootHide-fix]
@@ -6,21 +7,30 @@ on:
       - 'CCLightTime/**'
       - '.github/workflows/build-cclighttime.yml'
   workflow_dispatch:
+
 permissions:
   contents: write
+
+concurrency:
+  group: cclighttime-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    # arm64e 只能由 Apple ld64 产出，必须在 macOS runner 上链接。
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       THEOS: /Users/runner/theos
     steps:
       - uses: actions/checkout@v4
+
       - name: Install Theos
         run: |
           if [ ! -f "$HOME/theos/makefiles/common.mk" ]; then
             git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           fi
+
       - name: Install ldid
         run: |
           mkdir -p "$HOME/theos/bin"
@@ -29,6 +39,7 @@ jobs:
             curl -fsSL --retry 3 "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/$A" -o "$HOME/theos/bin/ldid"
             chmod +x "$HOME/theos/bin/ldid"
           fi
+
       - name: Install iPhoneOS 16.5 SDK
         run: |
           mkdir -p "$HOME/theos/sdks"
@@ -38,9 +49,11 @@ jobs:
             tar -xf sdk.tar.xz
             rm sdk.tar.xz
           fi
+
       - name: Install Debian tools
         run: brew install dpkg xz || true
-      - name: Build rootless arm64 + arm64e package
+
+      - name: Build rootless DEB (arm64 + arm64e)
         run: |
           set -euo pipefail
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -52,32 +65,50 @@ jobs:
           test -n "$ROOTLESS"
           dpkg-deb -f "$ROOTLESS" Package Version Architecture Depends
           MODULE=.theos/obj/CCLightTimeModule.bundle/CCLightTimeModule
-          test -x "$MODULE"
           lipo -info "$MODULE"
           otool -D "$MODULE"
           mkdir -p dist
+          python3 ci/verify-package.py "$ROOTLESS" rootless
+          cp "$ROOTLESS" "dist/CCLightTime_0.1.25_rootless.deb"
+          echo "ROOTLESS_DEB=CCLightTime/dist/CCLightTime_0.1.25_rootless.deb" >> "$GITHUB_ENV"
+
+      - name: Build RootHide DEB from the rootless package
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          export THEOS="$HOME/theos"
+          cd CCLightTime
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "$ROOTLESS" dist/CCLightTime_0.1.24-r1_RootHide.deb
-          dpkg-deb -f dist/CCLightTime_0.1.24-r1_RootHide.deb Package Version Architecture Depends
-          python3 ci/verify-package.py dist/CCLightTime_0.1.24-r1_RootHide.deb
-          shasum -a 256 dist/CCLightTime_0.1.24-r1_RootHide.deb
+          ./roothide-repack.sh dist/CCLightTime_0.1.25_rootless.deb dist/CCLightTime_0.1.25_roothide.deb
+          dpkg-deb -f dist/CCLightTime_0.1.25_roothide.deb Package Version Architecture Depends
+          python3 ci/verify-package.py dist/CCLightTime_0.1.25_roothide.deb roothide
+          echo "ROOTHIDE_DEB=CCLightTime/dist/CCLightTime_0.1.25_roothide.deb" >> "$GITHUB_ENV"
+
+      - name: Checksums
+        run: |
+          cd CCLightTime
+          shasum -a 256 dist/*.deb | tee dist/SHA256SUMS.txt
+
       - uses: actions/upload-artifact@v4
         with:
-          name: CCLightTime-0.1.24-r1-RootHide
-          path: CCLightTime/dist/CCLightTime_0.1.24-r1_RootHide.deb
+          name: CCLightTime-0.1.25-iOS16-17.3.1
+          path: |
+            CCLightTime/dist/CCLightTime_0.1.25_rootless.deb
+            CCLightTime/dist/CCLightTime_0.1.25_roothide.deb
+            CCLightTime/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
-      - name: Publish release asset
+
+      - name: Publish release assets
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="v0.1.24-r1-roothide.${{ github.run_number }}"
+          TAG="v0.1.25-i16-17.3.1.${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" \
-            "CCLightTime/dist/CCLightTime_0.1.24-r1_RootHide.deb#CCLightTime_0.1.24-r1_RootHide.deb" \
-            --title "CCLightTime 0.1.24 r1 RootHide" \
-            --notes "RootHide (隐根/无根) 版：新图标 + 面板对比度优化。构建号 ${{ github.run_number }}。"
+            "CCLightTime/dist/CCLightTime_0.1.25_rootless.deb#CCLightTime_0.1.25_rootless.deb" \
+            "CCLightTime/dist/CCLightTime_0.1.25_roothide.deb#CCLightTime_0.1.25_roothide.deb" \
+            --title "CCLightTime 0.1.25 · iOS 16–17.3.1（无根 / 隐根）" \
+            --notes "方案 E 浅雾灰直角图标 + 指定半透明 CC 磁贴线稿。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-
-# build-trigger: 2026-12-04 01:40:50

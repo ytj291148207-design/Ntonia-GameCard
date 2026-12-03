@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Validate the exact CCLightTime RootHide DEB and its loadable CC module."""
+"""Validate a CCLightTime DEB (rootless or RootHide) and its loadable CC module.
+
+Usage:
+    python3 ci/verify-package.py <package.deb> [rootless|roothide]
+
+The scheme is inferred from the DEB Architecture when omitted:
+    iphoneos-arm64  -> rootless (/var/jb prefix)
+    iphoneos-arm64e -> RootHide (no /var/jb prefix)
+"""
+import hashlib
 import os
 import plistlib
 import shutil
@@ -11,8 +20,10 @@ import tempfile
 import zlib
 from pathlib import Path
 
-ROOT = Path("Library/ControlCenter/Bundles/CCLightTimeModule.bundle")
-VERSION = "0.1.24+roothide.1"
+VERSIONS = {"rootless": "0.1.25", "roothide": "0.1.25+roothide.1"}
+ARCHS = {"rootless": "iphoneos-arm64", "roothide": "iphoneos-arm64e"}
+ROOT_PARTS = {"rootless": ("var", "jb", "Library", "ControlCenter", "Bundles"),
+              "roothide": ("Library", "ControlCenter", "Bundles")}
 CPU_ARM64 = 0x0100000C
 MH_DYLIB = 6
 LC_CODE_SIGNATURE = 0x1D
@@ -22,14 +33,16 @@ FAT = {b"\xca\xfe\xba\xbe": (">", False), b"\xbe\xba\xfe\xca": ("<", False),
 THIN = {b"\xce\xfa\xed\xfe": ("<", 28), b"\xfe\xed\xfa\xce": (">", 28),
         b"\xcf\xfa\xed\xfe": ("<", 32), b"\xfe\xed\xfa\xcf": (">", 32)}
 FILES = {"Info.plist", "CCLightTimeModule", "CCModuleGlyph.png", "CCModuleGlyph@2x.png", "CCModuleGlyph@3x.png", "Icon.png", "Icon@2x.png", "SettingsIcon.png", "SettingsIcon@2x.png", "SettingsIcon@3x.png"}
-DIRS = {Path("Library"), Path("Library/ControlCenter"), Path("Library/ControlCenter/Bundles"), ROOT}
+
 
 class Invalid(ValueError):
     pass
 
+
 def require(ok, message):
     if not ok:
         raise Invalid(message)
+
 
 def check_png(path, expected_size):
     data = path.read_bytes()
@@ -61,6 +74,7 @@ def check_png(path, expected_size):
     require((width, height) == tuple(expected_size), f"{path.name}: expected {expected_size[0]}x{expected_size[1]}")
     require(saw_alpha, f"{path.name}: transparency is required")
 
+
 def thin(data):
     require(len(data) >= 28 and data[:4] in THIN, "invalid thin Mach-O slice")
     endian, header = THIN[data[:4]]
@@ -84,6 +98,7 @@ def thin(data):
     require(off == end and signed, "Mach-O is missing an embedded code signature")
     return subtype & 0xffffff, commands
 
+
 def check_macho(path):
     data = path.read_bytes()
     require(data[:4] in FAT, "module must be a universal arm64/arm64e Mach-O")
@@ -105,59 +120,86 @@ def check_macho(path):
     require(set(found) == {0, 2}, "required arm64 and arm64e slices are absent")
     require(LC_DYLD_CHAINED_FIXUPS in found[2], "arm64e chained fixups are absent")
 
-def main(deb):
+
+def main(deb, scheme=None):
     dpkg = shutil.which("dpkg-deb")
     require(dpkg is not None, "dpkg-deb not found")
-    expected = {"Package": "com.minis.cclighttime", "Version": VERSION,
-                "Architecture": "iphoneos-arm64e", "Name": "自动锁定cc模块",
+    arch = subprocess.check_output([dpkg, "-f", str(deb), "Architecture"], text=True).strip()
+    if scheme is None:
+        scheme = "roothide" if arch == "iphoneos-arm64e" else "rootless"
+    require(scheme in VERSIONS, "scheme must be rootless or roothide")
+    require(arch == ARCHS[scheme], f"DEB Architecture mismatch: {arch!r}")
+
+    root = Path(*ROOT_PARTS[scheme]) / "CCLightTimeModule.bundle"
+    dirs = {root}
+    for parent in root.parents:
+        if parent != Path("."):
+            dirs.add(parent)
+
+    expected = {"Package": "com.minis.cclighttime", "Version": VERSIONS[scheme],
+                "Architecture": ARCHS[scheme], "Name": "自动锁定cc模块",
                 "Section": "Control Center (Modules)"}
     for key, value in expected.items():
         got = subprocess.check_output([dpkg, "-f", str(deb), key], text=True).strip()
         require(got == value, f"DEB {key} mismatch: {got!r}")
+
     with tempfile.TemporaryDirectory(prefix="cclt-verify-") as tmp:
         dest = Path(tmp)
         subprocess.run([dpkg, "-x", str(deb), str(dest)], check=True)
-        dirs, files = set(), set()
+        got_dirs, got_files = set(), set()
         for base, subdirs, names in os.walk(dest, followlinks=False):
             b = Path(base)
             for name in subdirs:
                 p = b / name
                 require(not p.is_symlink(), "symlink in package payload")
-                dirs.add(p.relative_to(dest))
+                got_dirs.add(p.relative_to(dest))
             for name in names:
                 p = b / name
                 require(not p.is_symlink() and p.is_file(), "non-regular payload file")
-                files.add(p.relative_to(dest))
-        require(dirs == DIRS, "unexpected directories in package payload")
-        require(files == {ROOT / f for f in FILES}, "unexpected/missing package payload files")
-        bundle = dest / ROOT
+                got_files.add(p.relative_to(dest))
+        require(got_dirs == dirs, "unexpected directories in package payload")
+        # The rootless build ships the 120 px lowercase icon@3x.png from
+        # Resources; roothide-repack.sh drops it to avoid case-insensitive
+        # Icon@3x / icon@3x collisions on the device.
+        extra = {"icon@3x.png"} if scheme == "rootless" else set()
+        require(got_files == {root / f for f in FILES | extra},
+                "unexpected/missing package payload files")
+
+        bundle = dest / root
         binary = bundle / "CCLightTimeModule"
         require(stat.S_IMODE(binary.stat().st_mode) == 0o755, "module mode must be 0755")
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
-        for key, value in {"CFBundleExecutable":"CCLightTimeModule", "CFBundlePackageType":"BNDL",
-                           "CFBundleShortVersionString":"0.1.24", "CFBundleVersion":"17",
-                           "NSPrincipalClass":"STTimeoutModule"}.items():
+        for key, value in {"CFBundleExecutable": "CCLightTimeModule", "CFBundlePackageType": "BNDL",
+                           "CFBundleShortVersionString": "0.1.25", "CFBundleVersion": "18",
+                           "NSPrincipalClass": "STTimeoutModule"}.items():
             require(info.get(key) == value, f"Info.plist {key} mismatch")
         advertised = set(info.get("CFBundleIconFiles", []))
-        require(advertised >= {"Icon", "Icon@2x", "SettingsIcon", "SettingsIcon@2x", "SettingsIcon@3x", "CCModuleGlyph", "CCModuleGlyph@2x", "CCModuleGlyph@3x"},
+        require(advertised >= {"Icon", "Icon@2x", "SettingsIcon", "SettingsIcon@2x",
+                               "SettingsIcon@3x", "CCModuleGlyph", "CCModuleGlyph@2x",
+                               "CCModuleGlyph@3x"},
                 "Info.plist is missing SettingsIcon scale variants")
-        for name, size in (("CCModuleGlyph.png",(35,35)),("CCModuleGlyph@2x.png",(70,70)),
-                           ("CCModuleGlyph@3x.png",(105,105)),("Icon.png",(29,29)),
-                           ("Icon@2x.png",(58,58)),("SettingsIcon.png",(29,29)),
-                           ("SettingsIcon@2x.png",(58,58)),("SettingsIcon@3x.png",(87,87))):
+        for name, size in (("CCModuleGlyph.png", (35, 35)), ("CCModuleGlyph@2x.png", (70, 70)),
+                           ("CCModuleGlyph@3x.png", (105, 105)), ("Icon.png", (29, 29)),
+                           ("Icon@2x.png", (58, 58)), ("SettingsIcon.png", (29, 29)),
+                           ("SettingsIcon@2x.png", (58, 58)), ("SettingsIcon@3x.png", (87, 87))):
             check_png(bundle / name, size)
-        for name in ("CCModuleGlyph@3x.png", "SettingsIcon@3x.png"):
-            # The renditions come from ci/gen-icons.py, so only the pixel budget
-            # is enforced here; Pillow output is not bit-stable across versions.
-            require(0 < (bundle / name).stat().st_size < 20000, f"{name}: implausible file size")
+
+        # The approved semi-transparent tile glyph must ship untouched at @3x.
+        glyph = Path("art/cc-glyph-source.png")
+        if glyph.is_file():
+            require(hashlib.sha256((bundle / "CCModuleGlyph@3x.png").read_bytes()).hexdigest()
+                    == hashlib.sha256(glyph.read_bytes()).hexdigest(),
+                    "CCModuleGlyph@3x.png differs from art/cc-glyph-source.png")
+
         check_macho(binary)
-    print("RootHide DEB verified: package/version, payload, principal class, icons, signed arm64/arm64e MH_DYLIB")
+    print(f"{scheme} DEB verified: package/version, payload, principal class, icons, signed arm64/arm64e MH_DYLIB")
+
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 2:
-            raise Invalid("usage: verify-package.py package.deb")
-        main(Path(sys.argv[1]).resolve())
+        if len(sys.argv) not in (2, 3):
+            raise Invalid("usage: verify-package.py package.deb [rootless|roothide]")
+        main(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) == 3 else None)
     except (Invalid, OSError, ValueError, struct.error, subprocess.CalledProcessError) as exc:
         print(f"package verification failed: {exc}", file=sys.stderr)
         sys.exit(1)

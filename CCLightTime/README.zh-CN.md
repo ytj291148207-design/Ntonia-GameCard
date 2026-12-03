@@ -6,7 +6,10 @@
 - 时长：30秒、1、2、3、4、5分钟、永不，另有 **自定义…**（30–3600 秒任填）。实际设置仍由 ManagedConfiguration 的 `MCFeatureAutoLockTime` 写入并回读验证。
 - 磁贴使用 35/70/105 方形 glyph；模块列表使用 29/58/87 的 SettingsIcon，均由同一 120×120 母版缩放。
 
-## 图标（默认图 + 自定义路径）
+## 图标（方案 E · 正四边形）
+
+- 包图标与“设置 → 控制中心”模块列表统一用方案 E「浅雾灰」：白→`#CED9E8` 不透明渐变底 + `#17324F` 深蓝线稿，**四角为 90° 直角**（不预置圆角）。Sileo 与 iOS 会各自套用自己的遮罩。
+- 控制中心磁贴使用指定的半透明线稿：`art/cc-glyph-source.png`（105×105）原样进入 `CCModuleGlyph@3x.png`，@2x/@1x 为 70/35 的高质量缩放。
 
 默认图以 120×120 透明「时钟+锁」母版为唯一图源，派生 CC 磁贴与“设置 → 控制中心”模块列表的各倍率图标。安装包内会为两个位置派生各自像素尺寸的图标：
 
@@ -46,6 +49,10 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 版本
 
+- **0.1.25（RootHide `0.1.25+roothide.1`）**
+  - 图标改为方案 E「浅雾灰」直角母图，Sileo 详情页与 CC 模块列表同步。
+  - CC 磁贴改用指定半透明线稿（`CCModuleGlyph@3x.png` 字节级原图）。
+  - 显式 `-fixup_chains`，交付 rootless（`iphoneos-arm64`）与 roothide（`iphoneos-arm64e`）两个包，目标 iOS 16.0–17.3.1。
 - **0.1.17（RootHide `0.1.17+roothide.1`）**
   - 新增 `/tmp/cclight.log` 加载探针：记录镜像加载、类注册、模块初始化、contentViewController、viewDidLoad 五个节点。
 - **0.1.16（RootHide `0.1.16+roothide.1`）**

@@ -1,9 +1,9 @@
 Package: com.minis.cclighttime
 Name: 自动锁定cc模块
-Version: 0.1.24
+Version: 0.1.25
 Architecture: iphoneos-arm64
-Description: 自定义多少时间锁屏控制中心模块
-Icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-GameCard/cclighttime-rootHide-fix/CCLightTime/art/package-icon-store.png
+Description: 自定义多少时间锁屏控制中心模块（适配 iOS 16–17.3.1，无根/隐根双版本）
+Icon: https://raw.githubusercontent.com/ytj291148207-design/Ntonia-GameCard/cclighttime-rootHide-fix/CCLightTime/art/package-icon-sileo.png
 Maintainer: Ntonia
 Author: Ntonia
 Section: Control Center (Modules)
