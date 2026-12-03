@@ -12,8 +12,8 @@ fi
 bundle="$root/Library/ControlCenter/Bundles/CCLightTimeModule.bundle"
 test -x "$bundle/CCLightTimeModule"
 /usr/libexec/PlistBuddy -c 'Print :NSPrincipalClass' "$bundle/Info.plist" | grep -Fx 'STTimeoutModule'
-/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 14' "$bundle/Info.plist"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.1.21' "$bundle/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 15' "$bundle/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.1.22' "$bundle/Info.plist"
 # Copy explicit-density glyph and Settings assets; the square source image stays source-only.
 # This avoids case-insensitive Icon@3x/icon@3x alias collisions.
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -32,7 +32,7 @@ LDID="${THEOS:-$HOME/theos}/bin/ldid"
 if [ ! -x "$LDID" ]; then LDID="$(command -v ldid)"; fi
 test -n "$LDID" || { echo "ldid not found" >&2; exit 1; }
 "$LDID" -S "$bundle/CCLightTimeModule"
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.1.21+roothide.1/m' "$root/DEBIAN/control"
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.1.22+roothide.1/m' "$root/DEBIAN/control"
 mkdir -p "$(dirname "$dst")"
 dpkg-deb -Zlzma --root-owner-group -b "$root" "$dst" || dpkg-deb -Zgzip --root-owner-group -b "$root" "$dst"
 printf '%s\n' '--- Package metadata ---'

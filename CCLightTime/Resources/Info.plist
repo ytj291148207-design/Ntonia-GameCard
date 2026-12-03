@@ -43,9 +43,9 @@
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.21</string>
+    <string>0.1.22</string>
     <key>CFBundleVersion</key>
-    <string>14</string>
+    <string>15</string>
     <key>CFBundleSupportedPlatforms</key>
     <array><string>iPhoneOS</string></array>
     <key>MinimumOSVersion</key>
