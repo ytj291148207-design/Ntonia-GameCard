@@ -1,4 +1,5 @@
 name: Build DEB
+# retry: runner allocation failed for 2.3
 # bump: description layout 1.0
 # retry: runner allocation failed
 on:
