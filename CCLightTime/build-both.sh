@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build both packages from source on macOS (Apple ld64 is required for arm64e):
-#   dist/CCLightTime_0.1.25_rootless.deb   -> /var/jb/Library/ControlCenter/Bundles
-#   dist/CCLightTime_0.1.25_roothide.deb   -> /Library/ControlCenter/Bundles (inside jbroot)
+#   dist/CCLightTime_0.1.26_rootless.deb   -> /var/jb/Library/ControlCenter/Bundles
+#   dist/CCLightTime_0.1.26_roothide.deb   -> /Library/ControlCenter/Bundles (inside jbroot)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -15,11 +15,11 @@ make package FINALPACKAGE=1
 ROOTLESS="$(ls build/*.deb | head -1)"
 test -n "$ROOTLESS"
 mkdir -p dist
-cp -f "$ROOTLESS" dist/CCLightTime_0.1.25_rootless.deb
-python3 ci/verify-package.py dist/CCLightTime_0.1.25_rootless.deb rootless
+cp -f "$ROOTLESS" dist/CCLightTime_0.1.26_rootless.deb
+python3 ci/verify-package.py dist/CCLightTime_0.1.26_rootless.deb rootless
 
 chmod +x roothide-repack.sh
-./roothide-repack.sh dist/CCLightTime_0.1.25_rootless.deb dist/CCLightTime_0.1.25_roothide.deb
-python3 ci/verify-package.py dist/CCLightTime_0.1.25_roothide.deb roothide
+./roothide-repack.sh dist/CCLightTime_0.1.26_rootless.deb dist/CCLightTime_0.1.26_roothide.deb
+python3 ci/verify-package.py dist/CCLightTime_0.1.26_roothide.deb roothide
 
 shasum -a 256 dist/*.deb | tee dist/SHA256SUMS.txt

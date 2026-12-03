@@ -6,12 +6,11 @@
 - 时长：30秒、1、2、3、4、5分钟、永不，另有 **自定义…**（30–3600 秒任填）。实际设置仍由 ManagedConfiguration 的 `MCFeatureAutoLockTime` 写入并回读验证。
 - 磁贴使用 35/70/105 方形 glyph；模块列表使用 29/58/87 的 SettingsIcon，均由同一 120×120 母版缩放。
 
-## 图标（方案 E · 正四边形）
+## 图标（图一 · 正四边形）
 
-- 包图标与“设置 → 控制中心”模块列表统一用方案 E「浅雾灰」：白→`#CED9E8` 不透明渐变底 + `#17324F` 深蓝线稿，**四角为 90° 直角**（不预置圆角）。Sileo 与 iOS 会各自套用自己的遮罩。
-- 控制中心磁贴使用指定的半透明线稿：`art/cc-glyph-source.png`（105×105）原样进入 `CCModuleGlyph@3x.png`，@2x/@1x 为 70/35 的高质量缩放。
-
-默认图以 120×120 透明「时钟+锁」母版为唯一图源，派生 CC 磁贴与“设置 → 控制中心”模块列表的各倍率图标。安装包内会为两个位置派生各自像素尺寸的图标：
+- Sileo 包图标与“设置 → 控制中心”模块列表用图一：白→`#D8E2F2` 不透明渐变底 + `#1F3E62` 深蓝线稿，**四角为 90° 直角**（不预置圆角）。Sileo 与 iOS 会各自套用自己的遮罩。
+- 控制中心磁贴是同图的白色透明版，由 1024 母版 `art/cc-glyph-master.png` **直接按目标像素渲染**（105/70/35），不是截图放大；锁与外圈留出均匀空隙、分针略收，保证小尺寸不粘连。
+- 两套母版：`art/icon-master.png`（深蓝）与 `art/cc-glyph-master.png`（白）。改图只改这两张，`python3 ci/gen-icons.py` 会重新派生全部尺寸。安装包内会为两个位置派生各自像素尺寸的图标：
 
 ```
 /Library/ControlCenter/Bundles/CCLightTimeModule.bundle/icon@3x.png
@@ -49,6 +48,10 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 版本
 
+- **0.1.26（RootHide `0.1.26+roothide.1`）**
+  - 图标整套换成图一（时钟+锁，深蓝 `#1F3E62` / 浅底 `#D8E2F2`），Sileo 详情页与 CC 模块列表同步。
+  - CC 磁贴改为从 1024 母版渲染到 105/70/35，边缘更干净；锁与外圈、指针之间留出 2px 级空隙。
+  - 交付 rootless（`iphoneos-arm64`）与 roothide（`iphoneos-arm64e`）两个包，目标 iOS 16.0–17.3.1。
 - **0.1.25（RootHide `0.1.25+roothide.1`）**
   - 图标改为方案 E「浅雾灰」直角母图，Sileo 详情页与 CC 模块列表同步。
   - CC 磁贴改用指定半透明线稿（`CCModuleGlyph@3x.png` 字节级原图）。
