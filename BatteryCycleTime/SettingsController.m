@@ -1152,7 +1152,8 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
-            @"本轮放电：拔线时电量与当前电量的百分比差乘电池容量。",
+            @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
+            @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
     ];
@@ -2580,17 +2581,27 @@ static const NSInteger BCTagDot   = 9104;
                 ? [NSString stringWithFormat:@"%@（全表 %@ 行）", err, tr]
                 : err;
         } else {
-            plText = [NSString stringWithFormat:@"%@ · %@ · %@ 行",
-                      self.powerInfo[@"table"] ?: @"", self.powerInfo[@"epoch"] ?: @"",
-                      self.powerInfo[@"rows"] ?: @0];
+            NSInteger plRows = [self.powerInfo[@"rows"] integerValue];
+            plText = plRows > 0
+                ? [NSString stringWithFormat:@"已连接 · 能量记录 %ld 条", (long)plRows]
+                : @"已连接 · 暂无能量记录";
         }
     }
 
     // 与列表、总耗电用同一套口径，避免诊断数字和界面数字打架。
     double cycleMah = [self totalDischargeMah:d];
-    NSString *mahText = cycleMah > 0
-        ? [NSString stringWithFormat:@"%.0fmAh · 百分比差", cycleMah]
-        : @"暂无记录";
+    NSString *mahText = @"暂无记录";
+    if (cycleMah > 0 && cap > 100 && pct >= 0) {
+        double startPctHere = [d[@"cycleStartPercent"] doubleValue];
+        if (startPctHere > pct) {
+            mahText = [NSString stringWithFormat:@"%.0fmAh（掉电 %.0f%% × %.0fmAh）",
+                       cycleMah, startPctHere - pct, cap];
+        } else {
+            mahText = [NSString stringWithFormat:@"%.0fmAh", cycleMah];
+        }
+    } else if (cycleMah > 0) {
+        mahText = [NSString stringWithFormat:@"%.0fmAh", cycleMah];
+    }
 
     // 上次拔线时的电量。老数据里可能没有这个键，显示 — 而不是 0%。
     double startPct = [d[@"cycleStartPercent"] doubleValue];
@@ -2620,7 +2631,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-1", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
