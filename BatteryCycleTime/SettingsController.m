@@ -655,7 +655,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     _meta.font = [UIFont systemFontOfSize:12];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
-    _meta.text = @"版本 1.0-1 · 作者 Ntonia";
+    _meta.text = @"版本 2.0 · 作者 Ntonia";
     [self addSubview:_meta];
 
     return self;
@@ -1056,6 +1056,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         @{@"h": @"应用耗电怎么来的", @"b": @[
             @"优先读系统 PowerLog 里本轮的能耗记录，换算成 mAh 和占比。",
             @"PowerLog 读不到时，按应用累计 CPU 时间占全部进程 CPU 时间的比例，分摊本轮总放电量。",
+            @"应用耗电只算它自己的 CPU（及 PowerLog 记下的能耗）。亮屏时的大头是屏幕、蜂窝与 Wi-Fi 射频，这些记在进程页的「未归类」里，不落到任何应用头上。所以刷很久微信、QQ，它们本身的耗电往往也就几十 mAh，属正常。",
             @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换显示。"
         ]},
         @{@"h": @"应用列表怎么操作", @"b": @[
@@ -1601,29 +1602,34 @@ static NSInteger gProcSortMode = 1;
             return [a[@"name"] localizedCompare:b[@"name"]];
         }];
     }
-    if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
-
-    // 账目闭合：本轮总放电 − 已知进程耗电 = 屏幕 / 射频 / 内核等没有进程归属的耗电。
-    // 这一行固定排最后，让「进程之和 + 未归类 = 本轮总放电」在页面上直接对得上。
+    // 账目闭合：先用「全部进程」算未归类耗电，再做 300 行截断。这样按耗电排序时，
+    // 被截断丢掉的尾部小进程不会被错当成「未归类」，这一行在两种排序下数值一致。
     double accountedMah = 0;
     for (NSDictionary *row in list) {
         double m = [row[@"mah"] doubleValue];
         if (m >= 0) accountedMah += m;
     }
-    double unaccountedMah = totalMah - accountedMah;
-    if (totalMah > 0 && unaccountedMah > 0.5) {
-        [list addObject:@{@"key": @"unaccounted",
-                          @"name": @"屏幕 / 射频 / 系统（未归类）",
-                          @"run": @(-1),
-                          @"cpu": @(-1),
-                          @"mah": @(unaccountedMah),
-                          @"measured": @NO,
-                          @"app": @NO,
-                          @"unaccounted": @YES}];
+    double unaccountedMah = totalMah > 0 ? MAX(0.0, totalMah - accountedMah) : 0;
+
+    if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
+
+    // 「屏幕 / 射频 / 系统（未归类）」固定置顶，两种排序模式下都一眼能看到，
+    // 不用滚到底部找；它只显示 mAh，不参与时长 / 耗电的进度条基准。
+    if (totalMah > 0) {
+        [list insertObject:@{@"key": @"unaccounted",
+                             @"name": @"屏幕 / 射频 / 系统（未归类）",
+                             @"run": @(-1),
+                             @"cpu": @(-1),
+                             @"mah": @(unaccountedMah),
+                             @"measured": @NO,
+                             @"app": @NO,
+                             @"unaccounted": @YES}
+                   atIndex:0];
     }
 
     double maxRun = 0, maxMah = 0;
     for (NSDictionary *row in list) {
+        if ([row[@"unaccounted"] boolValue]) continue;
         maxRun = MAX(maxRun, [row[@"run"] doubleValue]);
         maxMah = MAX(maxMah, [row[@"mah"] doubleValue]);
     }
@@ -2531,7 +2537,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"1.0-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.0", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
