@@ -655,7 +655,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     _meta.font = [UIFont systemFontOfSize:12];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
-    _meta.text = @"版本 1.0 · 作者 Ntonia";
+    _meta.text = @"版本 1.0-1 · 作者 Ntonia";
     [self addSubview:_meta];
 
     return self;
@@ -1066,7 +1066,8 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         @{@"h": @"进程页看什么", @"b": @[
             @"「其他进程」点进去是本轮所有进程的排行，可以切「按时长 / 按耗电」。",
             @"耗电列按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量。它回答的是「谁最费 CPU」，不是精确电量。",
-            @"以 root 运行的系统守护进程，SpringBoard 无权读取 CPU，只能显示运行时长，耗电列显示「—」。"
+            @"以 root 运行的系统守护进程，SpringBoard 无权读取 CPU，只能显示运行时长，耗电列显示「—」。",
+            @"本轮放电量（比如 1927mAh）是整机总耗电；各进程耗电加起来通常比它小，缺掉的那块是屏幕、蜂窝与 Wi-Fi 射频、扬声器、内核等没有进程归属的耗电。列表最后一行「屏幕 / 射频 / 系统（未归类）」就是这一块，两者相加正好等于本轮总放电量。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
@@ -1602,6 +1603,25 @@ static NSInteger gProcSortMode = 1;
     }
     if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
 
+    // 账目闭合：本轮总放电 − 已知进程耗电 = 屏幕 / 射频 / 内核等没有进程归属的耗电。
+    // 这一行固定排最后，让「进程之和 + 未归类 = 本轮总放电」在页面上直接对得上。
+    double accountedMah = 0;
+    for (NSDictionary *row in list) {
+        double m = [row[@"mah"] doubleValue];
+        if (m >= 0) accountedMah += m;
+    }
+    double unaccountedMah = totalMah - accountedMah;
+    if (totalMah > 0 && unaccountedMah > 0.5) {
+        [list addObject:@{@"key": @"unaccounted",
+                          @"name": @"屏幕 / 射频 / 系统（未归类）",
+                          @"run": @(-1),
+                          @"cpu": @(-1),
+                          @"mah": @(unaccountedMah),
+                          @"measured": @NO,
+                          @"app": @NO,
+                          @"unaccounted": @YES}];
+    }
+
     double maxRun = 0, maxMah = 0;
     for (NSDictionary *row in list) {
         maxRun = MAX(maxRun, [row[@"run"] doubleValue]);
@@ -1812,7 +1832,7 @@ static NSInteger gProcSortMode = 1;
     if (staleSwitch) staleSwitch.hidden = YES;
     UIView *staleTitle = [cell.contentView viewWithTag:BCSortTitleTag];
     if (staleTitle) staleTitle.hidden = YES;
-    if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"]) return;
+    if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"] && ![key isEqualToString:@"unaccounted"]) return;
 
     NSDictionary *row = nil;
     for (NSDictionary *r in self.rows) {
@@ -1871,37 +1891,46 @@ static NSInteger gProcSortMode = 1;
     }
 
     name.text = row[@"name"];
-    name.textColor = [row[@"app"] boolValue] ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    name.textColor = ([row[@"app"] boolValue] || [row[@"unaccounted"] boolValue])
+        ? [UIColor labelColor] : [UIColor secondaryLabelColor];
 
     double run = [row[@"run"] doubleValue];
     double cpu = [row[@"cpu"] doubleValue];
     double mah = [row[@"mah"] doubleValue];
     BOOL measured = [row[@"measured"] boolValue];
+    BOOL unaccounted = [row[@"unaccounted"] boolValue];
     BOOL cpuOK = (cpu >= 0);
 
-    NSString *cpuText = cpuOK ? [NSString stringWithFormat:@"CPU %@", BCClock(cpu)] : @"CPU 不可读";
-    NSString *sourceText = measured ? @"实测" : @"估算";
-    if (self.mode == 1) {
-        if (mah >= 0) {
-            double share = self.totalMah > 0 ? mah / self.totalMah * 100.0 : 0;
-            sub.text = [NSString stringWithFormat:@"%@ · 占比 %.0f%% · %@", cpuText, share, sourceText];
-        } else {
-            sub.text = [NSString stringWithFormat:@"%@ · 运行 %@", cpuText, BCClock(run)];
-        }
-        if (mah >= 0) {
-            value.text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
-                                  : [NSString stringWithFormat:@"%.0fmAh", mah];
-            value.textColor = [UIColor labelColor];
-        } else {
-            value.text = @"—";
-            value.textColor = [UIColor tertiaryLabelColor];
-        }
-    } else {
-        sub.text = (mah >= 0)
-            ? [NSString stringWithFormat:@"%@ · %.0fmAh %@", cpuText, mah, sourceText]
-            : cpuText;
-        value.text = BCClock(run);
+    if (unaccounted) {
+        // 无进程归属的耗电：两种排序模式下都只显示 mAh，不参与时长排序。
+        sub.text = @"屏幕 / 射频 / 内核等无进程归属的耗电";
+        value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
         value.textColor = [UIColor labelColor];
+    } else {
+        NSString *cpuText = cpuOK ? [NSString stringWithFormat:@"CPU %@", BCClock(cpu)] : @"CPU 不可读";
+        NSString *sourceText = measured ? @"实测" : @"估算";
+        if (self.mode == 1) {
+            if (mah >= 0) {
+                double share = self.totalMah > 0 ? mah / self.totalMah * 100.0 : 0;
+                sub.text = [NSString stringWithFormat:@"%@ · 占比 %.0f%% · %@", cpuText, share, sourceText];
+            } else {
+                sub.text = [NSString stringWithFormat:@"%@ · 运行 %@", cpuText, BCClock(run)];
+            }
+            if (mah >= 0) {
+                value.text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
+                                      : [NSString stringWithFormat:@"%.0fmAh", mah];
+                value.textColor = [UIColor labelColor];
+            } else {
+                value.text = @"—";
+                value.textColor = [UIColor tertiaryLabelColor];
+            }
+        } else {
+            sub.text = (mah >= 0)
+                ? [NSString stringWithFormat:@"%@ · %.0fmAh %@", cpuText, mah, sourceText]
+                : cpuText;
+            value.text = BCClock(run);
+            value.textColor = [UIColor labelColor];
+        }
     }
     [value sizeToFit];
 
@@ -1911,12 +1940,12 @@ static NSInteger gProcSortMode = 1;
     sub.frame = CGRectMake(32, 27, MAX(60, W - 32 - vw - 40), 14);
 
     CGFloat frac = 0;
-    if (row) {
+    if (row && !unaccounted) {
         if (self.mode == 1 && mah >= 0) frac = self.maxMah > 0 ? mah / self.maxMah : 0;
         else if (self.mode == 0) frac = self.maxRun > 0 ? run / self.maxRun : 0;
     }
     CGFloat barW = MAX(0, W - 64);
-    bar.hidden = (frac <= 0.001);
+    bar.hidden = unaccounted || (frac <= 0.001);
     bar.frame = CGRectMake(32, H - 8, MAX(4, barW * MIN(1.0, frac)), 3);
     bar.backgroundColor = [row[@"app"] boolValue] ? BCOrange() : [UIColor systemGray3Color];
 }
@@ -2502,7 +2531,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"1.0", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"1.0-1", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
