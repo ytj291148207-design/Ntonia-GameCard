@@ -1061,7 +1061,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         @{@"h": @"应用列表怎么操作", @"b": @[
             @"列表第一行可在「按时间 / 按耗电」之间切换：按时间看本轮跑了多久，按耗电看本轮用了多少电。",
             @"点按任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换显示。",
-            @"点「其他进程」进入进程排行，看每个进程的时长与耗电。"
+            @"点「其他进程」进入进程排行（本轮所有进程，含应用）；这一行的耗电就是本轮全部放电量。"
         ]},
         @{@"h": @"进程页看什么", @"b": @[
             @"「其他进程」点进去是本轮所有进程的排行，可以切「按时长 / 按耗电」。",
@@ -2268,8 +2268,6 @@ static const NSInteger BCTagDot   = 9104;
     }
 
     NSMutableArray *rows = [NSMutableArray array];
-    double appPowerSum = 0;   // 只统计 PowerLog 给出的应用占比
-    double appMahSum = 0;
     for (NSDictionary *item in items) {
         NSString *bid = item[@"bid"];
         double sec = [item[@"sec"] doubleValue];
@@ -2279,7 +2277,6 @@ static const NSInteger BCTagDot   = 9104;
         NSNumber *fromLog = [power[bid] isKindOfClass:NSNumber.class] ? power[bid] : nil;
         if (fromLog) {
             pct = fromLog.doubleValue;
-            appPowerSum += MAX(0.0, pct);
         } else if (cpuTotal > 0.001) {
             // PowerLog 读不到时按累计 CPU 时间折算；cpuTotal 现在是整轮累计，不再是单次采样。
             pct = [cpus[bid] doubleValue] / cpuTotal;
@@ -2292,8 +2289,6 @@ static const NSInteger BCTagDot   = 9104;
         } else if (pct >= 0 && totalMah > 0) {
             mah = pct * totalMah;
         }
-        if (mah >= 0) appMahSum += mah;
-
         NSString *name = [names[bid] isKindOfClass:NSString.class] ? names[bid] : nil;
         [rows addObject:@{@"bid": bid,
                           @"name": name.length ? name : bid,
@@ -2331,17 +2326,15 @@ static const NSInteger BCTagDot   = 9104;
     if (otherSec > 0.5 && otherStamp > 0) {
         otherSec += MIN(12.0, MAX(0.0, now - otherStamp));
     }
+    // 「其他进程」点进去的明细页列出了本轮所有进程（含应用），
+    // 所以这一行的耗电应等于本轮全部放电量，而不是「扣除应用后的剩余」。
+    // 否则「其他进程 + 应用」会和「本轮放电」对不上。
     double otherPct = -1;
-    if (power.count > 0) {
-        otherPct = MAX(0.0, 1.0 - appPowerSum);
-    } else if (cpuTotal > 0.001) {
-        otherPct = [d[@"otherCPU"] doubleValue] / cpuTotal;
-    }
     double otherMah = -1;
-    if (totalMah > 0) {
-        otherMah = MAX(0.0, totalMah - appMahSum);
-    } else if (self.powerLogTotalMah > 0) {
-        otherMah = MAX(0.0, self.powerLogTotalMah - appMahSum);
+    double otherTotal = totalMah > 0 ? totalMah : self.powerLogTotalMah;
+    if (otherTotal > 0) {
+        otherPct = 1.0;
+        otherMah = otherTotal;
     }
     [rows addObject:@{@"bid": @"__other__",
                       @"name": @"其他进程",
