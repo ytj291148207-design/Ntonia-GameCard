@@ -20,7 +20,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-VERSIONS = {"rootless": "0.1.26", "roothide": "0.1.26+roothide.1"}
+VERSIONS = {"rootless": "0.1.27", "roothide": "0.1.27+roothide.1"}
 ARCHS = {"rootless": "iphoneos-arm64", "roothide": "iphoneos-arm64e"}
 ROOT_PARTS = {"rootless": ("var", "jb", "Library", "ControlCenter", "Bundles"),
               "roothide": ("Library", "ControlCenter", "Bundles")}
@@ -170,7 +170,7 @@ def main(deb, scheme=None):
         require(stat.S_IMODE(binary.stat().st_mode) == 0o755, "module mode must be 0755")
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
         for key, value in {"CFBundleExecutable": "CCLightTimeModule", "CFBundlePackageType": "BNDL",
-                           "CFBundleShortVersionString": "0.1.26", "CFBundleVersion": "19",
+                           "CFBundleShortVersionString": "0.1.27", "CFBundleVersion": "20",
                            "NSPrincipalClass": "STTimeoutModule"}.items():
             require(info.get(key) == value, f"Info.plist {key} mismatch")
         advertised = set(info.get("CFBundleIconFiles", []))

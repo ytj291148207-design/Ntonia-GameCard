@@ -115,4 +115,4 @@ jobs:
             --notes "图一「时钟+锁」直角图标；CC 磁贴由 1024 母版直接渲染 105/70/35。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-# build-trigger: 2026-12-04 00:18:40 UTC
+# build-trigger: 2026-12-04 04:38:19 UTC

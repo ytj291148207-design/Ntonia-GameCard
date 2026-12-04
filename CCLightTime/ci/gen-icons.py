@@ -34,8 +34,8 @@ STROKE_RATIO = 0.006          # tiny optical boost, compensates downscale thinni
 BASE_TOP, BASE_BOT = (255, 255, 255), (216, 226, 242)
 INK, EDGE = (31, 62, 98), (201, 212, 228)
 SQUARE_INK = 0.77             # package icon: ink box vs. square edge
-LIST_INK = 0.68               # Settings list clips to a circle; 0.68 fits inside
-LIST_INK_SMALL = 0.70
+LIST_INK = 0.70               # Settings list clips to a circle; 0.70 fits inside
+LIST_INK_SMALL = 0.72
 SQUARE_RADIUS = 0.0           # 正四边形：no rounded corners
 
 
@@ -113,9 +113,9 @@ def _edge_stroke(canvas):
 
 
 def square_icon(size, ratio=SQUARE_INK):
+    # No hairline border: the uploaded art has clean edges and the user asked
+    # for a shadow-free square, so the gradient base goes right to the edge.
     canvas = _base(size)
-    if size >= 48:
-        canvas = _edge_stroke(canvas)
     alpha = _graphic(_MASTER, size, size * ratio, STROKE_RATIO)
     glyph = Image.new("RGBA", (size, size), INK + (0,))
     glyph.putalpha(alpha)
@@ -146,16 +146,18 @@ LIST = (
     (RES / "Icon.png", 29), (RES / "Icon@2x.png", 58), (RES / "icon@3x.png", 120),
 )
 GLYPH = (
-    (RES / "CCModuleGlyph.png", 35, 0.90, 0.88),
-    (RES / "CCModuleGlyph@2x.png", 70, 0.938, 0.97),
-    (RES / "CCModuleGlyph@3x.png", 105, 0.952, 1.0),
+    (RES / "CCModuleGlyph.png", 35, 0.86, 0.88),
+    (RES / "CCModuleGlyph@2x.png", 70, 0.918, 0.97),
+    (RES / "CCModuleGlyph@3x.png", 105, 0.93, 1.0),
 )
 
 
 def main():
     master = Image.open(MASTER).convert("RGBA")
-    if master.width != master.height:
-        raise SystemExit("icon-master.png must be square")
+    # The trimmed master may be a few pixels off square; _graphic() scales by
+    # the long edge and centres, so only reject badly stretched artwork.
+    if abs(master.width - master.height) > max(master.size) * 0.05:
+        raise SystemExit("icon-master.png must be square (or near-square)")
     for path, size in SQUARE:
         square_icon(size).save(path, "PNG", optimize=True)
         print(f"{path.name}: {size}x{size} square")
