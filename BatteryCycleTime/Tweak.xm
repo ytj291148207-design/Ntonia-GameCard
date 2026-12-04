@@ -351,7 +351,7 @@ static void BCStartCycle(NSDate *now) {
     gMAhSource = @"percent";
     gState[@"mAhSource"] = gMAhSource;
     for (NSString *key in @[@"appUsage", @"appNames", @"appRun", @"appRunOn", @"appRunOff",
-                            @"appSeen", @"appCPU",
+                            @"appFront", @"appSeen", @"appCPU",
                             @"appRunning", @"procRun", @"procCPU", @"procUsage", @"procNames",
                             @"procCPUOK", @"appCPUOK", @"procCPUSource"]) {
         [gState removeObjectForKey:key];
@@ -487,6 +487,23 @@ static double BCCPUTimeOfPid(pid_t pid, mach_timebase_info_data_t tb,
 
 #pragma mark - 应用运行时长
 
+// 当前前台的 App 的 bundle id。SpringBoardServices 里这个 C 函数最省事，
+// 用 dlsym 取：取不到（系统改名/裁剪）就返回 nil，调用方自然退回按时长分摊。
+typedef NSString *(*BCFrontmostFn)(void);
+static NSString *BCFrontmostBundleID(void) {
+    static BCFrontmostFn fn = NULL;
+    static BOOL tried = NO;
+    if (!tried) {
+        tried = YES;
+        void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                              RTLD_LAZY);
+        if (handle) fn = (BCFrontmostFn)dlsym(handle, "SBFrontmostApplicationDisplayIdentifier");
+    }
+    if (!fn) return nil;
+    NSString *bid = fn();
+    return [bid isKindOfClass:NSString.class] ? bid : nil;
+}
+
 // 每 5 秒扫一遍进程表：
 //   - 只跳过僵尸、正在创建、被调试器停住的进程；其余「活着的」进程都算在运行；
 //   - uid 是 mobile 且路径能对到 .app 的，记到该应用的运行时长与 CPU 时间；
@@ -500,6 +517,18 @@ static void BCSampleApps(NSDate *now) {
     NSTimeInterval delta = gLastAppSample ? [now timeIntervalSinceDate:gLastAppSample] : 0;
     gLastAppSample = now;
     if (delta < 0 || delta > 60) delta = 0;      // 首次采样或停机过久，不补记
+
+    // 前台 App 亮屏计时：只统计「屏幕亮着 + 这个 App 在前台」的时间。
+    // 设置页拿它当权重，把屏幕耗电按「谁在用」摊回各个 App。
+    if (delta > 0 && gScreenOn == 1 && BCFlag(@"active")) {
+        NSString *front = BCFrontmostBundleID();
+        if (front.length && [front caseInsensitiveCompare:@"com.apple.springboard"] != NSOrderedSame) {
+            NSMutableDictionary *frontMap = BCMap(@"appFront");
+            frontMap[front] = @([frontMap[front] doubleValue] + delta);
+            gState[@"appFront"] = frontMap;
+            gDirty = YES;
+        }
+    }
 
     static mach_timebase_info_data_t tb;
     if (tb.denom == 0) mach_timebase_info(&tb);

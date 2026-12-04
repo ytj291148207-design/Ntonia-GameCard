@@ -466,7 +466,32 @@ static BOOL gPLSchemaValid = NO;
 static NSTimeInterval gPLSchemaStamp = 0;
 static NSString *gPLEnergyTable = nil, *gPLEnergyCol = nil, *gPLTimeCol = nil, *gPLNodeFK = nil;
 static NSString *gPLNodeTable = nil, *gPLNodePK = nil, *gPLNameCol = nil;
+// 能量表里按硬件拆分的列（RootNodeID：10=Display、37=基带、11=WiFi…）。
+// iOS 12 之后的 PLAccountingOperator_Aggregate_RootNodeEnergy 每行是
+// 「某个节点 × 某个硬件」的能耗，有了它才能把屏幕那部分单独拎出来。
+static NSString *gPLRootCol = nil;
+// Nodes 表里代表屏幕的硬件节点 ID（查不到就是 -1，这时不做屏幕分摊，宁可不做也不乱算）。
+static long long gPLDisplayNodeID = -1;
 static NSString *gPLSchemaError = nil;
+
+// 在节点表里找屏幕硬件节点。硬件节点名历史上叫 Display / Backlight，
+// 大小写与后缀各版本略有差异，用 LIKE 兜住。
+static long long BCFindDisplayNodeID(sqlite3 *db) {
+    if (!gPLNodeTable || !gPLNodePK || !gPLNameCol) return -1;
+    NSString *sql = [NSString stringWithFormat:
+        @"SELECT %@ FROM %@ WHERE lower(%@) LIKE '%%display%%' "
+         "OR lower(%@) LIKE '%%backlight%%' OR lower(%@) LIKE '%%screen%%' LIMIT 1",
+        BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeTable),
+        BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLNameCol),
+        BCQuotedIdentifier(gPLNameCol)];
+    sqlite3_stmt *stmt = NULL;
+    long long found = -1;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) found = sqlite3_column_int64(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    return found;
+}
 
 static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
     NSTimeInterval now = [NSDate.date timeIntervalSince1970];
@@ -477,7 +502,7 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
     gPLSchemaError = nil;
 
     NSString *bestEnergyTable = nil, *bestEnergyCol = nil, *bestTimeCol = nil, *bestNodeFK = nil;
-    NSString *bestNodeTable = nil, *bestNodePK = nil, *bestNameCol = nil;
+    NSString *bestNodeTable = nil, *bestNodePK = nil, *bestNameCol = nil, *bestRootCol = nil;
     int bestEnergyScore = -1, bestNodeScore = -1;
 
     for (NSString *t in BCAllTables(db)) {
@@ -491,6 +516,9 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
         if (energy && time) {
             NSString *nodeFK = BCColumnExact(cols, @"NodeID");
             if (!nodeFK) nodeFK = BCColumnContaining(cols, @"node", @[@"root"]);
+            // 硬件维度：RootNodeID。没有这一列（老系统）就不做屏幕拆分。
+            NSString *rootCol = BCColumnExact(cols, @"RootNodeID");
+            if (!rootCol) rootCol = BCColumnContaining(cols, @"rootnode", nil);
             int score = 0;
             if ([t isEqualToString:@"PLAccountingOperator_Aggregate_RootNodeEnergy"]) score += 200;
             if ([lower containsString:@"rootnodeenergy"]) score += 80;
@@ -503,6 +531,7 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
                 bestEnergyCol = energy;
                 bestTimeCol = time;
                 bestNodeFK = nodeFK;
+                bestRootCol = rootCol;
             }
         }
 
@@ -535,6 +564,8 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
         gPLNodeTable = bestNodeTable;
         gPLNodePK = bestNodePK;
         gPLNameCol = bestNameCol;
+        gPLRootCol = bestRootCol;
+        gPLDisplayNodeID = BCFindDisplayNodeID(db);
         gPLSchemaValid = YES;
     } else {
         gPLSchemaError = @"未找到能量表/节点表";
@@ -614,16 +645,32 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         }
     }
 
-    NSString *sql = [NSString stringWithFormat:
-        @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
-         "WHERE e.%@ >= ? GROUP BY n.%@",
-        BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLEnergyCol),
-        BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
-        BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
-        BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol)];
+    // 有 RootNodeID 且找到了屏幕硬件节点时，多查一列硬件维度，
+    // 这样除了总量，还能单独拿到「屏幕」这一项，用于后面的按使用时间分摊。
+    BOOL hasRoot = (gPLRootCol.length > 0 && gPLDisplayNodeID > 0);
+    NSString *sql = hasRoot
+        ? [NSString stringWithFormat:
+            @"SELECT n.%@, e.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
+             "WHERE e.%@ >= ? GROUP BY n.%@, e.%@",
+            BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLRootCol),
+            BCQuotedIdentifier(gPLEnergyCol),
+            BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
+            BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
+            BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol),
+            BCQuotedIdentifier(gPLRootCol)]
+        : [NSString stringWithFormat:
+            @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
+             "WHERE e.%@ >= ? GROUP BY n.%@",
+            BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLEnergyCol),
+            BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
+            BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
+            BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol)];
 
     double total = 0;
     NSInteger rows = 0;
+    double displayEnergy = 0;      // 屏幕硬件节点的总能耗
+    double appDisplayEnergy = 0;   // 其中已经被系统归到具体 App 的部分
+    double homeDisplayEnergy = 0;  // 归到 SpringBoard / backboardd 的部分（桌面、锁屏）
     NSMutableDictionary<NSString *, NSNumber *> *sums = [NSMutableDictionary dictionary];
     // 原始节点名 -> mAh。守护进程在 PowerLog 里也可能有独立节点（Daemon:xxx /
     // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
@@ -641,23 +688,33 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     for (NSNumber *ws in windows) {
         [sums removeAllObjects];
         [nodes removeAllObjects];
-        total = 0; rows = 0;
+        total = 0; rows = 0; displayEnergy = 0; appDisplayEnergy = 0; homeDisplayEnergy = 0;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
             sqlite3_bind_double(stmt, 1, ws.doubleValue);
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 rows++;
-                double energy = sqlite3_column_double(stmt, 1);
+                double energy = sqlite3_column_double(stmt, hasRoot ? 2 : 1);
                 if (energy <= 0) continue;
                 total += energy;
                 const unsigned char *text = sqlite3_column_text(stmt, 0);
-                if (!text) continue;
-                NSString *nodeName = [NSString stringWithUTF8String:(const char *)text];
+                NSString *nodeName = text ? [NSString stringWithUTF8String:(const char *)text] : nil;
                 if (nodeName.length) {
                     nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
                 }
                 NSString *bid = BCBundleFromNode(nodeName);
                 if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
+                if (hasRoot && sqlite3_column_int64(stmt, 1) == gPLDisplayNodeID) {
+                    displayEnergy += energy;
+                    if (bid.length) {
+                        appDisplayEnergy += energy;
+                    } else if (nodeName.length) {
+                        NSString *lower = nodeName.lowercaseString;
+                        if ([lower containsString:@"springboard"] || [lower containsString:@"backboard"]) {
+                            homeDisplayEnergy += energy;
+                        }
+                    }
+                }
             }
             sqlite3_finalize(stmt);
         } else {
@@ -665,6 +722,11 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         }
         if (total > 0) break;
     }
+
+    result[@"display"] = @(displayEnergy / 1000.0);
+    result[@"appDisplay"] = @(appDisplayEnergy / 1000.0);
+    result[@"homeDisplay"] = @(homeDisplayEnergy / 1000.0);
+    result[@"displayKnown"] = @(displayEnergy > 0);
 
     result[@"rows"] = @(rows);
     result[@"nodes"] = nodes;
@@ -1145,14 +1207,16 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         ]},
         @{@"h": @"进程页看什么", @"b": @[
             @"「其他进程」点进去是本轮所有进程的排行（含应用），可切「按时长 / 按耗电」。",
-            @"注意：进程页的耗电按「CPU 时间占比」估算，只算 CPU 这一块；应用页读的是苹果的耗电数据库（含屏幕、网络）。两者口径不同，别拿来直接对比。",
-            @"所以进程页里，屏幕、蜂窝、Wi-Fi、内核这些不进 CPU 的耗电，统一放在顶部「屏幕 / 射频 / 系统（未归类）」，与各进程耗电相加正好等于本轮总放电量。",
+            @"耗电优先用系统记录（标「实测」）；读不到该进程能耗的，才按 CPU 时间占比估算（标「估算」），只作参考。",
+            @"屏幕是整块屏幕的开销，本来不属于哪个进程。插件会按「你亮屏使用每个应用的时间」把屏幕那部分电摊回去：连着刷两小时抖音，这两小时的屏幕电就记在抖音头上，行尾标「含屏」。已经由系统归过的那部分不重复算。",
+            @"剩下摊不出去的（桌面、锁屏、息屏待机、射频、内核）放在顶部「屏幕 / 射频 / 系统（未归类）」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
             @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
+            @"屏幕分摊：显示「已接入」说明读到了系统记录的屏幕能耗，会按你亮屏使用各应用的时间摊回去；显示「未找到屏幕节点」说明这台机器的库结构对不上，屏幕电继续留在「未归类」，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -1536,6 +1600,10 @@ static NSString *BCClock(double value) {
 @property(nonatomic) double maxRun;
 @property(nonatomic) double maxMah;
 @property(nonatomic) double powerLogTotal;
+@property(nonatomic) double powerDisplayMah;      // 屏幕硬件节点的总能耗（换算前）
+@property(nonatomic) double powerAppDisplayMah;   // 其中系统已归到 App 的部分
+@property(nonatomic) double powerHomeDisplayMah;  // 其中算在 SpringBoard/backboardd 行里的部分
+@property(nonatomic) BOOL powerDisplayKnown;
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appMahMap;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *nodeMahMap;
@@ -1663,6 +1731,64 @@ static NSInteger gProcSortMode = 1;
                           @"app": @NO}];
     }
 
+    // 屏幕耗电分摊：PowerLog 里屏幕是独立硬件节点（Display），系统通常只把
+    // 前台 app 那部分归到 App，桌面 / 锁屏 / 息屏的屏幕电没有主人，就堆在
+    // 「未归类」里。这里按「亮屏使用时长」把还没有归属的那部分屏幕电摊回
+    // 当时在用的 App：你连着刷了两小时抖音，这两小时的屏幕电就记在抖音头上。
+    // 已经由系统归过的那部分（appDisplay）会先扣掉，不会重复计算。
+    if (self.powerDisplayKnown && self.powerDisplayMah > 0 && totalMah > 0 && list.count) {
+        // 只摊「还没进任何行」的那部分屏幕电：系统已归到 App 的、以及已经
+        // 算在 SpringBoard / backboardd 行里的，都要先扣掉，避免重复计算。
+        double rest = MAX(0.0, self.powerDisplayMah - self.powerAppDisplayMah -
+                               self.powerHomeDisplayMah) * logScale;
+        // 兜底：摊出去的不能超过「未归类」里实际剩的钱，账必须闭合。
+        double accountedPre = 0;
+        for (NSDictionary *row in list) {
+            double m = [row[@"mah"] doubleValue];
+            if (m >= 0) accountedPre += m;
+        }
+        rest = MIN(rest, MAX(0.0, totalMah - accountedPre));
+
+        NSDictionary *front = [d[@"appFront"] isKindOfClass:NSDictionary.class] ? d[@"appFront"] : @{};
+        NSDictionary *onMap = [d[@"appRunOn"] isKindOfClass:NSDictionary.class] ? d[@"appRunOn"] : @{};
+        NSMutableDictionary<NSString *, NSNumber *> *weights = [NSMutableDictionary dictionary];
+        double weightSum = 0;
+        for (NSDictionary *row in list) {
+            if (![row[@"app"] boolValue]) continue;
+            NSString *bid = [row[@"key"] hasPrefix:@"app:"] ? [row[@"key"] substringFromIndex:4] : nil;
+            if (!bid.length) continue;
+            // 优先用前台亮屏时长（真正的「在用」），没有这项数据再退回亮屏运行时长。
+            double w = [front[bid] doubleValue];
+            if (w <= 0) w = [onMap[bid] doubleValue];
+            if (w <= 0) continue;
+            weights[bid] = @(w);
+            weightSum += w;
+        }
+        if (rest > 0.5 && weightSum > 0) {
+            // 只摊「亮屏时间里确实在用 App」的那一段：桌面、锁屏上滑来滑去的时间
+            // 没有对应 App，那部分屏幕电仍然留在「未归类」。
+            double screenOnSec = [d[@"screenOnSeconds"] doubleValue];
+            if (screenOnSec > 1.0) rest *= MIN(1.0, weightSum / screenOnSec);
+        }
+        if (rest > 0.5 && weightSum > 0) {
+            NSMutableArray *adjusted = [NSMutableArray arrayWithCapacity:list.count];
+            for (NSDictionary *row in list) {
+                NSString *bid = [row[@"key"] hasPrefix:@"app:"] ? [row[@"key"] substringFromIndex:4] : nil;
+                double w = bid ? [weights[bid] doubleValue] : 0;
+                if (w > 0) {
+                    NSMutableDictionary *m = [row mutableCopy];
+                    double share = rest * w / weightSum;
+                    m[@"mah"] = @([row[@"mah"] doubleValue] + share);
+                    m[@"screen"] = @(share);
+                    [adjusted addObject:m];
+                } else {
+                    [adjusted addObject:row];
+                }
+            }
+            list = adjusted;
+        }
+    }
+
     if (self.mode == 1) {
         // 有耗电数的排前面；都没有就按 CPU，再按运行时长。
         [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -1708,11 +1834,21 @@ static NSInteger gProcSortMode = 1;
                              @"app": @NO,
                              @"unaccounted": @YES}
                    atIndex:0];
+        // 顶部「合计」：各进程 + 未归类 = 本轮放电，用户不用自己一行行加。
+        [list insertObject:@{@"key": @"total",
+                             @"name": @"合计",
+                             @"run": @(-1),
+                             @"cpu": @(-1),
+                             @"mah": @(totalMah),
+                             @"measured": @NO,
+                             @"app": @NO,
+                             @"total": @YES}
+                   atIndex:0];
     }
 
     double maxRun = 0, maxMah = 0;
     for (NSDictionary *row in list) {
-        if ([row[@"unaccounted"] boolValue]) continue;
+        if ([row[@"unaccounted"] boolValue] || [row[@"total"] boolValue]) continue;
         maxRun = MAX(maxRun, [row[@"run"] doubleValue]);
         maxMah = MAX(maxMah, [row[@"mah"] doubleValue]);
     }
@@ -1729,6 +1865,7 @@ static NSInteger gProcSortMode = 1;
     if (!q.length) return self.rows;
     NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
     for (NSDictionary *row in self.rows) {
+        if ([row[@"total"] boolValue]) continue;   // 搜索时藏掉合计行，只留匹配的进程
         NSString *name = row[@"name"];
         if ([name isKindOfClass:NSString.class] &&
             [name localizedCaseInsensitiveContainsString:q]) {
@@ -1744,7 +1881,9 @@ static NSInteger gProcSortMode = 1;
 
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程排行"];
-    [group setProperty:@"「耗电」按 CPU 时间占比估算：该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量，用来看谁最费 CPU，不是精确电量。\n"
+    [group setProperty:@"「耗电」优先用系统记录（标「实测」）；读不到进程能耗的，按 CPU 时间占比估算（标「估算」），用来看谁最费 CPU，不是精确电量。\n"
+                      @"「实测·含屏」= 这行电里已经把你亮屏使用它的那段时间的屏幕耗电摊进来了（按使用时长占比）。\n"
+                      @"顶部的「合计」= 各进程 + 未归类，正好等于本轮放电量；息屏待机的电也在「未归类」里。\n"
                       @"以 root 运行的系统守护进程，SpringBoard 读不到 CPU，只能显示运行时长，耗电列是「—」。"
                 forKey:@"footerText"];
     [items addObject:group];
@@ -1890,6 +2029,10 @@ static NSInteger gProcSortMode = 1;
             strongSelf.appMahMap = [info[@"mah"] isKindOfClass:NSDictionary.class] ? info[@"mah"] : @{};
             strongSelf.nodeMahMap = [info[@"nodes"] isKindOfClass:NSDictionary.class] ? info[@"nodes"] : @{};
             strongSelf.powerLogTotal = [info[@"totalMah"] doubleValue];
+            strongSelf.powerDisplayMah = [info[@"display"] doubleValue];
+            strongSelf.powerAppDisplayMah = [info[@"appDisplay"] doubleValue];
+            strongSelf.powerHomeDisplayMah = [info[@"homeDisplay"] doubleValue];
+            strongSelf.powerDisplayKnown = [info[@"displayKnown"] boolValue];
             strongSelf->_specifiers = nil;
             [strongSelf reloadSpecifiers];
             strongSelf.rowCount = [strongSelf displayRows].count;
@@ -2007,7 +2150,8 @@ static NSInteger gProcSortMode = 1;
     if (staleSwitch) staleSwitch.hidden = YES;
     UIView *staleTitle = [cell.contentView viewWithTag:BCSortTitleTag];
     if (staleTitle) staleTitle.hidden = YES;
-    if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"] && ![key isEqualToString:@"unaccounted"]) return;
+    if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"] &&
+        ![key isEqualToString:@"unaccounted"] && ![key isEqualToString:@"total"]) return;
 
     NSDictionary *row = nil;
     for (NSDictionary *r in self.rows) {
@@ -2066,24 +2210,38 @@ static NSInteger gProcSortMode = 1;
     }
 
     name.text = row[@"name"];
-    name.textColor = ([row[@"app"] boolValue] || [row[@"unaccounted"] boolValue])
-        ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    name.textColor = ([row[@"app"] boolValue] || [row[@"unaccounted"] boolValue] ||
+                      [row[@"total"] boolValue]) ? [UIColor labelColor] : [UIColor secondaryLabelColor];
 
     double run = [row[@"run"] doubleValue];
     double cpu = [row[@"cpu"] doubleValue];
     double mah = [row[@"mah"] doubleValue];
     BOOL measured = [row[@"measured"] boolValue];
     BOOL unaccounted = [row[@"unaccounted"] boolValue];
+    BOOL isTotal = [row[@"total"] boolValue];
     BOOL cpuOK = (cpu >= 0);
 
-    if (unaccounted) {
+    name.font = [UIFont systemFontOfSize:15 weight:isTotal ? UIFontWeightSemibold : UIFontWeightRegular];
+    value.font = [UIFont monospacedDigitSystemFontOfSize:15
+                                                  weight:isTotal ? UIFontWeightSemibold : UIFontWeightRegular];
+
+    if (isTotal) {
+        // 顶部合计：各进程 + 未归类，正好等于本轮放电量，省得自己加。
+        sub.text = @"各进程 + 未归类 = 本轮放电（含息屏待机）";
+        value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
+        value.textColor = [UIColor labelColor];
+    } else if (unaccounted) {
         // 无进程归属的耗电：两种排序模式下都只显示 mAh，不参与时长排序。
-        sub.text = @"屏幕 / 射频 / 内核等无进程归属的耗电";
+        sub.text = @"屏幕 / 射频 / 内核 / 息屏待机等无进程归属的耗电";
         value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
         value.textColor = [UIColor labelColor];
     } else {
         NSString *cpuText = cpuOK ? [NSString stringWithFormat:@"CPU %@", BCClock(cpu)] : @"CPU 不可读";
         NSString *sourceText = measured ? @"实测" : @"估算";
+        // 「含屏」= 这行 mAh 里已经按亮屏使用时长摊进了屏幕耗电。
+        if ([row[@"screen"] doubleValue] > 0.5) {
+            sourceText = [sourceText stringByAppendingString:@"·含屏"];
+        }
         if (self.mode == 1) {
             if (mah >= 0) {
                 double share = self.totalMah > 0 ? mah / self.totalMah * 100.0 : 0;
@@ -2115,12 +2273,12 @@ static NSInteger gProcSortMode = 1;
     sub.frame = CGRectMake(32, 27, MAX(60, W - 32 - vw - 40), 14);
 
     CGFloat frac = 0;
-    if (row && !unaccounted) {
+    if (row && !unaccounted && !isTotal) {
         if (self.mode == 1 && mah >= 0) frac = self.maxMah > 0 ? mah / self.maxMah : 0;
         else if (self.mode == 0) frac = self.maxRun > 0 ? run / self.maxRun : 0;
     }
     CGFloat barW = MAX(0, W - 64);
-    bar.hidden = unaccounted || (frac <= 0.001);
+    bar.hidden = unaccounted || isTotal || (frac <= 0.001);
     bar.frame = CGRectMake(32, H - 8, MAX(4, barW * MIN(1.0, frac)), 3);
     bar.backgroundColor = [row[@"app"] boolValue] ? BCOrange() : [UIColor systemGray3Color];
 }
@@ -2226,6 +2384,7 @@ static const NSInteger BCTagDot   = 9104;
                            @[@"diagProc", @"进程识别"],
                            @[@"diagBattery", @"电池容量 / 剩余"],
                            @[@"diagPowerLog", @"PowerLog"],
+                           @[@"diagScreen", @"屏幕分摊"],
                            @[@"diagMah", @"本轮放电"]]) {
         // 这台机器根本读不到 PowerLog 的话，这一行不显示，免得天天看一条错误。
         if ([row[0] isEqualToString:@"diagPowerLog"] && !BCResolvePowerLogPath()) continue;
@@ -2707,6 +2866,14 @@ static const NSInteger BCTagDot   = 9104;
     // 亮屏 / 息屏 / 合计：只显示时长，占比交给下面的短进度条。
     double total = on + off;
 
+    // 屏幕分摊状态：有没有从 PowerLog 里认出屏幕这个硬件节点。
+    NSString *screenText = @"—";
+    if (self.powerInfo) {
+        screenText = [self.powerInfo[@"displayKnown"] boolValue]
+            ? @"已接入 · 按使用时长摊给 App"
+            : @"未找到屏幕节点（不摊）";
+    }
+
     self.values = @{
         @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on], @"c": [UIColor labelColor], @"ic": BCSunYellow()},
         @"screenOffSeconds": @{@"t": @"息屏", @"v": [self clock:off], @"c": [UIColor labelColor], @"ic": BCNightBlue()},
@@ -2720,13 +2887,14 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-2", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-3", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
         @"diagProc": @{@"t": @"进程识别", @"v": procText, @"c": [UIColor secondaryLabelColor]},
         @"diagBattery": @{@"t": @"电池容量 / 剩余", @"v": batText, @"c": [UIColor secondaryLabelColor]},
         @"diagPowerLog": @{@"t": @"PowerLog", @"v": plText, @"c": [UIColor secondaryLabelColor]},
+        @"diagScreen": @{@"t": @"屏幕分摊", @"v": screenText, @"c": [UIColor secondaryLabelColor]},
         @"diagMah": @{@"t": @"本轮放电", @"v": mahText, @"c": [UIColor secondaryLabelColor]}
     };
 
@@ -2823,6 +2991,10 @@ static const NSInteger BCTagDot   = 9104;
         vc.nodeMahMap = [self.powerInfo[@"nodes"] isKindOfClass:NSDictionary.class]
                         ? self.powerInfo[@"nodes"] : @{};
         vc.powerLogTotal = self.powerLogTotalMah;
+        vc.powerDisplayMah = [self.powerInfo[@"display"] doubleValue];
+        vc.powerAppDisplayMah = [self.powerInfo[@"appDisplay"] doubleValue];
+        vc.powerHomeDisplayMah = [self.powerInfo[@"homeDisplay"] doubleValue];
+        vc.powerDisplayKnown = [self.powerInfo[@"displayKnown"] boolValue];
         [self.navigationController pushViewController:vc animated:YES];
         return;
     }
