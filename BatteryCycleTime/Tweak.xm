@@ -125,6 +125,25 @@ static dispatch_source_t gTimer = NULL;
 static int gDisplayCheckToken = 0;
 static int gDisplayDispatchToken = 0;
 
+#pragma mark - 充电记录（独立于本轮的电池循环）
+
+// 记录只在本文件里写，设置页只读，互不干扰。
+static NSString * const BCChargeFile       = @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.plist";
+static const NSTimeInterval BCChargeInterval = 3.0;    // 充电采样周期（用户选定 3 秒）
+static const NSUInteger BCChargePointLimit   = 260;    // 单次落盘最多 260 个点，覆盖全程且曲线够平滑
+
+static NSMutableDictionary *gCharge = nil;   // { history: [record], live: {record} }
+static dispatch_source_t gChargeTimer = NULL;
+static BOOL gCRPlugged = NO;                 // 上一次确认的「是否插着电」
+static BOOL gCRKnown = NO;
+static int gCRPending = 0;                   // 连续几次读数与 gCRPlugged 不同（3 秒 ×2 防抖）
+static NSTimeInterval gLastChargeWrite = 0;
+static NSDate *gLastChargeTick = nil;
+
+// BatteryCharge.m 是纯 ObjC/C 编译单元，这里必须按 C 符号链接，
+// 否则 ObjC++ 会把名字 mangle 成 _Z19BCReadChargeBatteryv，链接找不到。
+extern "C" NSDictionary *BCReadChargeBattery(void);
+
 #pragma mark - 状态读写
 
 static BOOL BCFlag(NSString *key) {
@@ -804,6 +823,332 @@ static void BCSample(void) {
     BCSaveState(NO);
 }
 
+#pragma mark - 充电记录实现
+
+// IOKit 读不到时的兜底：只有电量，没有温度。
+static NSDictionary *BCChargeFallbackSnapshot(void) {
+    UIDeviceBatteryState st = BCBatteryState();
+    if (st == UIDeviceBatteryStateUnknown) return nil;
+    NSInteger p = BCBatteryPercent();
+    return @{@"percent": @(p),
+             @"currentMah": @(-1), @"maxMah": @(-1),
+             @"voltageMv": @(-1), @"amperageMa": @(-1), @"tempC": @(-1),
+             @"charging": @(st == UIDeviceBatteryStateCharging),
+             @"external": @(st == UIDeviceBatteryStateCharging || st == UIDeviceBatteryStateFull),
+             @"full": @(st == UIDeviceBatteryStateFull)};
+}
+
+static NSMutableArray *BCChargeHistory(void) {
+    id h = gCharge[@"history"];
+    if (![h isKindOfClass:[NSMutableArray class]]) {
+        h = [NSMutableArray array];
+        gCharge[@"history"] = h;
+    }
+    return h;
+}
+
+static NSMutableDictionary *BCChargeLive(void) {
+    id live = gCharge[@"live"];
+    return [live isKindOfClass:[NSMutableDictionary class]] ? live : nil;
+}
+
+// 等间隔抽稀：3 秒一个原始点，1 小时就是 1200 个；落盘只留 260 个，
+// 曲线仍然平滑，100 条历史加起来也只有几百 KB。
+static NSArray *BCChargeThin(NSArray *points, NSUInteger limit) {
+    if (![points isKindOfClass:[NSArray class]] || points.count == 0) return @[];
+    if (points.count <= limit) return points;
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:limit];
+    double step = (double)(points.count - 1) / (double)(limit - 1);
+    for (NSUInteger i = 0; i < limit; i++) {
+        NSUInteger idx = (NSUInteger)llround((double)i * step);
+        if (idx >= points.count) idx = points.count - 1;
+        [out addObject:points[idx]];
+    }
+    return out;
+}
+
+static void BCChargeLoad(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:BCChargeFile];
+    NSMutableDictionary *root = [NSMutableDictionary dictionary];
+    NSArray *history = d[@"history"];
+    root[@"history"] = [history isKindOfClass:[NSArray class]] ? [history mutableCopy]
+                                                               : [NSMutableArray array];
+    NSDictionary *live = d[@"live"];
+    if ([live isKindOfClass:[NSDictionary class]] && live.count) {
+        NSMutableDictionary *m = [live mutableCopy];
+        NSArray *pts = m[@"points"];
+        m[@"points"] = [pts isKindOfClass:[NSArray class]] ? [pts mutableCopy]
+                                                           : [NSMutableArray array];
+        root[@"live"] = m;
+    }
+    gCharge = root;
+}
+
+// live 每 6 秒写一次：设置页每次打开都能看到最新几秒的曲线，
+// 又不至于每 3 秒重写整份文件。结束时 force 写。
+static void BCChargeSave(BOOL force) {
+    if (!gCharge) return;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (!force && now - gLastChargeWrite < 6.0) return;
+
+    NSMutableDictionary *root = [NSMutableDictionary dictionary];
+    root[@"history"] = BCChargeHistory();
+    NSMutableDictionary *live = BCChargeLive();
+    if (live) {
+        NSMutableDictionary *copy = [live mutableCopy];
+        copy[@"points"] = BCChargeThin(live[@"points"], BCChargePointLimit);
+        root[@"live"] = copy;
+    }
+
+    [[NSFileManager defaultManager] createDirectoryAtPath:[BCChargeFile stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:root
+                                                              format:NSPropertyListBinaryFormat_v1_0
+                                                             options:0
+                                                               error:NULL];
+    if (data) {
+        [data writeToFile:BCChargeFile options:NSDataWritingAtomic error:NULL];
+        [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0644}
+                                         ofItemAtPath:BCChargeFile
+                                                error:NULL];
+    }
+    gLastChargeWrite = now;
+}
+
+static void BCChargeFinish(NSDate *now, NSDictionary *bat, BOOL aborted);
+
+static void BCChargeBegin(NSDate *now, NSDictionary *bat) {
+    if (BCChargeLive()) BCChargeFinish(now, bat, YES);   // 上一次没走完，先收尾
+    if (!gCharge) BCChargeLoad();
+
+    double p = [bat[@"percent"] doubleValue];
+    if (p < 0) p = BCBatteryPercent();
+    if (p < 0) p = 0;
+    double cur = [bat[@"currentMah"] doubleValue];
+    double temp = [bat[@"tempC"] doubleValue];
+    BOOL hasTemp = (temp > -20 && temp < 120);
+    double t = hasTemp ? temp : -1;
+
+    NSMutableDictionary *live = [NSMutableDictionary dictionary];
+    live[@"start"] = now;
+    live[@"startPercent"] = @(p);
+    live[@"startMah"] = @(cur);
+    live[@"startTemp"] = @(t);
+    live[@"endTemp"] = @(t);
+    live[@"minTemp"] = @(t);
+    live[@"maxTemp"] = @(t);
+    live[@"mah"] = @0;
+    live[@"wh"] = @0;
+    live[@"peakW"] = @0;
+    live[@"peakWT"] = @0;
+    live[@"lastPercent"] = @(p);
+    live[@"lastMah"] = @(cur);
+    live[@"lastTemp"] = @(t);
+    live[@"lastW"] = @0;
+    live[@"lastAmp"] = @(-1);
+    NSMutableArray *pts = [NSMutableArray array];
+    [pts addObject:@{@"t": @0, @"p": @(p), @"temp": @(t), @"w": @0}];
+    live[@"points"] = pts;
+    gCharge[@"live"] = live;
+    gLastChargeTick = now;
+    gLastChargeWrite = 0;
+    BCChargeSave(YES);
+}
+
+// 采样一个点。充入 mAh 优先用「原始容量差」（最准），读不到再按电流积分。
+static void BCChargeSample(NSDate *now, NSDictionary *bat) {
+    NSMutableDictionary *live = BCChargeLive();
+    if (!live) return;
+    NSDate *start = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : now;
+    double elapsed = MAX(0, [now timeIntervalSinceDate:start]);
+    double dt = gLastChargeTick ? [now timeIntervalSinceDate:gLastChargeTick] : BCChargeInterval;
+    if (dt <= 0 || dt > 60) dt = BCChargeInterval;   // 进程被挂起过，不硬补
+    gLastChargeTick = now;
+
+    double p = [bat[@"percent"] doubleValue];
+    if (p < 0) p = BCBatteryPercent();
+    if (p < 0) p = [live[@"lastPercent"] doubleValue];   // 这一帧读不到就沿用上一帧，别把曲线打到 0
+    double cur = [bat[@"currentMah"] doubleValue];
+    double volt = [bat[@"voltageMv"] doubleValue];
+    double amp = [bat[@"amperageMa"] doubleValue];
+    double temp = [bat[@"tempC"] doubleValue];
+    BOOL hasTemp = (temp > -20 && temp < 120);
+    BOOL hasCurrent = (volt > 1000 && amp > 0);
+
+    double mah = [live[@"mah"] doubleValue];
+    double startMah = [live[@"startMah"] doubleValue];
+    BOOL reachedFull = [live[@"fullAt"] isKindOfClass:[NSDate class]];
+    if (cur > 0 && startMah > 0) {
+        mah = MAX(mah, cur - startMah);
+    } else if (!reachedFull && hasCurrent) {
+        mah += amp * dt / 3600.0;
+    }
+
+    double wh = [live[@"wh"] doubleValue];
+    if (!reachedFull && hasCurrent) wh += (volt / 1000.0) * (amp / 1000.0) * dt / 3600.0;
+    double w = hasCurrent ? volt * amp / 1000000.0 : 0;
+
+    if (w > [live[@"peakW"] doubleValue]) {
+        live[@"peakW"] = @(w);
+        live[@"peakWT"] = @(elapsed);
+    }
+    if (hasTemp) {
+        if (temp > [live[@"maxTemp"] doubleValue] || [live[@"maxTemp"] doubleValue] < -100)
+            live[@"maxTemp"] = @(temp);
+        if (temp < [live[@"minTemp"] doubleValue] || [live[@"minTemp"] doubleValue] < -100)
+            live[@"minTemp"] = @(temp);
+        live[@"endTemp"] = @(temp);
+    }
+
+    // 100% 以后停表：后面的涓流不计入「用时」和曲线，避免插一晚上显示 8 小时。
+    if (p >= 99.5 && ![live[@"fullAt"] isKindOfClass:[NSDate class]]) {
+        live[@"fullAt"] = now;
+    }
+
+    if (![live[@"fullAt"] isKindOfClass:[NSDate class]]) {
+        NSMutableArray *pts = live[@"points"];
+        if (![pts isKindOfClass:[NSMutableArray class]]) pts = [NSMutableArray array];
+        [pts addObject:@{@"t": @(elapsed),
+                         @"p": @(MAX(0, p)),
+                         @"temp": @(hasTemp ? temp : -1),
+                         @"w": @(w)}];
+        // 单次充电超过 5 小时只保留最近 6000 点（约 5 小时），内存不无限涨
+        if (pts.count > 6000) [pts removeObjectsInRange:NSMakeRange(0, pts.count - 6000)];
+        live[@"points"] = pts;
+    }
+
+    live[@"mah"] = @(MAX(0, mah));
+    live[@"wh"] = @(MAX(0, wh));
+    live[@"lastPercent"] = @(MAX(0, p));
+    live[@"lastMah"] = @(cur);
+    live[@"lastTemp"] = @(hasTemp ? temp : -1);
+    live[@"lastW"] = @(w);
+    live[@"lastAmp"] = @(amp);
+}
+
+static void BCChargeFinish(NSDate *now, NSDictionary *bat, BOOL aborted) {
+    NSMutableDictionary *live = BCChargeLive();
+    if (!live) return;
+    if (!gCharge) BCChargeLoad();
+
+    NSDate *start = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : now;
+    NSArray *pts = live[@"points"];
+    double lastT = 0;
+    if ([pts.lastObject isKindOfClass:[NSDictionary class]]) {
+        lastT = [pts.lastObject[@"t"] doubleValue];
+    }
+    NSDate *end = nil;
+    if ([live[@"fullAt"] isKindOfClass:[NSDate class]]) {
+        end = live[@"fullAt"];
+    } else {
+        end = [start dateByAddingTimeInterval:MAX(0, lastT)];
+        // 刚拔线：最后一点就在几秒前，用 now 更准；进程死过很久：尾点停在几天前，
+        // 这时保留尾点时间，避免把停机时长算进充电用时。
+        if ([now timeIntervalSinceDate:end] <= 60) end = now;
+    }
+    double seconds = MAX(0, [end timeIntervalSinceDate:start]);
+
+    double p = [bat[@"percent"] doubleValue];
+    if (p < 0) p = BCBatteryPercent();
+    if (p < 0) p = [live[@"lastPercent"] doubleValue];
+    double cur = [bat[@"currentMah"] doubleValue];
+    double cap = [bat[@"maxMah"] doubleValue];
+    double startMah = [live[@"startMah"] doubleValue];
+
+    double mah = [live[@"mah"] doubleValue];
+    if (cur > 0 && startMah > 0) mah = MAX(mah, cur - startMah);
+    if (mah < 1 && cap > 100) {
+        double sp = [live[@"startPercent"] doubleValue];
+        if (p > sp) mah = (p - sp) / 100.0 * cap;
+    }
+    double wh = [live[@"wh"] doubleValue];
+    if (wh < 0.01 && mah > 0) wh = mah / 1000.0 * 3.85;   // 无电流时按标称电压折算
+
+    NSMutableDictionary *rec = [NSMutableDictionary dictionary];
+    rec[@"start"] = start;
+    rec[@"end"] = end;
+    rec[@"startPercent"] = live[@"startPercent"] ?: @(MAX(0, p));
+    rec[@"endPercent"] = @(MAX(0, p));
+    rec[@"mah"] = @(MAX(0, mah));
+    rec[@"wh"] = @(MAX(0, wh));
+    rec[@"seconds"] = @(seconds);
+    rec[@"avgW"] = seconds > 1 ? @(wh / (seconds / 3600.0)) : @0;
+    rec[@"peakW"] = live[@"peakW"] ?: @0;
+    rec[@"peakWT"] = live[@"peakWT"] ?: @0;
+    rec[@"maxTemp"] = live[@"maxTemp"] ?: @(-1);
+    rec[@"minTemp"] = live[@"minTemp"] ?: @(-1);
+    rec[@"startTemp"] = live[@"startTemp"] ?: @(-1);
+    rec[@"endTemp"] = live[@"endTemp"] ?: @(-1);
+    rec[@"points"] = BCChargeThin(pts, BCChargePointLimit);
+    rec[@"aborted"] = @(aborted);
+
+    NSMutableArray *history = BCChargeHistory();
+    [history insertObject:rec atIndex:0];
+    if (history.count > 100) {
+        [history removeObjectsInRange:NSMakeRange(100, history.count - 100)];
+    }
+    [gCharge removeObjectForKey:@"live"];
+    BCChargeSave(YES);
+}
+
+// 每 3 秒跑一次。插拔各确认两次（6 秒）才动作，避免读数抖一下断成两段。
+static void BCChargePollWithBattery(NSDictionary *bat) {
+    if (!gReady) return;
+    if (!gCharge) BCChargeLoad();
+    if (!bat) bat = BCChargeFallbackSnapshot();
+    if (!bat) return;
+    if ([bat[@"percent"] doubleValue] < 0) {
+        NSInteger p = BCBatteryPercent();
+        if (p >= 0) {
+            NSMutableDictionary *m = [bat mutableCopy];
+            m[@"percent"] = @(p);
+            bat = m;
+        }
+    }
+
+    BOOL plugged = [bat[@"external"] boolValue] || [bat[@"charging"] boolValue];
+    NSDate *now = [NSDate date];
+
+    if (!gCRKnown) {
+        gCRKnown = YES;
+        gCRPlugged = plugged;
+        if (plugged) {
+            if (!BCChargeLive()) BCChargeBegin(now, bat);
+        } else if (BCChargeLive()) {
+            BCChargeFinish(now, bat, YES);   // 上次没走完的会话，现在收尾
+        }
+    } else if (plugged != gCRPlugged) {
+        gCRPending++;
+        if (gCRPending >= 2) {
+            gCRPending = 0;
+            gCRPlugged = plugged;
+            if (plugged) BCChargeBegin(now, bat);
+            else BCChargeFinish(now, bat, NO);
+        }
+    } else {
+        gCRPending = 0;
+    }
+
+    if (BCChargeLive()) {
+        BCChargeSample(now, bat);
+        BCChargeSave(NO);
+    }
+}
+
+// IOKit 的 IOServiceGetMatchingService 会遍历注册表，不放在 SpringBoard 主线程做；
+// 后台串行队列读完，再回主线程更新状态和落盘。
+static void BCChargePoll(void) {
+    static dispatch_queue_t queue = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.ytj.batterycycletime.charge", DISPATCH_QUEUE_SERIAL);
+    });
+    dispatch_async(queue, ^{
+        NSDictionary *bat = BCReadChargeBattery();
+        dispatch_async(dispatch_get_main_queue(), ^{ BCChargePollWithBattery(bat); });
+    });
+}
+
 #pragma mark - 事件源
 
 static void BCOnScreenNote(CFNotificationCenterRef center, void *observer, CFStringRef name,
@@ -879,6 +1224,18 @@ static void BCStartTracker(void) {
     dispatch_source_set_event_handler(timer, ^{ BCSample(); });
     gTimer = timer;
     dispatch_resume(gTimer);
+
+    // 充电记录：单独的 3 秒定时器，只读电池属性，开销比 BCSample 小得多。
+    BCChargeLoad();
+    dispatch_source_t chargeTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                           dispatch_get_main_queue());
+    dispatch_source_set_timer(chargeTimer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)NSEC_PER_SEC),
+                              (uint64_t)(BCChargeInterval * NSEC_PER_SEC),
+                              NSEC_PER_SEC);
+    dispatch_source_set_event_handler(chargeTimer, ^{ BCChargePoll(); });
+    gChargeTimer = chargeTimer;
+    dispatch_resume(gChargeTimer);
 
     gLastSampleDate = [NSDate date];
     gLastAppSample = nil;          // 首次采样只建立 CPU 基线，不补记时间

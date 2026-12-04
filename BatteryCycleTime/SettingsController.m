@@ -1193,6 +1193,13 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不做估算。",
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
+        @{@"h": @"充电记录", @"b": @[
+            @"插上充电器后自动开始记录，每 3 秒采一个点（电量、温度、功率），拔线后保存，最多保留 100 条。",
+            @"曲线里橙色实线是电量，红色虚线是电池温度，两者各用各的比例尺；红点标的是这次充电的最高温。",
+            @"「充入」优先用电池原始容量差计算（最准）；读不到容量时按电流积分或百分比差兜底。",
+            @"「平均」= 充电量 ÷ 用时。手机在充电时会边充边耗，实际进入电池的能量会比充电器输出略低，属正常。",
+            @"充到 100% 后停表，之后插着的涓流时间不计入；只统计「插电 → 拔电」的完整过程，中途重启也不会丢（每 6 秒落一次盘）。"
+        ]},
         @{@"h": @"应用耗电怎么来的", @"b": @[
             @"每个应用的耗电百分比，和苹果「设置-电池」里看到的是同一份数据，都来自系统自带的耗电数据库。",
             @"这份数据把屏幕、CPU、网络等耗电都记到「当时正在用的那个应用」头上。所以微信刷得久，屏幕那部分耗电也算微信的，和苹果显示的口径一致，不是只算 CPU。",
@@ -1581,6 +1588,871 @@ static NSString *BCClock(double value) {
         CGFloat onW = (fracOn > 0) ? MAX(4, barWidth * fracOn) : 0;
         self.barFill.frame = CGRectMake(74, H - 12, onW, 3);
     }
+}
+
+@end
+
+#pragma mark - 充电记录：数据与格式化
+
+static NSString * const BCChargeStorePath = @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.plist";
+
+static NSDictionary *BCChargeStore(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:BCChargeStorePath];
+    return [d isKindOfClass:NSDictionary.class] ? d : @{};
+}
+static NSArray<NSDictionary *> *BCChargeHistoryOf(NSDictionary *store) {
+    NSArray *h = store[@"history"];
+    return [h isKindOfClass:NSArray.class] ? h : @[];
+}
+static NSDictionary *BCChargeLiveOf(NSDictionary *store) {
+    NSDictionary *l = store[@"live"];
+    return [l isKindOfClass:NSDictionary.class] ? l : nil;
+}
+
+static NSDateFormatter *BCChargeDateFormatter(void) {
+    static NSDateFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        f.dateFormat = @"M月d日 HH:mm";
+    });
+    return f;
+}
+static NSDateFormatter *BCChargeClockFormatter(void) {
+    static NSDateFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        f.dateFormat = @"HH:mm";
+    });
+    return f;
+}
+
+static NSString *BCChargeGrouped(double value) {
+    static NSNumberFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSNumberFormatter new];
+        f.numberStyle = NSNumberFormatterDecimalStyle;
+        f.maximumFractionDigits = 0;
+        f.minimumFractionDigits = 0;
+        f.usesGroupingSeparator = YES;
+    });
+    return [f stringFromNumber:@(MAX(0.0, value))] ?: @"0";
+}
+
+static NSString *BCChargeDuration(double seconds) {
+    NSInteger s = MAX(0, (NSInteger)lround(seconds));
+    if (s < 60) return [NSString stringWithFormat:@"%lds", (long)s];
+    NSInteger m = s / 60, h = m / 60;
+    if (h > 0) return [NSString stringWithFormat:@"%ldh%02ldm", (long)h, (long)(m % 60)];
+    return [NSString stringWithFormat:@"%ldm", (long)m];
+}
+
+static BOOL BCChargeTempOK(double t) { return (t > -20.0 && t < 120.0); }
+static NSString *BCChargeTempText(double t) {
+    return BCChargeTempOK(t) ? [NSString stringWithFormat:@"%.1f°C", t] : @"—";
+}
+
+// 一条记录实际用了多久：有 seconds 用 seconds，没有就用起止时间算。
+static double BCChargeSeconds(NSDictionary *rec, BOOL live) {
+    NSDate *start = [rec[@"start"] isKindOfClass:NSDate.class] ? rec[@"start"] : nil;
+    if (live) return start ? MAX(0, [NSDate.date timeIntervalSinceDate:start]) : 0;
+    double sec = [rec[@"seconds"] doubleValue];
+    if (sec > 0) return sec;
+    NSDate *end = [rec[@"end"] isKindOfClass:NSDate.class] ? rec[@"end"] : nil;
+    if (start && end) return MAX(0, [end timeIntervalSinceDate:start]);
+    return 0;
+}
+
+static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc]
+        initWithString:value ?: @"—"
+            attributes:@{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightSemibold],
+                         NSForegroundColorAttributeName: [UIColor labelColor]}];
+    if (unit.length) {
+        [s appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[@" " stringByAppendingString:unit]
+                attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:10 weight:UIFontWeightRegular],
+                             NSForegroundColorAttributeName: [UIColor secondaryLabelColor]}]];
+    }
+    return s;
+}
+
+#pragma mark - 充电曲线
+
+// 电量实线 + 温度虚线，温度和电量各用各的比例尺（温度压在下半区，
+// 不然两条线会互相穿来穿去）。点按时间均匀排布，3 秒一个原始点。
+@interface BCChargeChartView : UIView
+@property(nonatomic,strong) NSArray<NSDictionary *> *points;
+@property(nonatomic,strong) NSDate *startDate;
+@property(nonatomic) double duration;
+@end
+
+@implementation BCChargeChartView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        self.contentMode = UIViewContentModeRedraw;
+    }
+    return self;
+}
+
+- (void)setPoints:(NSArray<NSDictionary *> *)points {
+    _points = points;
+    [self setNeedsDisplay];
+}
+- (void)setStartDate:(NSDate *)startDate {
+    _startDate = startDate;
+    [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGFloat W = CGRectGetWidth(rect), H = CGRectGetHeight(rect);
+    if (W < 40 || H < 50) return;
+
+    CGFloat top = 8, bottom = H - 18;
+    CGFloat plotH = MAX(10, bottom - top);
+    NSArray *pts = self.points;
+
+    if (pts.count < 2) {
+        UIBezierPath *dash = [UIBezierPath bezierPath];
+        [dash moveToPoint:CGPointMake(0, top + plotH * 0.65)];
+        [dash addLineToPoint:CGPointMake(W, top + plotH * 0.65)];
+        dash.lineWidth = 1.2;
+        CGFloat pattern[2] = {3, 3};
+        [dash setLineDash:pattern count:2 phase:0];
+        [[UIColor tertiaryLabelColor] setStroke];
+        [dash stroke];
+        return;
+    }
+
+    double minP = 1000, maxP = -1000, minT = 1000, maxT = -1000;
+    double tEnd = 0;
+    for (NSDictionary *pt in pts) {
+        double p = [pt[@"p"] doubleValue];
+        if (p >= 0 && p <= 105) {
+            minP = MIN(minP, p); maxP = MAX(maxP, p);
+        }
+        double t = [pt[@"temp"] doubleValue];
+        if (BCChargeTempOK(t)) {
+            minT = MIN(minT, t); maxT = MAX(maxT, t);
+        }
+        tEnd = MAX(tEnd, [pt[@"t"] doubleValue]);
+    }
+    if (maxP < 0) { minP = 0; maxP = 100; }
+    if (tEnd <= 0) tEnd = MAX(1, (double)(pts.count - 1));
+
+    // 电量比例尺：上下各留一点，至少覆盖 8 个百分点，小段充电不会被拉成锯齿
+    double pSpan = MAX(0.0, maxP - minP);
+    double pPad = MAX(1.6, pSpan * 0.16);
+    double pLo = MAX(0, minP - pPad), pHi = MIN(100, maxP + pPad);
+    if (pHi - pLo < 8) {
+        double mid = (pHi + pLo) / 2.0;
+        pLo = MAX(0, mid - 4); pHi = MIN(100, mid + 4);
+        if (pHi - pLo < 8) { pLo = 0; pHi = 8; }
+    }
+    if (pHi <= pLo) pHi = pLo + 1;
+
+    BOOL hasTemp = (maxT > -100);
+    double tLo = 0, tHi = 1;
+    if (hasTemp) {
+        double span = MAX(0.8, maxT - minT);
+        tLo = minT - span * 0.18;
+        tHi = maxT + span * 0.18;
+        if (tHi - tLo < 2.0) { double mid = (tHi + tLo) / 2.0; tLo = mid - 1; tHi = mid + 1; }
+    }
+
+    // x：按时间比例
+    #define BC_X(t) (CGFloat)((t) / tEnd * W)
+    #define BC_Y_P(p) (CGFloat)(bottom - ((p) - pLo) / (pHi - pLo) * plotH)
+    #define BC_Y_T(t) (CGFloat)(bottom - ((t) - tLo) / (tHi - tLo) * plotH * 0.58)
+
+    // 电量：折线 + 渐变填充
+    UIBezierPath *line = [UIBezierPath bezierPath];
+    BOOL started = NO;
+    for (NSDictionary *pt in pts) {
+        double p = [pt[@"p"] doubleValue];
+        if (p < 0) continue;
+        CGPoint point = CGPointMake(BC_X([pt[@"t"] doubleValue]), BC_Y_P(p));
+        if (!started) { [line moveToPoint:point]; started = YES; }
+        else [line addLineToPoint:point];
+    }
+
+    if (started) {
+        UIBezierPath *area = [line copy];
+        [area addLineToPoint:CGPointMake(W, bottom)];
+        [area addLineToPoint:CGPointMake(0, bottom)];
+        [area closePath];
+
+        CGContextSaveGState(ctx);
+        [area addClip];
+        UIColor *c0 = [BCOrange() colorWithAlphaComponent:0.30];
+        UIColor *c1 = [BCOrange() colorWithAlphaComponent:0.0];
+        CGGradientRef gradient = CGGradientCreateWithColors(NULL,
+            (__bridge CFArrayRef)@[(id)c0.CGColor, (id)c1.CGColor], NULL);
+        if (gradient) {
+            CGContextDrawLinearGradient(ctx, gradient,
+                                        CGPointMake(0, top), CGPointMake(0, bottom), 0);
+            CGGradientRelease(gradient);
+        }
+        CGContextRestoreGState(ctx);
+
+        line.lineWidth = 2.2;
+        line.lineJoinStyle = kCGLineJoinRound;
+        line.lineCapStyle = kCGLineCapRound;
+        [BCOrange() setStroke];
+        [line stroke];
+    }
+
+    // 温度：红色虚线，压在下半区
+    if (hasTemp) {
+        UIBezierPath *temp = [UIBezierPath bezierPath];
+        BOOL tempOpen = NO;
+        for (NSDictionary *pt in pts) {
+            double t = [pt[@"temp"] doubleValue];
+            if (!BCChargeTempOK(t)) { tempOpen = NO; continue; }
+            CGPoint point = CGPointMake(BC_X([pt[@"t"] doubleValue]), BC_Y_T(t));
+            if (!tempOpen) { [temp moveToPoint:point]; tempOpen = YES; }
+            else [temp addLineToPoint:point];
+        }
+        temp.lineWidth = 1.5;
+        CGFloat pattern[2] = {3.0, 2.4};
+        [temp setLineDash:pattern count:2 phase:0];
+        [[UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:0.85] setStroke];
+        [temp stroke];
+    }
+
+    // 峰值温度标注
+    if (hasTemp) {
+        double peakT = -1000, peakAt = 0;
+        for (NSDictionary *pt in pts) {
+            double t = [pt[@"temp"] doubleValue];
+            if (BCChargeTempOK(t) && t > peakT) { peakT = t; peakAt = [pt[@"t"] doubleValue]; }
+        }
+        if (peakT > -100) {
+            CGPoint cp = CGPointMake(BC_X(peakAt), BC_Y_T(peakT));
+            UIBezierPath *dot = [UIBezierPath bezierPathWithArcCenter:cp radius:3.2
+                                                              startAngle:0 endAngle:M_PI * 2
+                                                            clockwise:YES];
+            [[UIColor systemBackgroundColor] setFill];
+            [dot fill];
+            [[UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:1.0] setStroke];
+            dot.lineWidth = 1.7;
+            [dot stroke];
+
+            NSString *text = [NSString stringWithFormat:@"%.1f°C", peakT];
+            NSDictionary *attrs = @{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightMedium],
+                                    NSForegroundColorAttributeName: [UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:1.0]};
+            CGSize size = [text sizeWithAttributes:attrs];
+            CGFloat tx = cp.x + 6;
+            if (tx + size.width > W) tx = cp.x - 6 - size.width;
+            CGFloat ty = cp.y - size.height - 3;
+            if (ty < 0) ty = cp.y + 4;
+            [text drawAtPoint:CGPointMake(MAX(0, tx), ty) withAttributes:attrs];
+        }
+    }
+
+    // 时间轴
+    if (self.startDate) {
+        NSDictionary *attrs = @{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightRegular],
+                                NSForegroundColorAttributeName: [UIColor tertiaryLabelColor]};
+        NSString *left = [BCChargeClockFormatter() stringFromDate:self.startDate];
+        NSString *mid = [BCChargeClockFormatter() stringFromDate:
+                         [self.startDate dateByAddingTimeInterval:tEnd / 2.0]];
+        NSString *right = [BCChargeClockFormatter() stringFromDate:
+                           [self.startDate dateByAddingTimeInterval:tEnd]];
+        [left drawAtPoint:CGPointMake(0, bottom + 5) withAttributes:attrs];
+        CGSize ms = [mid sizeWithAttributes:attrs];
+        if (W > ms.width + 30) [mid drawAtPoint:CGPointMake((W - ms.width) / 2.0, bottom + 5) withAttributes:attrs];
+        CGSize rs = [right sizeWithAttributes:attrs];
+        if (W > rs.width + 30) [right drawAtPoint:CGPointMake(W - rs.width, bottom + 5) withAttributes:attrs];
+    }
+
+    #undef BC_X
+    #undef BC_Y_P
+    #undef BC_Y_T
+}
+
+@end
+
+#pragma mark - 充电卡片（曲线 + 图例）
+
+@interface BCChargeCardView : UIView
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UILabel *rangeLabel;
+@property(nonatomic,strong) BCChargeChartView *chart;
+@property(nonatomic,strong) UIView *legendRow;
+@property(nonatomic,strong) UILabel *legendPower;
+@property(nonatomic,strong) UILabel *legendTemp;
+- (void)applyRecord:(NSDictionary *)rec live:(BOOL)live;
+@end
+
+@implementation BCChargeCardView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.layer.cornerRadius = 10;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+
+    _titleLabel = [UILabel new];
+    _titleLabel.font = [UIFont systemFontOfSize:11];
+    _titleLabel.textColor = [UIColor secondaryLabelColor];
+    [self addSubview:_titleLabel];
+
+    _rangeLabel = [UILabel new];
+    _rangeLabel.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    _rangeLabel.textColor = [UIColor labelColor];
+    [self addSubview:_rangeLabel];
+
+    _chart = [BCChargeChartView new];
+    [self addSubview:_chart];
+
+    _legendRow = [UIView new];
+    [self addSubview:_legendRow];
+
+    _legendPower = [UILabel new];
+    _legendPower.font = [UIFont systemFontOfSize:10];
+    _legendPower.textColor = [UIColor secondaryLabelColor];
+    _legendPower.text = @"● 电量";
+    _legendPower.textColor = BCOrange();
+    [_legendRow addSubview:_legendPower];
+
+    _legendTemp = [UILabel new];
+    _legendTemp.font = [UIFont systemFontOfSize:10];
+    _legendTemp.text = @"● 温度";
+    _legendTemp.textColor = [UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:1.0];
+    [_legendRow addSubview:_legendTemp];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    CGFloat pad = 14;
+    self.titleLabel.frame = CGRectMake(pad, 12, W - pad * 2, 14);
+    self.rangeLabel.frame = CGRectMake(pad, 28, W - pad * 2, 20);
+    self.chart.frame = CGRectMake(pad, 52, MAX(40, W - pad * 2), MAX(60, H - 52 - 30));
+    self.legendRow.frame = CGRectMake(pad, H - 26, W - pad * 2, 14);
+    [self.legendPower sizeToFit];
+    self.legendPower.frame = CGRectMake(0, 1, self.legendPower.bounds.size.width, 12);
+    [self.legendTemp sizeToFit];
+    self.legendTemp.frame = CGRectMake(CGRectGetMaxX(self.legendPower.frame) + 14, 1,
+                                       self.legendTemp.bounds.size.width, 12);
+}
+
+- (void)applyRecord:(NSDictionary *)rec live:(BOOL)live {
+    if (!rec) {
+        self.titleLabel.text = @"最近一次充电";
+        self.rangeLabel.text = @"还没有充电记录";
+        self.chart.points = @[];
+        self.chart.startDate = nil;
+        self.legendRow.hidden = YES;
+        return;
+    }
+
+    NSDate *start = [rec[@"start"] isKindOfClass:NSDate.class] ? rec[@"start"] : nil;
+    NSDate *end = [rec[@"end"] isKindOfClass:NSDate.class] ? rec[@"end"] : nil;
+    double sp = [rec[@"startPercent"] doubleValue];
+    // 充电中的记录还没有 endPercent，用最新的 lastPercent，否则会显示成「42% → 0%」。
+    double ep = live ? [rec[@"lastPercent"] doubleValue] : [rec[@"endPercent"] doubleValue];
+
+    if (live) {
+        self.titleLabel.text = start
+            ? [NSString stringWithFormat:@"充电中 · %@ 开始", [BCChargeClockFormatter() stringFromDate:start]]
+            : @"充电中";
+    } else if (start) {
+        NSString *endText = nil;
+        if (end) {
+            BOOL sameDay = [[NSCalendar currentCalendar] isDate:end inSameDayAsDate:start];
+            endText = sameDay ? [BCChargeClockFormatter() stringFromDate:end]
+                              : [BCChargeDateFormatter() stringFromDate:end];
+        }
+        self.titleLabel.text = endText
+            ? [NSString stringWithFormat:@"%@ – %@", [BCChargeDateFormatter() stringFromDate:start], endText]
+            : [BCChargeDateFormatter() stringFromDate:start];
+    } else {
+        self.titleLabel.text = @"最近一次充电";
+    }
+    self.rangeLabel.text = [NSString stringWithFormat:@"%.0f%%  →  %.0f%%", MAX(0, sp), MAX(0, ep)];
+
+    self.chart.points = rec[@"points"];
+    self.chart.startDate = start;
+
+    double maxTemp = [rec[@"maxTemp"] doubleValue];
+    self.legendRow.hidden = NO;
+    self.legendTemp.hidden = !BCChargeTempOK(maxTemp);
+    [self setNeedsLayout];
+}
+
+@end
+
+#pragma mark - 充电四格指标
+
+@interface BCChargeMetricsView : UIView
+@property(nonatomic,strong) NSArray<UILabel *> *titles;
+@property(nonatomic,strong) NSArray<UILabel *> *values;
+- (void)applyRecord:(NSDictionary *)rec live:(BOOL)live;
+@end
+
+@implementation BCChargeMetricsView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.layer.cornerRadius = 10;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+
+    NSMutableArray *ts = [NSMutableArray array], *vs = [NSMutableArray array];
+    for (NSString *name in @[@"充入", @"用时", @"平均", @"最高温"]) {
+        UILabel *t = [UILabel new];
+        t.text = name;
+        t.font = [UIFont systemFontOfSize:10];
+        t.textColor = [UIColor secondaryLabelColor];
+        t.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:t];
+        [ts addObject:t];
+
+        UILabel *v = [UILabel new];
+        v.text = @"—";
+        v.textAlignment = NSTextAlignmentCenter;
+        v.adjustsFontSizeToFitWidth = YES;
+        v.minimumScaleFactor = 0.7;
+        [self addSubview:v];
+        [vs addObject:v];
+    }
+    _titles = ts;
+    _values = vs;
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width;
+    CGFloat colW = W / 4.0;
+    for (NSInteger i = 0; i < 4; i++) {
+        self.titles[i].frame = CGRectMake(colW * i, 12, colW, 13);
+        self.values[i].frame = CGRectMake(colW * i + 2, 28, colW - 4, 22);
+    }
+}
+
+- (void)applyRecord:(NSDictionary *)rec live:(BOOL)live {
+    if (!rec) {
+        for (UILabel *v in self.values) v.attributedText = BCMetricText(@"—", @"");
+        return;
+    }
+    double sec = BCChargeSeconds(rec, live);
+    double mah = [rec[@"mah"] doubleValue];
+    double wh = [rec[@"wh"] doubleValue];
+    double avgW = [rec[@"avgW"] doubleValue];
+    if (avgW <= 0 && wh > 0 && sec > 1) avgW = wh / (sec / 3600.0);
+    double maxTemp = [rec[@"maxTemp"] doubleValue];
+
+    self.values[0].attributedText = BCMetricText(BCChargeGrouped(mah), @"mAh");
+    self.values[1].attributedText = BCMetricText(BCChargeDuration(sec), @"");
+    self.values[2].attributedText = BCMetricText(avgW > 0 ? [NSString stringWithFormat:@"%.1f", avgW] : @"—", @"W");
+    self.values[3].attributedText = BCMetricText(BCChargeTempOK(maxTemp) ? [NSString stringWithFormat:@"%.1f", maxTemp] : @"—", @"°C");
+}
+
+@end
+
+#pragma mark - 充电历史行
+
+@interface BCChargeCell : PSTableCell
+@property(nonatomic,strong) UILabel *dateLabel;
+@property(nonatomic,strong) UILabel *rangeLabel;
+@property(nonatomic,strong) UILabel *mahLabel;
+@property(nonatomic,strong) UILabel *metaLabel;
+@property(nonatomic,copy) void (^tapHandler)(void);
+- (void)applyRecord:(NSDictionary *)rec;
+@end
+
+@implementation BCChargeCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+               reuseIdentifier:(NSString *)reuseIdentifier
+                     specifier:(PSSpecifier *)specifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier];
+    if (!self) return nil;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    if ([self respondsToSelector:@selector(textLabel)]) self.textLabel.hidden = YES;
+    if ([self respondsToSelector:@selector(detailTextLabel)]) self.detailTextLabel.hidden = YES;
+
+    _dateLabel = [UILabel new];
+    _dateLabel.font = [UIFont systemFontOfSize:15];
+    _dateLabel.textColor = [UIColor labelColor];
+    [self.contentView addSubview:_dateLabel];
+
+    _rangeLabel = [UILabel new];
+    _rangeLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _rangeLabel.textColor = [UIColor secondaryLabelColor];
+    [self.contentView addSubview:_rangeLabel];
+
+    _mahLabel = [UILabel new];
+    _mahLabel.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    _mahLabel.textColor = [UIColor labelColor];
+    _mahLabel.textAlignment = NSTextAlignmentRight;
+    [self.contentView addSubview:_mahLabel];
+
+    _metaLabel = [UILabel new];
+    _metaLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _metaLabel.textColor = [UIColor secondaryLabelColor];
+    _metaLabel.textAlignment = NSTextAlignmentRight;
+    [self.contentView addSubview:_metaLabel];
+
+    UITapGestureRecognizer *tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bcHandleTap)];
+    [self.contentView addGestureRecognizer:tap];
+    return self;
+}
+
+- (void)bcHandleTap {
+    UIColor *original = self.backgroundColor;
+    self.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.10];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ weakSelf.backgroundColor = original; });
+    if (self.tapHandler) self.tapHandler();
+}
+
+- (void)applyRecord:(NSDictionary *)rec {
+    NSDate *start = [rec[@"start"] isKindOfClass:NSDate.class] ? rec[@"start"] : nil;
+    self.dateLabel.text = start ? [BCChargeDateFormatter() stringFromDate:start] : @"充电记录";
+    double sp = [rec[@"startPercent"] doubleValue];
+    double ep = [rec[@"endPercent"] doubleValue];
+    self.rangeLabel.text = [NSString stringWithFormat:@"%.0f%% → %.0f%%", MAX(0, sp), MAX(0, ep)];
+
+    self.mahLabel.text = [NSString stringWithFormat:@"%@ mAh", BCChargeGrouped([rec[@"mah"] doubleValue])];
+    double sec = BCChargeSeconds(rec, NO);
+    double maxTemp = [rec[@"maxTemp"] doubleValue];
+    NSString *meta = BCChargeDuration(sec);
+    if (BCChargeTempOK(maxTemp)) meta = [NSString stringWithFormat:@"%@ · %.1f°C", meta, maxTemp];
+    self.metaLabel.text = meta;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width, H = self.contentView.bounds.size.height;
+    CGFloat right = W - 22;
+    self.mahLabel.frame = CGRectMake(W / 2.0 - 20, 12, W / 2.0 + 20 - 22, 18);
+    self.metaLabel.frame = CGRectMake(W / 2.0 - 20, 33, W / 2.0 + 20 - 22, 14);
+    self.dateLabel.frame = CGRectMake(16, 12, W / 2.0 - 30, 18);
+    self.rangeLabel.frame = CGRectMake(16, 33, W / 2.0 - 30, 14);
+    (void)right;
+    (void)H;
+}
+
+@end
+
+#pragma mark - 充电详情页
+
+// 点历史记录进来：同一张曲线 + 四格 + 详细参数。
+@interface BCChargeDetailController : UIViewController
+@property(nonatomic,strong) NSDictionary *record;
+@end
+
+@implementation BCChargeDetailController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"充电详情";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.alwaysBounceVertical = YES;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll];
+
+    BCChargeCardView *card = [[BCChargeCardView alloc] initWithFrame:CGRectZero];
+    [card applyRecord:self.record live:NO];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:card];
+
+    BCChargeMetricsView *metrics = [[BCChargeMetricsView alloc] initWithFrame:CGRectZero];
+    [metrics applyRecord:self.record live:NO];
+    metrics.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:metrics];
+
+    UIView *info = [UIView new];
+    info.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    info.layer.cornerRadius = 10;
+    info.layer.cornerCurve = kCACornerCurveContinuous;
+    info.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:info];
+
+    NSMutableArray<NSArray *> *rows = [NSMutableArray array];
+    double wh = [self.record[@"wh"] doubleValue];
+    double peakW = [self.record[@"peakW"] doubleValue];
+    double peakWT = [self.record[@"peakWT"] doubleValue];
+    NSDate *start = [self.record[@"start"] isKindOfClass:NSDate.class] ? self.record[@"start"] : nil;
+    if (wh > 0) [rows addObject:@[@"充电量", [NSString stringWithFormat:@"%.1f Wh", wh]]];
+    if (peakW > 0) {
+        NSString *when = @"";
+        if (start && peakWT > 0) {
+            when = [NSString stringWithFormat:@" · %@",
+                    [BCChargeClockFormatter() stringFromDate:[start dateByAddingTimeInterval:peakWT]]];
+        }
+        [rows addObject:@[@"峰值功率", [NSString stringWithFormat:@"%.1f W%@", peakW, when]]];
+    }
+    NSString *tempLine = @"—";
+    double st = [self.record[@"startTemp"] doubleValue];
+    double et = [self.record[@"endTemp"] doubleValue];
+    if (BCChargeTempOK(st) || BCChargeTempOK(et)) {
+        tempLine = [NSString stringWithFormat:@"%@ → %@", BCChargeTempText(st), BCChargeTempText(et)];
+    }
+    [rows addObject:@[@"电池温度", tempLine]];
+    NSArray *pts = self.record[@"points"];
+    [rows addObject:@[@"采样间隔", [NSString stringWithFormat:@"3 秒（曲线 %lu 点）", (unsigned long)pts.count]]];
+    [rows addObject:@[@"记录状态", [self.record[@"aborted"] boolValue] ? @"中途结束" : @"插电 → 拔电 完整记录"]];
+
+    CGFloat y = 0;
+    for (NSArray *row in rows) {
+        UILabel *key = [UILabel new];
+        key.text = row[0];
+        key.font = [UIFont systemFontOfSize:13];
+        key.textColor = [UIColor secondaryLabelColor];
+        key.frame = CGRectMake(14, y, 120, 20);
+        [info addSubview:key];
+
+        UILabel *val = [UILabel new];
+        val.text = row[1];
+        val.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
+        val.textColor = [UIColor labelColor];
+        val.textAlignment = NSTextAlignmentRight;
+        val.frame = CGRectMake(120, y, MAX(60, [UIScreen mainScreen].bounds.size.width - 32 - 14 - 120 - 14), 20);
+        [info addSubview:val];
+
+        y += 32;
+        if (row != rows.lastObject) {
+            UIView *line = [[UIView alloc] initWithFrame:CGRectMake(14, y - 6, [UIScreen mainScreen].bounds.size.width - 32 - 28, 0.5)];
+            line.backgroundColor = [UIColor separatorColor];
+            [info addSubview:line];
+        }
+    }
+
+    CGFloat pad = 16;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+
+        [card.topAnchor constraintEqualToAnchor:scroll.topAnchor constant:12],
+        [card.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:pad],
+        [card.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-pad],
+        [card.heightAnchor constraintEqualToConstant:236],
+
+        [metrics.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:10],
+        [metrics.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:pad],
+        [metrics.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-pad],
+        [metrics.heightAnchor constraintEqualToConstant:66],
+
+        [info.topAnchor constraintEqualToAnchor:metrics.bottomAnchor constant:10],
+        [info.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:pad],
+        [info.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-pad],
+        [info.heightAnchor constraintEqualToConstant:rows.count * 32 + 8],
+        [info.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:-24]
+    ]];
+}
+
+@end
+
+#pragma mark - 充电记录页
+
+@interface BCChargeController : PSListController
+@property(nonatomic,strong) UIView *headerContainer;
+@property(nonatomic,strong) BCChargeCardView *card;
+@property(nonatomic,strong) BCChargeMetricsView *metrics;
+@property(nonatomic,strong) NSArray<NSDictionary *> *history;
+@property(nonatomic,strong) NSDictionary *live;
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic) NSUInteger lastHistoryCount;
+@end
+
+@implementation BCChargeController
+
+- (CGRect)bcGroupFrame {
+    if ([self.table numberOfSections] > 0 && [self.table numberOfRowsInSection:0] > 0) {
+        CGRect rect = [self.table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+        if (rect.size.width > 120) return rect;
+    }
+    CGFloat width = self.table.bounds.size.width;
+    CGFloat inset = self.table.layoutMargins.left;
+    if (inset <= 0) inset = 16;
+    return CGRectMake(inset, 0, MAX(0, width - inset * 2), 0);
+}
+
+- (void)loadStore {
+    NSDictionary *store = BCChargeStore();
+    self.history = BCChargeHistoryOf(store);
+    self.live = BCChargeLiveOf(store);
+}
+
+- (NSArray *)specifiers {
+    if (_specifiers) return _specifiers;
+    [self loadStore];
+
+    NSMutableArray *items = [NSMutableArray array];
+    PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"历史记录"];
+    [group setProperty:@"只记录「插电 → 拔电」的完整过程，最多保留 100 条。点任意一条看当次的完整曲线。"
+               forKey:@"footerText"];
+    [items addObject:group];
+
+    if (!self.history.count) {
+        PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有充电记录"
+                                                            target:self set:NULL get:NULL
+                                                            detail:Nil cell:PSStaticTextCell edit:Nil];
+        [empty setProperty:@84 forKey:@"height"];
+        [items addObject:empty];
+    } else {
+        for (NSUInteger i = 0; i < self.history.count; i++) {
+            PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:@""
+                                                               target:self set:NULL get:NULL
+                                                               detail:Nil cell:PSStaticTextCell edit:Nil];
+            [spec setProperty:[NSString stringWithFormat:@"charge:%lu", (unsigned long)i]
+                       forKey:@"BatteryCycleKey"];
+            [spec setProperty:@66 forKey:@"height"];
+            [items addObject:spec];
+        }
+    }
+    _specifiers = [items copy];
+    return _specifiers;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"充电记录";
+    [self buildHeader];
+}
+
+- (void)buildHeader {
+    CGFloat width = self.table.bounds.size.width;
+    if (width <= 0) width = [UIScreen mainScreen].bounds.size.width;
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 338)];
+    container.backgroundColor = [UIColor clearColor];
+
+    self.card = [[BCChargeCardView alloc] initWithFrame:CGRectZero];
+    self.metrics = [[BCChargeMetricsView alloc] initWithFrame:CGRectZero];
+    [container addSubview:self.card];
+    [container addSubview:self.metrics];
+    self.headerContainer = container;
+    self.table.tableHeaderView = container;
+    [self applyDataToHeader];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self loadStore];
+    _specifiers = nil;
+    [self reloadSpecifiers];
+    self.lastHistoryCount = self.history.count;
+    [self applyDataToHeader];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self.timer invalidate];
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:3.0 target:self
+                                                selector:@selector(tick) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [self.timer invalidate];
+    self.timer = nil;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIView *container = self.headerContainer;
+    CGFloat width = self.table.bounds.size.width;
+    if (!container || width <= 0) return;
+
+    CGRect group = [self bcGroupFrame];
+    CGFloat inset = group.origin.x > 0 ? group.origin.x : 16;
+    CGFloat cardW = MAX(200, width - inset * 2);
+
+    BOOL changed = fabs(container.frame.size.width - width) > 0.5;
+    container.frame = CGRectMake(0, 0, width, 338);
+    self.card.frame = CGRectMake(inset, 12, cardW, 236);
+    self.metrics.frame = CGRectMake(inset, 12 + 236 + 10, cardW, 66);
+    // reloadSpecifiers 有时会把 tableHeaderView 摘掉，这里每次都确认挂回去。
+    if (changed || self.table.tableHeaderView != container) {
+        self.table.tableHeaderView = container;
+    }
+}
+
+- (void)applyDataToHeader {
+    NSDictionary *rec = self.live ?: (self.history.count ? self.history.firstObject : nil);
+    BOOL live = (self.live != nil);
+    [self.card applyRecord:rec live:live];
+    [self.metrics applyRecord:rec live:live];
+}
+
+- (void)tick {
+    NSDictionary *store = BCChargeStore();
+    NSArray *history = BCChargeHistoryOf(store);
+    NSDictionary *live = BCChargeLiveOf(store);
+    BOOL countChanged = (history.count != self.lastHistoryCount);
+    BOOL liveChanged = ((live != nil) != (self.live != nil));
+    self.history = history;
+    self.live = live;
+    [self applyDataToHeader];
+    if (countChanged || liveChanged || history.count != self.lastHistoryCount) {
+        self.lastHistoryCount = history.count;
+        _specifiers = nil;
+        [self reloadSpecifiers];
+    }
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSNumber *height = [spec propertyForKey:@"height"];
+    if ([height isKindOfClass:NSNumber.class] && height.doubleValue > 0) return height.doubleValue;
+    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSString *key = [spec propertyForKey:@"BatteryCycleKey"];
+    if ([key hasPrefix:@"charge:"]) {
+        static NSString *identifier = @"BCChargeRow";
+        BCChargeCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+        if (!cell) {
+            cell = [[BCChargeCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                       reuseIdentifier:identifier
+                                             specifier:spec];
+        }
+        NSUInteger idx = (NSUInteger)[key substringFromIndex:7].integerValue;
+        if (idx < self.history.count) {
+            NSDictionary *rec = self.history[idx];
+            [cell applyRecord:rec];
+            __weak typeof(self) weakSelf = self;
+            cell.tapHandler = ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || idx >= strongSelf.history.count) return;
+                BCChargeDetailController *vc = [BCChargeDetailController new];
+                vc.record = strongSelf.history[idx];
+                [strongSelf.navigationController pushViewController:vc animated:YES];
+            };
+        }
+        return cell;
+    }
+    return [super tableView:tableView cellForRowAtIndexPath:indexPath];
 }
 
 @end
@@ -2320,6 +3192,17 @@ static const NSInteger BCTagDot   = 9104;
 
     // 亮屏 / 息屏 / 合计三行已经挪到顶部统计卡里（tableHeaderView），
     // 这里不再作为 specifier 重复出现。
+    // 充电记录是独立页，入口放最上面，新功能不用往下翻。
+    [items addObject:[PSSpecifier groupSpecifierWithName:@"充电"]];
+    PSSpecifier *charge = [PSSpecifier preferenceSpecifierNamed:@"充电记录"
+                                                         target:self
+                                                            set:NULL
+                                                            get:NULL
+                                                         detail:[BCChargeController class]
+                                                           cell:PSLinkCell
+                                                           edit:Nil];
+    [items addObject:charge];
+
     [self buildAppRows];
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
     [items addObject:appGroup];
