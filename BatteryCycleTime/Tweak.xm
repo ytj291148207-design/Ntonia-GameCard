@@ -1003,6 +1003,7 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat) {
     // 100% 以后停表：后面的涓流不计入「用时」和曲线，避免插一晚上显示 8 小时。
     if (p >= 99.5 && ![live[@"fullAt"] isKindOfClass:[NSDate class]]) {
         live[@"fullAt"] = now;
+        BCChargeSave(YES);   // 立刻落一次，进程被杀也不会把停表时间丢掉
     }
 
     if (![live[@"fullAt"] isKindOfClass:[NSDate class]]) {
@@ -1131,7 +1132,9 @@ static void BCChargePollWithBattery(NSDictionary *bat) {
 
     if (BCChargeLive()) {
         BCChargeSample(now, bat);
-        BCChargeSave(NO);
+        // 已充满就不再频繁落盘，等拔线时一次性收尾。
+        NSMutableDictionary *live = BCChargeLive();
+        if (live && ![live[@"fullAt"] isKindOfClass:[NSDate class]]) BCChargeSave(NO);
     }
 }
 
