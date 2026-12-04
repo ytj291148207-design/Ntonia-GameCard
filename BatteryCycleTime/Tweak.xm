@@ -487,21 +487,52 @@ static double BCCPUTimeOfPid(pid_t pid, mach_timebase_info_data_t tb,
 
 #pragma mark - 应用运行时长
 
-// 当前前台的 App 的 bundle id。SpringBoardServices 里这个 C 函数最省事，
-// 用 dlsym 取：取不到（系统改名/裁剪）就返回 nil，调用方自然退回按时长分摊。
-typedef NSString *(*BCFrontmostFn)(void);
+// 当前前台的 App 的 bundle id。
+//
+// 注意：不要用 dlsym 调 SBFrontmostApplicationDisplayIdentifier()。
+// 这个符号在 iOS 15/16 上需要 mach_port_t 参数，按无参调用会把寄存器里的
+// 垃圾值当成 mach port，返回野指针（实测 0x10000003），ARC 一 retain 就是
+// EXC_BAD_ACCESS，SpringBoard 直接进安全模式。
+//
+// 改成读 SpringBoard 自己的 SBApplicationController.applications，
+// 找 isFrontmost 为真的那个。任何一步拿不到就返回 nil，调用方会退回
+// 「亮屏运行时长」当权重，功能降级但绝不会崩。
 static NSString *BCFrontmostBundleID(void) {
-    static BCFrontmostFn fn = NULL;
-    static BOOL tried = NO;
-    if (!tried) {
-        tried = YES;
-        void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
-                              RTLD_LAZY);
-        if (handle) fn = (BCFrontmostFn)dlsym(handle, "SBFrontmostApplicationDisplayIdentifier");
+    static Class appClass = Nil;
+    static Class controllerClass = Nil;
+    static int supported = -1;      // -1 没探测过；0 不可用；1 可用
+    if (supported == 0) return nil;
+    if (supported < 0) {
+        supported = 0;
+        appClass = NSClassFromString(@"SBApplication");
+        controllerClass = NSClassFromString(@"SBApplicationController");
+        if (!appClass || !controllerClass) return nil;
+        if (![controllerClass respondsToSelector:@selector(sharedInstance)]) return nil;
+        if (![appClass instancesRespondToSelector:@selector(isFrontmost)]) return nil;
+        if (![appClass instancesRespondToSelector:@selector(bundleIdentifier)]) return nil;
+        supported = 1;
     }
-    if (!fn) return nil;
-    NSString *bid = fn();
-    return [bid isKindOfClass:NSString.class] ? bid : nil;
+
+    @try {
+        id controller = [controllerClass performSelector:@selector(sharedInstance)];
+        if (!controller) return nil;
+        id apps = [controller performSelector:@selector(applications)];
+        NSArray *list = nil;
+        if ([apps isKindOfClass:NSDictionary.class]) list = [(NSDictionary *)apps allValues];
+        else if ([apps isKindOfClass:NSSet.class]) list = [(NSSet *)apps allObjects];
+        else if ([apps isKindOfClass:NSArray.class]) list = apps;
+        for (id app in list) {
+            if (![app isKindOfClass:appClass]) continue;
+            NSNumber *front = [app valueForKey:@"isFrontmost"];
+            if (![front isKindOfClass:NSNumber.class] || !front.boolValue) continue;
+            NSString *bid = [app valueForKey:@"bundleIdentifier"];
+            if ([bid isKindOfClass:NSString.class] && bid.length) return bid;
+        }
+    } @catch (NSException *e) {
+        // 系统改过类结构就安静降级，不要在 SpringBoard 里抛出去。
+        return nil;
+    }
+    return nil;
 }
 
 // 每 5 秒扫一遍进程表：

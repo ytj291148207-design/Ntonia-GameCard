@@ -1,10 +1,15 @@
-# 电池周期（2.1-4）
+# 电池周期（2.1-5）
 
 > 拔掉充电器之后，手机到底亮屏了多久、息屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 2.1-5 更新
+
+- **修复 iOS 16 上装完就进安全模式**：旧代码用 dlsym 无参调用 `SBFrontmostApplicationDisplayIdentifier`，该符号在 iOS 16 需要 `mach_port_t` 参数，无参调用会返回野指针，ARC retain 时直接让 SpringBoard 崩溃。现在改读 SpringBoard 自己的 `SBApplicationController` 找前台应用，任何一步拿不到就自动降级为「亮屏运行时长」权重，不再碰这个不安全的 C 函数。
+- 崩溃特征：SpringBoard 日志里 `EXC_BAD_ACCESS at 0x0000000010000003`，栈顶 `objc_retain`，中间两层属于 `BatteryCycleTime.dylib`。
 
 ## 2.1-4 更新
 
