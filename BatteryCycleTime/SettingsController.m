@@ -1527,7 +1527,7 @@ static NSString *BCClock(double value) {
 // 数据由 SpringBoard 侧用 proc_listpids + proc_pid_rusage 采集（cocoatop 用的也是这套）。
 // 0.4.6 起加「按耗电」：耗电 = 该进程 CPU 时间 ÷ 全部进程 CPU 时间 × 本轮放电量，
 // 能直接看出谁最费 CPU。以 root 运行的守护进程读不到 CPU，只显示运行时长。
-@interface BCProcessController : PSListController
+@interface BCProcessController : PSListController <UISearchBarDelegate>
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,strong) NSArray<NSDictionary *> *rows;
 @property(nonatomic) NSUInteger rowCount;
@@ -1539,6 +1539,9 @@ static NSString *BCClock(double value) {
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appMahMap;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *nodeMahMap;
+// 搜索：导航栏放大镜展开搜索框，按进程名过滤
+@property(nonatomic,strong) UISearchBar *searchBar;
+@property(nonatomic,copy) NSString *searchText;
 @end
 
 static const NSInteger BCTagProcName  = 9301;
@@ -1718,6 +1721,23 @@ static NSInteger gProcSortMode = 1;
     self.rows = list;
 }
 
+// 搜索过滤：关键字为空显示全部；否则只保留进程名包含关键字的行。
+// 只过滤展示，不改 self.rows，耗电/时长数据仍按全量算。
+- (NSArray<NSDictionary *> *)displayRows {
+    NSString *q = [self.searchText stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!q.length) return self.rows;
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    for (NSDictionary *row in self.rows) {
+        NSString *name = row[@"name"];
+        if ([name isKindOfClass:NSString.class] &&
+            [name localizedCaseInsensitiveContainsString:q]) {
+            [out addObject:row];
+        }
+    }
+    return out;
+}
+
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     [self loadRows];
@@ -1736,14 +1756,16 @@ static NSInteger gProcSortMode = 1;
     [sortSpec setProperty:@48 forKey:@"height"];
     [items addObject:sortSpec];
 
-    if (!self.rows.count) {
-        PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:@"还没有进程记录"
+    NSArray<NSDictionary *> *shown = [self displayRows];
+    if (!shown.count) {
+        BOOL searching = self.searchText.length > 0;
+        PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:(searching ? @"没有匹配的进程" : @"还没有进程记录")
                                                             target:self set:NULL get:NULL
                                                             detail:Nil cell:PSStaticTextCell edit:Nil];
         [empty setProperty:@84 forKey:@"height"];
         [items addObject:empty];
     } else {
-        for (NSDictionary *row in self.rows) {
+        for (NSDictionary *row in shown) {
             PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[@"name"]
                                                                target:self set:NULL get:NULL
                                                                detail:Nil cell:PSStaticTextCell edit:Nil];
@@ -1760,8 +1782,73 @@ static NSInteger gProcSortMode = 1;
     [super viewDidLoad];
     self.title = @"进程排行";
     self.mode = gProcSortMode;
+    // 导航栏右侧放大镜：展开/收起搜索框，按进程名过滤列表。
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemSearch
+                             target:self
+                             action:@selector(bcToggleSearch)];
     // 主页面没来得及读 PowerLog 时，进来自己补一次，保证「耗电」列不是空的。
     if (!self.appMahMap.count && !self.nodeMahMap.count) [self bcLoadPowerUsage];
+}
+
+#pragma mark 搜索
+
+- (void)bcEndSearch {
+    [self.searchBar resignFirstResponder];
+    self.table.tableHeaderView = nil;
+    self.searchText = nil;
+    self.searchBar.text = @"";
+    _specifiers = nil;
+    [self reloadSpecifiers];
+    self.rowCount = [self displayRows].count;
+}
+
+- (void)bcToggleSearch {
+    // 已经展开：再点一次收起并清空关键字。
+    if (self.searchBar && self.table.tableHeaderView == self.searchBar) {
+        [self bcEndSearch];
+        return;
+    }
+    if (!self.searchBar) {
+        UISearchBar *bar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.table.bounds.size.width, 48)];
+        bar.delegate = self;
+        bar.placeholder = @"搜索进程名";
+        bar.searchBarStyle = UISearchBarStyleDefault;
+        bar.showsCancelButton = YES;
+        bar.autocorrectionType = UITextAutocorrectionTypeNo;
+        bar.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        self.searchBar = bar;
+    }
+    self.searchBar.frame = CGRectMake(0, 0, self.table.bounds.size.width, 48);
+    self.table.tableHeaderView = self.searchBar;
+    [self.searchBar becomeFirstResponder];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    self.searchText = searchText;
+    _specifiers = nil;
+    [self reloadSpecifiers];
+    self.rowCount = [self displayRows].count;
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+    [self bcEndSearch];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 旋转 / 换尺寸时让搜索框跟表格同宽，否则会停在旧宽度。
+    if (self.searchBar && self.table.tableHeaderView == self.searchBar) {
+        CGFloat w = self.table.bounds.size.width;
+        if (w > 0 && fabs(self.searchBar.frame.size.width - w) > 0.5) {
+            self.searchBar.frame = CGRectMake(0, 0, w, 48);
+            self.table.tableHeaderView = self.searchBar;
+        }
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1771,6 +1858,7 @@ static NSInteger gProcSortMode = 1;
         _specifiers = nil;
         [self reloadSpecifiers];
     }
+    self.rowCount = [self displayRows].count;
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1804,15 +1892,16 @@ static NSInteger gProcSortMode = 1;
             strongSelf.powerLogTotal = [info[@"totalMah"] doubleValue];
             strongSelf->_specifiers = nil;
             [strongSelf reloadSpecifiers];
-            strongSelf.rowCount = strongSelf.rows.count;
+            strongSelf.rowCount = [strongSelf displayRows].count;
         });
     });
 }
 
 - (void)tick {
     [self loadRows];
-    if (self.rows.count != self.rowCount) {
-        self.rowCount = self.rows.count;
+    NSUInteger shown = [self displayRows].count;
+    if (shown != self.rowCount) {
+        self.rowCount = shown;
         _specifiers = nil;
         [self reloadSpecifiers];
     }
@@ -1903,7 +1992,7 @@ static NSInteger gProcSortMode = 1;
         [strongSelf loadRows];
         strongSelf->_specifiers = nil;
         [strongSelf reloadSpecifiers];
-        strongSelf.rowCount = strongSelf.rows.count;
+        strongSelf.rowCount = [strongSelf displayRows].count;
     });
 }
 
@@ -2631,7 +2720,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-1", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-2", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
