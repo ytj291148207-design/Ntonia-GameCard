@@ -52,6 +52,7 @@ jobs:
           d=plistlib.load(open('.theos/obj/BetterCCVPN.bundle/Info.plist','rb'))
           assert d['CFBundleName']=='VPN切换'
           assert d['CFBundleExecutable']=='BetterCCVPN'
+          assert d['CFBundleVersion']=='6'
           assert d['CFBundleShortVersionString']=='0.2.0-test4'
           PY
           lipo "$MODULE" -verify_arch arm64 arm64e

@@ -1,4 +1,4 @@
-name: Build VPN切换 CC Module test3
+name: Build VPN切换 CC Module test4
 on:
   push:
     branches: [betterccvpn-app-tunnel-test]
@@ -40,11 +40,11 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
           mkdir -p dist
-          cp packages/*.deb dist/VPN切换_0.2.0-test3_rootless.deb
-          dpkg-deb -f dist/VPN切换_0.2.0-test3_rootless.deb Package Version Architecture Depends
+          cp packages/*.deb dist/VPN切换_0.2.0-test4_rootless.deb
+          dpkg-deb -f dist/VPN切换_0.2.0-test4_rootless.deb Package Version Architecture Depends
           MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
           test -x "$MODULE"
-          for icon in Icon.png Icon@2x.png Icon@3x.png IconSquare.png SettingsIcon.png SettingsIcon@2x.png SettingsIcon@3x.png; do
+          for icon in Icon.png Icon@2x.png Icon@3x.png IconSquare.png SettingsIcon.png SettingsIcon@2x.png SettingsIcon@3x.png GlobeGlyph.png GlobeGlyph@2x.png GlobeGlyph@3x.png OrbitTrack.png OrbitTrack@2x.png OrbitTrack@3x.png OrbitArrow.png OrbitArrow@2x.png OrbitArrow@3x.png; do
             test -s ".theos/obj/BetterCCVPN.bundle/$icon"
           done
           python3 - <<'PY'
@@ -52,7 +52,8 @@ jobs:
           d=plistlib.load(open('.theos/obj/BetterCCVPN.bundle/Info.plist','rb'))
           assert d['CFBundleName']=='VPN切换'
           assert d['CFBundleExecutable']=='BetterCCVPN'
-          assert d['CFBundleShortVersionString']=='0.2.0-test3'
+          assert d['CFBundleVersion']=='6'
+          assert d['CFBundleShortVersionString']=='0.2.0-test4'
           PY
           lipo "$MODULE" -verify_arch arm64 arm64e
           otool -D "$MODULE"
@@ -62,11 +63,11 @@ jobs:
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           cd VPNControlCenter
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh dist/VPN切换_0.2.0-test3_rootless.deb dist/VPN切换_0.2.0-test3_RootHide.deb
+          ./roothide-repack.sh dist/VPN切换_0.2.0-test4_rootless.deb dist/VPN切换_0.2.0-test4_RootHide.deb
           shasum -a 256 dist/*.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: VPN切换-test3-${{ github.run_number }}
+          name: VPN切换-test4-${{ github.run_number }}
           path: VPNControlCenter/dist/*.deb
           if-no-files-found: error
           retention-days: 30
