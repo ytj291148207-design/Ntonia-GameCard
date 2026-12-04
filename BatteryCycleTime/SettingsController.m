@@ -675,9 +675,6 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     // 原始节点名 -> mAh。守护进程在 PowerLog 里也可能有独立节点（Daemon:xxx /
     // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
     NSMutableDictionary<NSString *, NSNumber *> *nodes = [NSMutableDictionary dictionary];
-    // 硬件维度（RootNodeID）-> 能耗。分析页靠它把电拆成屏幕 / 芯片 / 网络 / 其他，
-    // 这一层是苹果「设置-电池」不显示的。
-    NSMutableDictionary<NSString *, NSNumber *> *rootSums = [NSMutableDictionary dictionary];
 
     // 时间窗口分三档依次放宽，保证能读出每个 app 的耗电占比：
     //   1) 本轮开始以来（cycleStart）——最贴合「本轮」，但刚拔线时往往还没有新行；
@@ -691,7 +688,6 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     for (NSNumber *ws in windows) {
         [sums removeAllObjects];
         [nodes removeAllObjects];
-        [rootSums removeAllObjects];
         total = 0; rows = 0; displayEnergy = 0; appDisplayEnergy = 0; homeDisplayEnergy = 0;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
@@ -719,45 +715,12 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
                         }
                     }
                 }
-                if (hasRoot) {
-                    long long rid = sqlite3_column_int64(stmt, 1);
-                    if (rid > 0) {
-                        NSString *rk = [NSString stringWithFormat:@"%lld", rid];
-                        rootSums[rk] = @([rootSums[rk] doubleValue] + energy);
-                    }
-                }
             }
             sqlite3_finalize(stmt);
         } else {
             queryFailed = YES;
         }
         if (total > 0) break;
-    }
-
-    // RootNodeID 只是数字，换成 Display / CPU / Network 这种名字，分析页才能分类。
-    NSMutableDictionary<NSString *, NSString *> *rootNames = [NSMutableDictionary dictionary];
-    if (rootSums.count && gPLNodeTable && gPLNodePK && gPLNameCol) {
-        NSArray *ids = [rootSums.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-            long long va = a.longLongValue, vb = b.longLongValue;
-            if (va == vb) return NSOrderedSame;
-            return va < vb ? NSOrderedAscending : NSOrderedDescending;
-        }];
-        NSString *nsql = [NSString stringWithFormat:@"SELECT %@, %@ FROM %@ WHERE %@ IN (%@)",
-                          BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNameCol),
-                          BCQuotedIdentifier(gPLNodeTable), BCQuotedIdentifier(gPLNodePK),
-                          [ids componentsJoinedByString:@","]];
-        sqlite3_stmt *ns = NULL;
-        if (sqlite3_prepare_v2(db, nsql.UTF8String, -1, &ns, NULL) == SQLITE_OK) {
-            while (sqlite3_step(ns) == SQLITE_ROW) {
-                long long rid = sqlite3_column_int64(ns, 0);
-                const unsigned char *nm = sqlite3_column_text(ns, 1);
-                if (nm) {
-                    rootNames[[NSString stringWithFormat:@"%lld", rid]] =
-                        [NSString stringWithUTF8String:(const char *)nm];
-                }
-            }
-            sqlite3_finalize(ns);
-        }
     }
 
     result[@"display"] = @(displayEnergy / 1000.0);
@@ -767,8 +730,6 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 
     result[@"rows"] = @(rows);
     result[@"nodes"] = nodes;
-    result[@"rootSums"] = rootSums;
-    result[@"rootNames"] = rootNames;
     result[@"table"] = gPLEnergyTable ?: @"";
     result[@"epoch"] = epoch ?: @"";
     result[@"tableRows"] = @(tableRows);
@@ -1250,12 +1211,6 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"屏幕是整块屏幕的开销，本来不属于哪个进程。插件会按「你亮屏使用每个应用的时间」把屏幕那部分电摊回去：连着刷两小时抖音，这两小时的屏幕电就记在抖音头上，行尾标「含屏」。已经由系统归过的那部分不重复算。",
             @"剩下摊不出去的（桌面、锁屏、息屏待机、射频、内核）放在顶部「屏幕 / 射频 / 系统（未归类）」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
             @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。"
-        ]},
-        @{@"h": @"分析页看什么", @"b": @[
-            @"「满电大约能撑」是按本轮用法外推的：本轮放电量 ÷ 本轮时长，再用电池容量除一次。用法一变，数字就变。",
-            @"「电都去哪了」读的是 PowerLog 的硬件节点，把电拆成屏幕、芯片、网络、其他四块。它回答「电被哪个部件吃了」，和应用列表「电被哪个 App 吃了」是两个视角。",
-            @"「每小时耗电榜」按单位时间耗电排序，不是总量。总量低可能只是用得少；单位时间高才说明用起来费电。",
-            @"「结论」是插件根据上面这些数自动写的判断，仅供参照，不是系统诊断。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
@@ -2330,468 +2285,6 @@ static NSInteger gProcSortMode = 1;
 
 @end
 
-#pragma mark - 分析页
-
-// 把 PowerLog 的硬件节点名归成四类。名字各系统不一，用关键字兜。
-static NSString *BCClassifyRootNode(NSString *name) {
-    NSString *s = name.lowercaseString;
-    if (!s.length) return @"其他";
-    if ([s containsString:@"display"] || [s containsString:@"backlight"] ||
-        [s containsString:@"screen"] || [s containsString:@"oled"]) return @"屏幕";
-    if ([s containsString:@"cpu"] || [s containsString:@"gpu"] ||
-        [s containsString:@"soc"] || [s containsString:@"processor"]) return @"芯片";
-    if ([s containsString:@"wifi"] || [s containsString:@"network"] ||
-        [s containsString:@"cellular"] || [s containsString:@"baseband"] ||
-        [s containsString:@"modem"] || [s containsString:@"radio"]) return @"网络";
-    return @"其他";
-}
-
-static UIColor *BCColorForCategory(NSString *cat) {
-    if ([cat isEqualToString:@"屏幕"]) return [UIColor systemOrangeColor];
-    if ([cat isEqualToString:@"芯片"]) return [UIColor systemBlueColor];
-    if ([cat isEqualToString:@"网络"]) return [UIColor systemGreenColor];
-    if ([cat isEqualToString:@"应用"]) return [UIColor systemOrangeColor];
-    return [UIColor systemGrayColor];
-}
-
-// 分析页的一行：三种形态
-//   hero —— 左上小标题 + 大数字 + 说明
-//   bar  —— 标题 / 右侧百分比 / 副标题 / 底部横条
-//   text —— 多行结论
-@interface BCStatCell : PSTableCell
-@property(nonatomic,strong) UILabel *statTitle;
-@property(nonatomic,strong) UILabel *statValue;
-@property(nonatomic,strong) UILabel *statSub;
-@property(nonatomic,strong) UIView *statTrack;
-@property(nonatomic,strong) UIView *statFill;
-@property(nonatomic,strong) NSDictionary *statRow;
-@end
-
-@implementation BCStatCell
-
-- (instancetype)initWithStyle:(UITableViewCellStyle)style
-               reuseIdentifier:(NSString *)reuseIdentifier
-                     specifier:(PSSpecifier *)specifier {
-    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier];
-    if (!self) return nil;
-    self.selectionStyle = UITableViewCellSelectionStyleNone;
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    if ([self respondsToSelector:@selector(textLabel)]) self.textLabel.hidden = YES;
-    if ([self respondsToSelector:@selector(detailTextLabel)]) self.detailTextLabel.hidden = YES;
-
-    _statTitle = [UILabel new];
-    _statTitle.numberOfLines = 1;
-    [self.contentView addSubview:_statTitle];
-
-    _statValue = [UILabel new];
-    _statValue.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
-    _statValue.textAlignment = NSTextAlignmentRight;
-    [self.contentView addSubview:_statValue];
-
-    _statSub = [UILabel new];
-    _statSub.numberOfLines = 2;
-    [self.contentView addSubview:_statSub];
-
-    _statTrack = [UIView new];
-    _statTrack.layer.cornerRadius = 2.5;
-    _statTrack.backgroundColor = [UIColor tertiarySystemFillColor];
-    [self.contentView addSubview:_statTrack];
-
-    _statFill = [UIView new];
-    _statFill.layer.cornerRadius = 2.5;
-    [self.contentView addSubview:_statFill];
-
-    return self;
-}
-
-- (void)applyStat:(NSDictionary *)row {
-    self.statRow = row;
-    [self setNeedsLayout];
-}
-
-// 布局放在这里做：cellForRow 时 contentView 的宽度还是 0，按 0 摆会全挤在一起。
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    NSDictionary *row = self.statRow;
-    if (!row) return;
-
-    NSString *kind = row[@"kind"] ?: @"bar";
-    CGFloat W = self.contentView.bounds.size.width;
-    CGFloat H = self.contentView.bounds.size.height;
-    if (W <= 0) W = self.bounds.size.width;
-    if (W <= 0) W = 375;
-    if (H <= 0) H = [row[@"height"] doubleValue] > 0 ? [row[@"height"] doubleValue] : 66;
-
-    self.statValue.hidden = NO;
-    self.statTrack.hidden = NO;
-    self.statFill.hidden = NO;
-    self.statSub.numberOfLines = 2;
-
-    if ([kind isEqualToString:@"hero"]) {
-        self.statTitle.font = [UIFont systemFontOfSize:13];
-        self.statTitle.textColor = [UIColor secondaryLabelColor];
-        self.statTitle.text = row[@"title"];
-
-        self.statValue.font = [UIFont monospacedDigitSystemFontOfSize:27 weight:UIFontWeightSemibold];
-        self.statValue.text = row[@"big"] ?: @"—";
-        self.statValue.textColor = [UIColor labelColor];
-
-        self.statSub.font = [UIFont systemFontOfSize:12];
-        self.statSub.textColor = [UIColor secondaryLabelColor];
-        self.statSub.text = row[@"sub"];
-
-        self.statTrack.hidden = YES;
-        self.statFill.hidden = YES;
-
-        self.statTitle.frame = CGRectMake(16, 12, W - 32, 16);
-        CGFloat vw = MIN(W - 32, [self.statValue sizeThatFits:CGSizeMake(W, 40)].width);
-        self.statValue.frame = CGRectMake(W - 16 - vw, 30, vw, 34);
-        self.statSub.frame = CGRectMake(16, 70, W - 32, MAX(24, H - 78));
-    } else if ([kind isEqualToString:@"text"]) {
-        self.statTitle.text = nil;
-        self.statValue.text = nil;
-        self.statValue.hidden = YES;
-        self.statTrack.hidden = YES;
-        self.statFill.hidden = YES;
-
-        self.statSub.numberOfLines = 0;
-        self.statSub.font = [UIFont systemFontOfSize:13];
-        self.statSub.textColor = [UIColor labelColor];
-        self.statSub.text = row[@"text"];
-        self.statSub.frame = CGRectMake(16, 10, W - 32, MAX(22, H - 20));
-    } else {
-        self.statTitle.font = [UIFont systemFontOfSize:15];
-        self.statTitle.textColor = [UIColor labelColor];
-        self.statTitle.text = row[@"title"];
-
-        self.statValue.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
-        self.statValue.text = row[@"value"];
-        self.statValue.textColor = [UIColor labelColor];
-
-        self.statSub.font = [UIFont systemFontOfSize:11.5];
-        self.statSub.textColor = [UIColor secondaryLabelColor];
-        self.statSub.text = row[@"sub"];
-
-        CGFloat vw = MIN(W * 0.42, 150);
-        self.statTitle.frame = CGRectMake(16, 9, MAX(40, W - 32 - vw - 8), 18);
-        self.statValue.frame = CGRectMake(W - 16 - vw, 9, vw, 18);
-        self.statSub.frame = CGRectMake(16, 28, W - 32, 16);
-
-        CGFloat frac = [row[@"frac"] doubleValue];
-        self.statFill.backgroundColor = row[@"color"] ?: BCOrange();
-        self.statTrack.frame = CGRectMake(16, 50, W - 32, 5);
-        self.statFill.frame = CGRectMake(16, 50, MAX(3, (W - 32) * MIN(1.0, MAX(0.0, frac))), 5);
-    }
-}
-
-@end
-
-@interface BCStatsController : PSListController
-@property(nonatomic,strong) NSArray<NSDictionary *> *sections;
-@property(nonatomic) BOOL analyzed;
-@end
-
-@implementation BCStatsController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"分析";
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        NSArray *sections = [strongSelf bcBuildSections];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            self.sections = sections;
-            self.analyzed = YES;
-            self->_specifiers = nil;
-            [self reloadSpecifiers];
-        });
-    });
-}
-
-- (NSArray *)specifiers {
-    if (_specifiers) return _specifiers;
-    NSMutableArray *items = [NSMutableArray array];
-
-    if (!self.sections.count) {
-        PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@""];
-        [items addObject:group];
-        PSSpecifier *empty = [PSSpecifier preferenceSpecifierNamed:self.analyzed ? @"本轮数据太少，先用一会儿再来" : @"正在分析…"
-                                                            target:self set:NULL get:NULL
-                                                            detail:Nil cell:PSStaticTextCell edit:Nil];
-        [empty setProperty:@72 forKey:@"height"];
-        [items addObject:empty];
-        _specifiers = [items copy];
-        return _specifiers;
-    }
-
-    for (NSDictionary *sec in self.sections) {
-        PSSpecifier *group = [PSSpecifier groupSpecifierWithName:sec[@"title"]];
-        if ([sec[@"footer"] length]) [group setProperty:sec[@"footer"] forKey:@"footerText"];
-        [items addObject:group];
-        for (NSDictionary *row in sec[@"rows"]) {
-            PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:row[@"title"] ?: @""
-                                                               target:self set:NULL get:NULL
-                                                               detail:Nil cell:PSStaticTextCell edit:Nil];
-            [spec setProperty:row forKey:@"BCStatRow"];
-            [spec setProperty:@([row[@"height"] doubleValue]) forKey:@"height"];
-            [items addObject:spec];
-        }
-    }
-    _specifiers = [items copy];
-    return _specifiers;
-}
-
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
-    NSNumber *height = [spec propertyForKey:@"height"];
-    if ([height isKindOfClass:NSNumber.class] && height.doubleValue > 0) return height.doubleValue;
-    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
-    NSDictionary *row = [spec propertyForKey:@"BCStatRow"];
-    if (![row isKindOfClass:NSDictionary.class]) {
-        return [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    }
-    static NSString *reuse = @"BCStatCell";
-    BCStatCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
-    if (!cell) {
-        cell = [[BCStatCell alloc] initWithStyle:UITableViewCellStyleDefault
-                                 reuseIdentifier:reuse
-                                       specifier:spec];
-    }
-    [cell applyStat:row];
-    return cell;
-}
-
-#pragma mark - 统计
-
-- (NSArray<NSDictionary *> *)bcBuildSections {
-    NSDictionary *d = BCReadState();
-    if (![d isKindOfClass:NSDictionary.class] || d.count == 0) return @[];
-
-    NSDate *start = [d[@"cycleStart"] isKindOfClass:NSDate.class] ? d[@"cycleStart"] : nil;
-    double on = [d[@"screenOnSeconds"] doubleValue];
-    double off = [d[@"screenOffSeconds"] doubleValue];
-    double span = on + off;
-    // 采样还没攒够时，用本轮开始时间兜底，别让「每小时」变成天文数字。
-    if (span < 120 && start) span = MAX(span, [NSDate.date timeIntervalSinceDate:start]);
-
-    double capacity = BCCapacityFromState(d);
-    NSDictionary *power = BCReadPowerUsage(start);
-    double totalMah = BCTotalDischargeMah(d);
-    if (totalMah <= 0) totalMah = [power[@"totalMah"] doubleValue];
-    double logTotal = [power[@"totalMah"] doubleValue];
-    double logScale = 1.0;
-    if (totalMah > 0 && logTotal > 0) {
-        double s = totalMah / logTotal;
-        if (s > 0.0001 && s < 100.0) logScale = s;
-    }
-
-    if (totalMah <= 0 || span < 60) return @[];
-
-    double hours = span / 3600.0;
-    double rate = hours > 0.001 ? totalMah / hours : 0;                 // 整机 mAh/小时
-    double pctPerHour = (capacity > 0 && hours > 0.001)
-        ? (totalMah / capacity * 100.0) / hours : 0;
-    double fullHours = rate > 1 ? capacity / rate : 0;                  // 满电能撑多久
-    NSInteger percent = [d[@"lastBatteryPercent"] integerValue];
-
-    NSMutableArray *sections = [NSMutableArray array];
-
-    // ---- 1. 本轮体检 ----
-    NSString *verdict = @"—";
-    if (pctPerHour >= 20) verdict = @"很费电";
-    else if (pctPerHour >= 13) verdict = @"偏快";
-    else if (pctPerHour >= 7) verdict = @"正常";
-    else if (pctPerHour > 0) verdict = @"省电";
-
-    NSString *big = fullHours > 0
-        ? [NSString stringWithFormat:@"%.1f 小时", fullHours]
-        : @"—";
-    NSString *sub = [NSString stringWithFormat:@"按本轮用法从 %ld%% 用到 0%%。平均 %.0fmAh/小时，每小时掉 %.1f%%，属于「%@」。",
-                     (long)MAX(0, percent), rate, pctPerHour, verdict];
-    [sections addObject:@{@"title": @"本轮体检",
-        @"rows": @[@{@"kind": @"hero",
-                     @"title": @"按本轮用法，满电大约能撑",
-                     @"big": big,
-                     @"sub": sub,
-                     @"height": @104}],
-        @"footer": @"这个数字是「本轮总放电 ÷ 本轮时长」外推出来的，用法变了它就会变。刷视频和待机的续航能差好几倍，别当固定值。"}];
-
-    // ---- 2. 时间构成 ----
-    NSMutableArray *timeRows = [NSMutableArray array];
-    if (span > 0) {
-        [timeRows addObject:@{@"kind": @"bar", @"title": @"亮屏",
-                              @"value": [NSString stringWithFormat:@"%.0f%%", on / span * 100.0],
-                              @"sub": BCClock(on),
-                              @"frac": @(on / span), @"color": BCSunYellow(), @"height": @66}];
-        [timeRows addObject:@{@"kind": @"bar", @"title": @"息屏",
-                              @"value": [NSString stringWithFormat:@"%.0f%%", off / span * 100.0],
-                              @"sub": BCClock(off),
-                              @"frac": @(off / span),
-                              @"color": [UIColor systemIndigoColor], @"height": @66}];
-    }
-    [sections addObject:@{@"title": @"本轮时间", @"rows": timeRows,
-        @"footer": @"亮屏时间越长，屏幕耗电越多；息屏时间长但电掉得快，问题通常出在后台。"}];
-
-    // ---- 3. 电去哪了 ----
-    NSDictionary *roots = [power[@"rootSums"] isKindOfClass:NSDictionary.class] ? power[@"rootSums"] : @{};
-    NSDictionary *rootNames = [power[@"rootNames"] isKindOfClass:NSDictionary.class] ? power[@"rootNames"] : @{};
-    NSMutableDictionary<NSString *, NSNumber *> *catSums = [NSMutableDictionary dictionary];
-    double rootTotal = 0;
-    for (NSString *rid in roots) {
-        double e = [roots[rid] doubleValue];
-        if (e <= 0) continue;
-        NSString *name = [rootNames[rid] isKindOfClass:NSString.class] ? rootNames[rid] : @"";
-        NSString *cat = BCClassifyRootNode(name);
-        catSums[cat] = @([catSums[cat] doubleValue] + e);
-        rootTotal += e;
-    }
-
-    NSMutableArray *powerRows = [NSMutableArray array];
-    NSString *powerFooter = nil;
-    if (rootTotal > 0) {
-        NSArray *order = @[@"屏幕", @"芯片", @"网络", @"其他"];
-        CGFloat maxPct = 0;
-        for (NSString *cat in order) maxPct = MAX(maxPct, [catSums[cat] doubleValue] / rootTotal);
-        for (NSString *cat in order) {
-            double e = [catSums[cat] doubleValue];
-            if (e <= 0) continue;
-            double pct = e / rootTotal;
-            double mah = pct * totalMah;
-            [powerRows addObject:@{@"kind": @"bar", @"title": cat,
-                                   @"value": [NSString stringWithFormat:@"%.0f%%", pct * 100.0],
-                                   @"sub": [NSString stringWithFormat:@"约 %.0fmAh", mah],
-                                   @"frac": @(maxPct > 0 ? pct / maxPct : 0),
-                                   @"color": BCColorForCategory(cat),
-                                   @"height": @66}];
-        }
-        powerFooter = @"这是苹果 PowerLog 里按硬件节点统计的能耗，再按本轮放电量换算成 mAh。它是「电被哪个部件吃掉」，和应用列表的「电被哪个 App 吃掉」是两个视角。";
-    } else {
-        double appShare = 0;
-        NSDictionary *shares = [power[@"shares"] isKindOfClass:NSDictionary.class] ? power[@"shares"] : @{};
-        for (NSNumber *v in shares.allValues) appShare += v.doubleValue;
-        if (appShare > 0.01) {
-            appShare = MIN(1.0, appShare);
-            [powerRows addObject:@{@"kind": @"bar", @"title": @"应用（含已摊屏幕）",
-                                   @"value": [NSString stringWithFormat:@"%.0f%%", appShare * 100.0],
-                                   @"sub": [NSString stringWithFormat:@"约 %.0fmAh", appShare * totalMah],
-                                   @"frac": @1.0, @"color": BCOrange(), @"height": @66}];
-            [powerRows addObject:@{@"kind": @"bar", @"title": @"屏幕未归属 + 系统",
-                                   @"value": [NSString stringWithFormat:@"%.0f%%", (1 - appShare) * 100.0],
-                                   @"sub": [NSString stringWithFormat:@"约 %.0fmAh", (1 - appShare) * totalMah],
-                                   @"frac": @((1 - appShare) / MAX(0.0001, appShare)),
-                                   @"color": [UIColor systemGrayColor], @"height": @66}];
-        }
-        powerFooter = @"这台机器读不到 PowerLog 的硬件节点，只能按「应用 / 其余」两段拆。硬件级拆分（屏幕、芯片、网络）要能读到 RootNode 才有。";
-    }
-    [sections addObject:@{@"title": @"电都去哪了", @"rows": powerRows,
-                          @"footer": powerFooter ?: @""}];
-
-    // ---- 4. 每小时耗电榜 ----
-    NSDictionary *run = [d[@"appRun"] isKindOfClass:NSDictionary.class] ? d[@"appRun"] : @{};
-    NSDictionary *names = [d[@"appNames"] isKindOfClass:NSDictionary.class] ? d[@"appNames"] : @{};
-    NSDictionary *mahMap = [power[@"mah"] isKindOfClass:NSDictionary.class] ? power[@"mah"] : @{};
-    NSMutableArray<NSDictionary *> *ranked = [NSMutableArray array];
-    double appSecTotal = 0, appMahTotal = 0;
-    for (NSString *bid in run) {
-        double sec = [run[bid] doubleValue];
-        if (sec < 60) continue;
-        appSecTotal += sec;
-        NSNumber *m = [mahMap[bid] isKindOfClass:NSNumber.class] ? mahMap[bid] : nil;
-        double mah = m ? m.doubleValue * logScale : 0;
-        if (mah <= 0.5) continue;
-        appMahTotal += mah;
-        [ranked addObject:@{@"bid": bid,
-                            @"name": [names[bid] isKindOfClass:NSString.class] ? names[bid] : bid,
-                            @"sec": @(sec), @"mah": @(mah),
-                            @"rate": @(mah / MAX(1.0, sec / 3600.0))}];
-    }
-    [ranked sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        double ra = [a[@"rate"] doubleValue], rb = [b[@"rate"] doubleValue];
-        if (ra == rb) return NSOrderedSame;
-        return ra > rb ? NSOrderedAscending : NSOrderedDescending;
-    }];
-    NSInteger topCount = MIN(6, (NSInteger)ranked.count);
-    NSMutableArray *rankRows = [NSMutableArray array];
-    double maxRate = ranked.count ? [ranked.firstObject[@"rate"] doubleValue] : 0;
-    for (NSInteger i = 0; i < topCount; i++) {
-        NSDictionary *r = ranked[(NSUInteger)i];
-        double rate = [r[@"rate"] doubleValue];
-        NSString *value = rate >= 100
-            ? [NSString stringWithFormat:@"%.0f", rate]
-            : [NSString stringWithFormat:@"%.1f", rate];
-        [rankRows addObject:@{@"kind": @"bar",
-                              @"title": r[@"name"],
-                              @"value": [value stringByAppendingString:@" mAh/时"],
-                              @"sub": [NSString stringWithFormat:@"用了 %@ · 共 %.0fmAh",
-                                       BCClock([r[@"sec"] doubleValue]), [r[@"mah"] doubleValue]],
-                              @"frac": @(maxRate > 0 ? rate / maxRate : 0),
-                              @"color": BCOrange(),
-                              @"height": @66}];
-    }
-    [sections addObject:@{@"title": @"每小时耗电榜",
-                          @"rows": rankRows.count ? rankRows : @[@{@"kind": @"text", @"text": @"本轮还没有足够长的应用使用记录。", @"height": @56}],
-        @"footer": @"按「每小时耗多少 mAh」排序，而不是总量。单位时间高 = 用起来费电；总量低只是用得少。只看用过 1 分钟以上的应用。"}];
-
-    // ---- 5. 结论 ----
-    NSMutableArray *notes = [NSMutableArray array];
-    NSString *screenShareText = nil;
-    if (rootTotal > 0) {
-        double screenPct = [catSums[@"屏幕"] doubleValue] / rootTotal;
-        screenShareText = [NSString stringWithFormat:@"%.0f%%", screenPct * 100.0];
-        if (screenPct >= 0.45) {
-            [notes addObject:[NSString stringWithFormat:
-                @"电主要花在屏幕上（%@）。想省电，先降亮度、开深色模式，比关后台管用得多。", screenShareText]];
-        } else if (screenPct > 0) {
-            [notes addObject:[NSString stringWithFormat:
-                @"屏幕只占了 %@，电更多花在芯片和网络上，后台跑的东西偏多。", screenShareText]];
-        }
-    }
-    if (ranked.count) {
-        NSDictionary *top = ranked.firstObject;
-        double topRate = [top[@"rate"] doubleValue];
-        double avgRate = appSecTotal > 0 ? appMahTotal / (appSecTotal / 3600.0) : 0;
-        if (avgRate > 1 && topRate > avgRate * 1.6) {
-            [notes addObject:[NSString stringWithFormat:
-                @"「%@」是单位时间最费电的应用：每小时 %.0fmAh，是应用平均值的 %.1f 倍，本轮只用了 %@。",
-                top[@"name"], topRate, topRate / avgRate, BCClock([top[@"sec"] doubleValue])]];
-        } else if (topRate > 0) {
-            [notes addObject:[NSString stringWithFormat:
-                @"各应用的单位时间耗电比较平均，没有明显的「电老虎」；最费的是「%@」，每小时 %.0fmAh。",
-                top[@"name"], topRate]];
-        }
-    }
-    if (off > on && pctPerHour >= 6) {
-        [notes addObject:[NSString stringWithFormat:
-            @"息屏时间占了 %.0f%%，每小时还掉 %.1f%%，后台可能有常驻唤醒。可以去「其他进程」按耗电看谁在后台跑。",
-            off / MAX(1.0, span) * 100.0, pctPerHour]];
-    }
-    if (capacity > 0) {
-        [notes addObject:[NSString stringWithFormat:
-            @"本轮共放电约 %.0fmAh，电池容量按 %.0fmAh 计算，用了 %.0f%%。",
-            totalMah, capacity, totalMah / capacity * 100.0]];
-    }
-    NSMutableArray *noteRows = [NSMutableArray array];
-    for (NSString *text in notes) {
-        [noteRows addObject:@{@"kind": @"text", @"text": text, @"height": @62}];
-    }
-    if (noteRows.count) {
-        [sections addObject:@{@"title": @"结论", @"rows": noteRows,
-                              @"footer": @"以上都由本轮的实测数据推出来，换一轮用法结论就会变。"}];
-    }
-
-    return sections;
-}
-
-@end
-
 #pragma mark - 设置页
 
 static const NSInteger BCTagIcon  = 9101;
@@ -2869,19 +2362,6 @@ static const NSInteger BCTagDot   = 9104;
             [items addObject:spec];
         }
     }
-
-    // 分析：把本轮数据汇总成一页结论（续航推算、电去哪了、每小时耗电榜）。
-    PSSpecifier *statGroup = [PSSpecifier groupSpecifierWithName:@"分析"];
-    [statGroup setProperty:@"续航推算、电都去哪了、谁最费电" forKey:@"footerText"];
-    [items addObject:statGroup];
-    PSSpecifier *statLink = [PSSpecifier preferenceSpecifierNamed:@"本轮分析"
-                                                          target:self
-                                                             set:NULL
-                                                             get:NULL
-                                                          detail:[BCStatsController class]
-                                                            cell:PSLinkCell
-                                                            edit:Nil];
-    [items addObject:statLink];
 
     // 说明单独一页：主页面只留数字，规则和诊断口径点进去看。
     [items addObject:[PSSpecifier groupSpecifierWithName:@"关于"]];
@@ -3407,7 +2887,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-5", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-6", @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
