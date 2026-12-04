@@ -34,6 +34,31 @@ static int64_t BCFirstIntProperty(io_service_t service, CFStringRef *keys, int c
     return -1;
 }
 
+// 电池温度的单位在各机型之间并不统一，同一个 key 可能是：
+//   A 0.1K    3031 → 30.0°C    （多数机型）
+//   B 0.1°C   303  → 30.3°C
+//   C 0.01°C  3919 → 39.2°C    （部分新机型，3919 这个数很像电压，最容易被当成 0.1K 算成 118.8°C）
+// 按「先 0.1K、再 0.1°C、最后 0.01°C」的顺序取第一个落在物理合理区间的结果。
+// 电池在充电时 -10~65°C 之外都不正常，宁可返回 -1 不画，也不要画一条 118°C 的线。
+static double BCTempFromRaw(int64_t raw, double voltageMv) {
+    if (raw <= 0) return -1;
+    if (voltageMv > 1000) {
+        int64_t v = (int64_t)llround(voltageMv);
+        if (raw >= v - 1 && raw <= v + 1) return -1;   // 和电压一模一样：读串了
+    }
+    double kelvin = raw / 10.0 - 273.15;   // 0.1K
+    double deci   = raw / 10.0;            // 0.1°C
+    double centi  = raw / 100.0;           // 0.01°C
+
+    // 0.1K 推出 50°C 以上：真到 50°C 电池会先降频停充，更可能是 0.01°C 的机型
+    // （3300 → 0.1K 是 56.9，0.01°C 是 33.0，取后者）。
+    if (kelvin > 50.0 && centi > 18.0 && centi < 45.0) return centi;
+    if (kelvin > -10.0 && kelvin < 65.0) return kelvin;
+    if (deci > -10.0 && deci < 65.0) return deci;
+    if (centi > -10.0 && centi < 65.0) return centi;
+    return -1;
+}
+
 // 一次读齐充电记录需要的全部字段。读不到 AppleSmartBattery（沙盒 / 机型不支持）
 // 时返回 nil，调用方退回 UIDevice 的电量百分比。
 //
@@ -72,17 +97,17 @@ NSDictionary *BCReadChargeBattery(void) {
     BOOL hasAmp = BCReadIntProperty(service, CFSTR("Amperage"), &amp);
     if (!hasAmp) hasAmp = BCReadIntProperty(service, CFSTR("InstantAmperage"), &amp);
 
-    // 温度：Apple 给的是 0.1K（2981 = 298.1K = 25.0°C）。个别机型直接给 0.1°C，
-    // 用范围兜一下，两种口径都能落到 -20~120°C。
+    // 温度：单位随机型变化，交给 BCTempFromRaw 判断。某个 key 存在但值不可信时
+    // 继续试下一个，全都判不出来才是 -1。
     CFStringRef tempKeys[] = { CFSTR("Temperature"),
-                               CFSTR("BatteryTemperature"),
-                               CFSTR("VirtualTemperature") };
+                               CFSTR("VirtualTemperature"),
+                               CFSTR("BatteryTemperature") };
     double tempC = -1;
-    int64_t rawTemp = BCFirstIntProperty(service, tempKeys, 3, &found);
-    if (found && rawTemp > 0) {
-        double c = rawTemp / 10.0 - 273.15;
-        if (c < -20 || c > 120) c = rawTemp / 10.0;
-        if (c > -20 && c < 120) tempC = c;
+    for (int i = 0; i < 3 && tempC < 0; i++) {
+        int64_t rawTemp = 0;
+        if (BCReadIntProperty(service, tempKeys[i], &rawTemp)) {
+            tempC = BCTempFromRaw(rawTemp, voltageMv);
+        }
     }
 
     int64_t charging = 0, external = 0, full = 0;

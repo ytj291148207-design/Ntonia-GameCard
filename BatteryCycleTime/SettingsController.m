@@ -1629,6 +1629,17 @@ static NSDateFormatter *BCChargeClockFormatter(void) {
     });
     return f;
 }
+// 短时充电（不到 3 分钟）用带秒的格式，不然三个刻度会打出两个一样的 HH:mm
+static NSDateFormatter *BCChargeClockSecondsFormatter(void) {
+    static NSDateFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        f.dateFormat = @"HH:mm:ss";
+    });
+    return f;
+}
 
 static NSString *BCChargeGrouped(double value) {
     static NSNumberFormatter *f = nil;
@@ -1651,7 +1662,9 @@ static NSString *BCChargeDuration(double seconds) {
     return [NSString stringWithFormat:@"%ldm", (long)m];
 }
 
-static BOOL BCChargeTempOK(double t) { return (t > -20.0 && t < 120.0); }
+// 电池温度的合理区间。超出这个范围说明单位没对上或者读串了（曾经出现过 118.8°C），
+// 一律按无效处理：不画线、不参与最高温、显示 —。
+static BOOL BCChargeTempOK(double t) { return (t > -10.0 && t < 65.0); }
 static NSString *BCChargeTempText(double t) {
     return BCChargeTempOK(t) ? [NSString stringWithFormat:@"%.1f°C", t] : @"—";
 }
@@ -1868,6 +1881,13 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
                          [self.startDate dateByAddingTimeInterval:tEnd / 2.0]];
         NSString *right = [BCChargeClockFormatter() stringFromDate:
                            [self.startDate dateByAddingTimeInterval:tEnd]];
+        // 总时长不到 3 分钟：刻度只到分钟，左右会显示成同一时刻，改用带秒的格式
+        if (tEnd < 180) {
+            NSDateFormatter *sf = BCChargeClockSecondsFormatter();
+            left = [sf stringFromDate:self.startDate];
+            mid = [sf stringFromDate:[self.startDate dateByAddingTimeInterval:tEnd / 2.0]];
+            right = [sf stringFromDate:[self.startDate dateByAddingTimeInterval:tEnd]];
+        }
         [left drawAtPoint:CGPointMake(0, bottom + 5) withAttributes:attrs];
         CGSize ms = [mid sizeWithAttributes:attrs];
         if (W > ms.width + 30) [mid drawAtPoint:CGPointMake((W - ms.width) / 2.0, bottom + 5) withAttributes:attrs];

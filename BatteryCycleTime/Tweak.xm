@@ -867,6 +867,33 @@ static NSArray *BCChargeThin(NSArray *points, NSUInteger limit) {
     return out;
 }
 
+// 温度是否落在电池物理合理区间。旧版本按 0.1K 硬算，把 3919 这种 0.01°C 的读数
+// 算成 118.8°C 写进了 plist，加载时统一清掉，免得升级后那条记录还挂着假温度。
+static BOOL BCTempPlausible(double t) { return (t > -10.0 && t < 65.0); }
+
+static void BCChargeSanitizeLive(NSMutableDictionary *live) {
+    NSArray *keys = @[@"startTemp", @"endTemp", @"minTemp", @"maxTemp", @"lastTemp"];
+    for (NSString *k in keys) {
+        double t = [live[k] doubleValue];
+        if (!BCTempPlausible(t)) live[k] = @(-1);
+    }
+    NSArray *pts = live[@"points"];
+    if ([pts isKindOfClass:[NSArray class]]) {
+        NSMutableArray *fixed = [NSMutableArray arrayWithCapacity:pts.count];
+        for (NSDictionary *pt in pts) {
+            if (![pt isKindOfClass:[NSDictionary class]]) continue;
+            if (BCTempPlausible([pt[@"temp"] doubleValue])) {
+                [fixed addObject:pt];
+            } else {
+                NSMutableDictionary *m = [pt mutableCopy];
+                m[@"temp"] = @(-1);
+                [fixed addObject:m];
+            }
+        }
+        live[@"points"] = fixed;
+    }
+}
+
 static void BCChargeLoad(void) {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:BCChargeFile];
     NSMutableDictionary *root = [NSMutableDictionary dictionary];
@@ -879,6 +906,7 @@ static void BCChargeLoad(void) {
         NSArray *pts = m[@"points"];
         m[@"points"] = [pts isKindOfClass:[NSArray class]] ? [pts mutableCopy]
                                                            : [NSMutableArray array];
+        BCChargeSanitizeLive(m);
         root[@"live"] = m;
     }
     gCharge = root;
@@ -926,7 +954,7 @@ static void BCChargeBegin(NSDate *now, NSDictionary *bat) {
     if (p < 0) p = 0;
     double cur = [bat[@"currentMah"] doubleValue];
     double temp = [bat[@"tempC"] doubleValue];
-    BOOL hasTemp = (temp > -20 && temp < 120);
+    BOOL hasTemp = (temp > -10 && temp < 65);
     double t = hasTemp ? temp : -1;
 
     NSMutableDictionary *live = [NSMutableDictionary dictionary];
@@ -972,16 +1000,21 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat) {
     double volt = [bat[@"voltageMv"] doubleValue];
     double amp = [bat[@"amperageMa"] doubleValue];
     double temp = [bat[@"tempC"] doubleValue];
-    BOOL hasTemp = (temp > -20 && temp < 120);
+    // 温度：-10~65°C 之外一律当无效（单位不对、读串了都会跑到这个区间外）。
+    BOOL hasTemp = (temp > -10 && temp < 65);
     BOOL hasCurrent = (volt > 1000 && amp > 0);
 
     double mah = [live[@"mah"] doubleValue];
     double startMah = [live[@"startMah"] doubleValue];
     BOOL reachedFull = [live[@"fullAt"] isKindOfClass:[NSDate class]];
+
+    // 电流积分：和功率同源，3 秒一点，短时最准。
+    // AppleRawCurrentCapacity 充电时可能几十秒才刷一次，只能当「已确认容量」的下限，
+    // 不能反过来盖掉积分——之前 12.9W 充 1 分钟只记 17mAh 就是这么来的。
+    if (!reachedFull && hasCurrent) mah += amp * dt / 3600.0;
     if (cur > 0 && startMah > 0) {
-        mah = MAX(mah, cur - startMah);
-    } else if (!reachedFull && hasCurrent) {
-        mah += amp * dt / 3600.0;
+        double rawDiff = cur - startMah;
+        if (rawDiff > mah + 8) mah = rawDiff;
     }
 
     double wh = [live[@"wh"] doubleValue];
@@ -1057,7 +1090,12 @@ static void BCChargeFinish(NSDate *now, NSDictionary *bat, BOOL aborted) {
     double startMah = [live[@"startMah"] doubleValue];
 
     double mah = [live[@"mah"] doubleValue];
-    if (cur > 0 && startMah > 0) mah = MAX(mah, cur - startMah);
+    if (cur > 0 && startMah > 0) {
+        double rawDiff = cur - startMah;
+        // 拔线时容量已经刷新到位，和积分对得上就用 raw（长期无漂移）；
+        // 差太远说明这块电池的 raw 容量压根不随充电更新，仍以积分为准。
+        if (rawDiff > 0 && (mah < 1 || (rawDiff > mah * 0.7 && rawDiff < mah * 1.3))) mah = rawDiff;
+    }
     if (mah < 1 && cap > 100) {
         double sp = [live[@"startPercent"] doubleValue];
         if (p > sp) mah = (p - sp) / 100.0 * cap;
