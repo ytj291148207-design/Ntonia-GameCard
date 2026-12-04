@@ -4,7 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
-extern CGFloat CCUIExpandedModuleContinuousCornerRadius(void);
+extern "C" CGFloat CCUIExpandedModuleContinuousCornerRadius(void);
 
 static const CGFloat kRowHeight = 44.0;
 static const CGFloat kExpandedPadding = 12.0;
