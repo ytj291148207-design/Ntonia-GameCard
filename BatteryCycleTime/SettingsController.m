@@ -953,6 +953,12 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     result[@"display"] = @(displayEnergy / 1000.0);
     result[@"appDisplay"] = @(appDisplayEnergy / 1000.0);
     result[@"homeDisplay"] = @(homeDisplayEnergy / 1000.0);
+    // 认出了屏幕节点、但当前时间窗里一条屏幕记录都没有：如实写进诊断，
+    // 别让界面只显示「未接入」而看不出是「认出来了但没数据」。
+    if (gPLDisplaySource.length && displayEnergy <= 0) {
+        gPLDisplayReason = [NSString stringWithFormat:
+                            @"认出了 %@，但当前时间窗内没有屏幕记录", gPLDisplaySource];
+    }
     result[@"displayKnown"] = @(displayEnergy > 0);
     result[@"displaySource"] = gPLDisplaySource ?: @"";
     // 系统按 App 记的前台亮屏时长（秒）。SpringBoard 那边拿不到 isFrontmost
