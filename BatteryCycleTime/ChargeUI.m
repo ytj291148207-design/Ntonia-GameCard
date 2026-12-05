@@ -206,15 +206,8 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        self.backgroundColor = BCChgCardBG();
-        self.layer.cornerRadius = 12;
-        if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = 1.0;
-        self.layer.borderColor = BCThemeBorder().CGColor;
-        self.layer.shadowColor = BCThemeShadow().CGColor;
-        self.layer.shadowOpacity = 1.0;
-        self.layer.shadowRadius = 12;
-        self.layer.shadowOffset = CGSizeMake(0, 5);
+        // 玻璃片：磨砂层 + 1px 高光边 + 柔和投影，圆角 22 与设置页两张主卡一致。
+        BCGlassApply(self, 22);
         self.translatesAutoresizingMaskIntoConstraints = NO;
     }
     return self;
@@ -222,17 +215,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 // 显式给 shadowPath，省掉 Core Animation 每帧推算阴影轮廓的离屏渲染。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    self.layer.shadowPath =
-        [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:20].CGPath;
+    BCGlassShadowPath(self);
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCChgCardBG();
-    self.layer.borderColor = BCThemeBorder().CGColor;
-    self.layer.shadowColor = BCThemeShadow().CGColor;
+    BCGlassRefresh(self, 22);
 }
 @end
 
@@ -1273,10 +1263,12 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    // 列表行不塞磨砂层：历史记录最多 100 行，逐行模糊在滚动时会掉帧。
+    // 用和卡片同一套「半透明白 + 高光边」，隔着极光背景看仍是一块玻璃。
     self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 12;
+    self.layer.cornerRadius = 16;
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
+    self.layer.borderWidth = 1.0 / MAX(2.0, [UIScreen mainScreen].scale);
     self.layer.borderColor = BCThemeBorder().CGColor;
     self.translatesAutoresizingMaskIntoConstraints = NO;
     [self addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
@@ -1392,10 +1384,12 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    // 列表行不塞磨砂层：历史记录最多 100 行，逐行模糊在滚动时会掉帧。
+    // 用和卡片同一套「半透明白 + 高光边」，隔着极光背景看仍是一块玻璃。
     self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 12;
+    self.layer.cornerRadius = 16;
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
+    self.layer.borderWidth = 1.0 / MAX(2.0, [UIScreen mainScreen].scale);
     self.layer.borderColor = BCThemeBorder().CGColor;
     _label = [[UILabel alloc] init];
     _label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];

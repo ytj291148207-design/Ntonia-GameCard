@@ -179,8 +179,12 @@ static void BCStyleGlassCell(UITableViewCell *cell) {
     // 只改系统 backgroundView 的底色，不动它的 frame 和圆角——
     // 首行上圆角、末行下圆角都是系统在 layout 时画上去的，自己换一个
     // backgroundView 会把这些圆角抹平，整组变成方块。
+    // 3.13：底色改成半透明，让背后的极光渐变透上来；表格行不塞 UIVisualEffectView，
+    // 逐行模糊会在行与行之间留下深浅拼缝，反而更像贴纸。
     if (cell.backgroundView) {
         cell.backgroundView.backgroundColor = BCThemeGlass();
+        cell.backgroundView.layer.cornerCurve = kCACornerCurveContinuous;
+        cell.backgroundColor = [UIColor clearColor];
     } else {
         cell.backgroundColor = BCThemeGlass();
     }
@@ -1027,18 +1031,15 @@ static NSString *BCPluginVersion(void) {
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCThemeGlass();
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassRefresh(self, 22);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 12;
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    // 玻璃底：磨砂层由 BCGlassApply 插到最底下，圆角 22 是这一版的统一语言
+    // （比设置风的 12 更圆，玻璃片才有「厚度」）。
+    BCGlassApply(self, 22);
 
     _icon = [UIImageView new];
     _icon.layer.cornerRadius = 15;
@@ -1065,6 +1066,7 @@ static NSString *BCPluginVersion(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BCGlassShadowPath(self);
     CGFloat w = self.bounds.size.width;
     self.icon.frame = CGRectMake((w - 64.0) / 2.0, 16, 64, 64);
     self.name.frame = CGRectMake(16, 92, w - 32, 24);
@@ -1090,18 +1092,15 @@ static NSString *BCPluginVersion(void) {
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCThemeGlass();
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassRefresh(self, 22);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 12;
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    // 玻璃底：磨砂层由 BCGlassApply 插到最底下，圆角 22 是这一版的统一语言
+    // （比设置风的 12 更圆，玻璃片才有「厚度」）。
+    BCGlassApply(self, 22);
 
     _body = [UILabel new];
     _body.numberOfLines = 0;
@@ -1138,6 +1137,7 @@ static NSString *BCPluginVersion(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BCGlassShadowPath(self);
     CGFloat w = self.bounds.size.width;
     CGFloat textW = w - 32;
     CGSize bodySize = [self.body sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
@@ -1264,18 +1264,15 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCThemeGlass();
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassRefresh(self, 22);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 12;
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    // 玻璃底：磨砂层由 BCGlassApply 插到最底下，圆角 22 是这一版的统一语言
+    // （比设置风的 12 更圆，玻璃片才有「厚度」）。
+    BCGlassApply(self, 22);
 
     _statBoxes = [NSMutableArray array];
     _statNames = [NSMutableArray array];
@@ -1417,6 +1414,7 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BCGlassShadowPath(self);
     CGFloat w = self.bounds.size.width;
     CGFloat y = 8;
 
@@ -1509,7 +1507,8 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
 }
 
 - (CGFloat)contentHeight {
-    return _heroH + 8 + _statH;
+    // 末尾多留 22pt：玻璃卡有投影，卡片底边离 header 边界太近会被裁成一条硬边。
+    return _heroH + 8 + _statH + 22;
 }
 
 - (void)layoutSubviews {
@@ -2881,7 +2880,7 @@ static const NSInteger BCTagDot   = 9104;
     CGFloat h = 14 + bodySize.height + 8 + 18 + 4 + 18 + 14;
     card.frame = CGRectMake(group.origin.x, 10, cw, h);
 
-    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, h + 30)];
+    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, h + 46)];
     wrap.backgroundColor = [UIColor clearColor];
     [wrap addSubview:card];
 
@@ -2908,7 +2907,7 @@ static const NSInteger BCTagDot   = 9104;
         return;
     }
     card.frame = CGRectMake(group.origin.x, 10, cw, h);
-    self.descFooter.frame = CGRectMake(0, 0, width, h + 30);
+    self.descFooter.frame = CGRectMake(0, 0, width, h + 46);
     self.table.tableFooterView = self.descFooter;
 }
 
