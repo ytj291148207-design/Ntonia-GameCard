@@ -1073,10 +1073,13 @@ static NSString *BCPluginVersion(void) {
 
 @end
 
-// 顶部说明文字：正文 + 加粗署名。
+// 页面底部的说明卡：正文 + 加粗署名 + 「查看完整说明」入口。
+// 「关于 → 说明」那一行已经并进这张卡，不再单独占一个分组。
 @interface BCDescCard : UIView
 @property(nonatomic,strong) UILabel *body;
 @property(nonatomic,strong) UILabel *sign;
+@property(nonatomic,strong) UILabel *detail;
+@property(nonatomic,copy) void (^onTapDetail)(void);
 @end
 
 @implementation BCDescCard
@@ -1113,7 +1116,24 @@ static NSString *BCPluginVersion(void) {
     _sign.textColor = [UIColor labelColor];
     [self addSubview:_sign];
 
+    // 完整规则页（统计口径、诊断说明）的入口。以前它是「关于」分组里单独的一行，
+    // 和这张卡讲的是同一件事，合并后少一次上下跳。
+    _detail = [UILabel new];
+    _detail.numberOfLines = 1;
+    _detail.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    _detail.textColor = [UIColor systemBlueColor];
+    _detail.textAlignment = NSTextAlignmentRight;
+    _detail.text = @"查看完整说明 ›";
+    _detail.userInteractionEnabled = YES;
+    [_detail addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                          action:@selector(handleDetailTap)]];
+    [self addSubview:_detail];
+
     return self;
+}
+
+- (void)handleDetailTap {
+    if (self.onTapDetail) self.onTapDetail();
 }
 
 - (void)layoutSubviews {
@@ -1123,6 +1143,7 @@ static NSString *BCPluginVersion(void) {
     CGSize bodySize = [self.body sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
     self.body.frame = CGRectMake(16, 14, textW, bodySize.height);
     self.sign.frame = CGRectMake(16, 14 + bodySize.height + 8, textW, 18);
+    self.detail.frame = CGRectMake(16, 14 + bodySize.height + 8 + 18 + 4, textW, 18);
 }
 
 @end
@@ -1323,7 +1344,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     _chargesValue.font = [UIFont systemFontOfSize:13];
     _chargesValue.textColor = [UIColor systemBlueColor];
     _chargesValue.textAlignment = NSTextAlignmentRight;
-    _chargesValue.text = @"查看 ›";
+    _chargesValue.text = @"点击查看记录";
     [self addSubview:_chargesValue];
 
     _chargesButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -1418,8 +1439,8 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     }
 
     // 充电记录：贴着「本轮结束」下方，整行可点
-    _chargesTitle.frame = CGRectMake(16, y, w - 32 - 80, BCHeaderRowHeight);
-    _chargesValue.frame = CGRectMake(w - 32 - 76, y, 76, BCHeaderRowHeight);
+    _chargesTitle.frame = CGRectMake(16, y, w - 32 - 116, BCHeaderRowHeight);
+    _chargesValue.frame = CGRectMake(w - 32 - 108, y, 108, BCHeaderRowHeight);
     _chargesButton.frame = CGRectMake(0, y, w, BCHeaderRowHeight);
 }
 
@@ -2703,19 +2724,11 @@ static const NSInteger BCTagDot   = 9104;
         }
     }
 
-    // 说明单独一页：主页面只留数字，规则和诊断口径点进去看。
-    [items addObject:[PSSpecifier groupSpecifierWithName:@"关于"]];
-    PSSpecifier *info = [PSSpecifier preferenceSpecifierNamed:@"说明"
-                                                      target:self
-                                                         set:NULL
-                                                         get:NULL
-                                                      detail:[BCInfoController class]
-                                                        cell:PSLinkCell
-                                                        edit:Nil];
-    [items addObject:info];
+    // 「关于 → 说明」不再单独成组：完整规则页的入口已经并进页面最底部那张
+    // 说明卡（「查看完整说明 ›」），和正文、署名放在一起。
 
     PSSpecifier *diag = [PSSpecifier groupSpecifierWithName:@"诊断"];
-    [diag setProperty:@"用于反馈问题，各项含义见「说明」。" forKey:@"footerText"];
+    [diag setProperty:@"用于反馈问题，各项含义见页面底部的说明。" forKey:@"footerText"];
     [items addObject:diag];
     for (NSArray *row in @[@[@"diagVersion", @"插件版本"],
                            @[@"diagRestart", @"本轮启动"],
@@ -2825,6 +2838,12 @@ static const NSInteger BCTagDot   = 9104;
     [self.navigationController pushViewController:vc animated:YES];
 }
 
+// 底部说明卡里的「查看完整说明」
+- (void)openInfoPage {
+    BCInfoController *vc = [[BCInfoController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
 // 说明卡放在整页最底部：它跟上面的数字无关，挂在顶部会挡着「亮屏 / 息屏」，
 // 也让第一次打开的人得先读一段话才看到数据。
 - (void)buildTableFooter {
@@ -2835,10 +2854,12 @@ static const NSInteger BCTagDot   = 9104;
     BCDescCard *card = [[BCDescCard alloc] initWithFrame:CGRectZero];
     card.body.text = @"此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航是否有问题，可查的 app 的耗电量是否正常。";
     card.sign.text = @"Ntonia —— 如其无用，卸之可也";
+    __weak typeof(self) weakSelf = self;
+    card.onTapDetail = ^{ [weakSelf openInfoPage]; };
 
     CGFloat cw = group.size.width > 0 ? group.size.width : width - 32;
     CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
-    CGFloat h = 14 + bodySize.height + 8 + 18 + 14;
+    CGFloat h = 14 + bodySize.height + 8 + 18 + 4 + 18 + 14;
     card.frame = CGRectMake(group.origin.x, 10, cw, h);
 
     UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, h + 30)];
@@ -2860,7 +2881,7 @@ static const NSInteger BCTagDot   = 9104;
     CGFloat cw = group.size.width > 120 ? group.size.width : width - 32;
     BCDescCard *card = self.descCard;
     CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
-    CGFloat h = 14 + bodySize.height + 8 + 18 + 14;
+    CGFloat h = 14 + bodySize.height + 8 + 18 + 4 + 18 + 14;
 
     if (fabs(card.frame.size.width - cw) < 0.5 &&
         fabs(card.frame.size.height - h) < 0.5 &&
