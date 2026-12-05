@@ -11,6 +11,8 @@
 - **修正电池功率偏低（10.0W → 13.4W）**。A17/A18 这一代 `AppleSmartBattery` 的 `Voltage` 报的是保护板输出侧，比电芯低 1V 左右（实测 3.27V vs 充电 IC 的 4.34V），乘上电流后功率少了四分之一，效率看着只有 61%。现在按 `ChargingVoltage` → `AppleRawBatteryVoltage` → `Voltage` 的顺序取最高的合理值，并把单电芯的合理区间收紧到 2.5~5.2V。曲线、峰值、平均、充入 Wh 同步修正。
 - **修正协商档位显示成 5V/15W**。`IOPSCopyExternalPowerAdapterDetails` 在 iOS 15+ 只给 PD 的基础档（5V/3A/15W），插 27W 头也照报 15W。现在合并 `AppleSmartBattery` 的 `AdapterDetails`，显示当前档位（9.0V / 3.00A）和充电器上限（27W），文案从「额定」改成「充电器最大」，避免被当成实时功率。
 - **说明页补充三种功率口径**：输入（充电口实测）、电池（充电 IC 加到电芯上）、充电器最大（PD 档位上限），并说明三者不相等是正常的。
+- **电量和系统对齐**：原来用 `AppleRawCurrentCapacity ÷ AppleRawMaxCapacity` 算电芯原始容量比，40% 附近会比系统低 1~2%（圆环 40%、状态栏 42%）。现在直接用系统的 `CurrentCapacity`，圆环、曲线、历史与状态栏、设置里的百分比完全一致。
+- **温度卡标「· 实时」**：避免和系统、其它插件里的「历史平均 / 历史最高」混淆——那两个数是这块电池有史以来的统计，不是此刻的读数。
 
 ## 3.0 更新
 

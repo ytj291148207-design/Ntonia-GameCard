@@ -822,6 +822,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic, strong) NSMutableArray<BCChgTempRow *> *rows;
 @property (nonatomic, strong) UIStackView *listStack;
 @property (nonatomic, copy) void (^onTap)(void);
+@property (nonatomic) BOOL live;   // YES：此刻的读数；NO：某次充电记录的峰值
 - (void)applyRows:(NSArray<NSDictionary *> *)rows;   // [{name, c, src}]
 - (void)applyRecord:(NSDictionary *)rec;
 - (void)applySource:(BCChgTempRow *)row src:(NSString *)src;
@@ -964,11 +965,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     // 只有电池一行时标题写「电池温度」；有多个区域就是「机身温度」+ 最高值。
     // 记录页只拿得到电池数据，会自动落到单行分支。
     BOOL onlyBattery = (rows.count == 1 && [rows.firstObject[@"name"] isEqualToString:@"电池"]);
-    self.title.text = onlyBattery ? @"电池温度" : @"机身温度";
+    NSString *base = onlyBattery ? @"电池温度" : @"机身温度";
+    // 实时页标「实时」，免得和系统、其它插件里的历史平均 / 历史最高混在一起
+    self.title.text = self.live ? [base stringByAppendingString:@" · 实时"] : base;
     self.peak.text = (!onlyBattery && peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
 }
 
 - (void)applyRecord:(NSDictionary *)rec {
+    self.live = NO;   // 历史记录里是那一次的峰值，不是此刻
     // 记录里只有电池 / 充电 IC / SoC 三个区域的峰值，闪存和其他当时没存，不列。
     NSMutableArray *rows = [NSMutableArray array];
     double battery = BCChgZoneMax(rec, @"maxBatteryC");
@@ -2102,6 +2106,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
             double b = [_rtBat[@"tempC"] doubleValue];
             if (BCChgTempOK(b)) [rows addObject:@{@"name": @"电池", @"c": @(b)}];
         }
+        _thermalCard.live = YES;
         [_thermalCard applyRows:rows];
         _thermalCard.hidden = NO;
     } else if (last) {
@@ -2109,6 +2114,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         _thermalCard.hidden = NO;
     } else {
         double t = [_rtBat[@"tempC"] doubleValue];
+        _thermalCard.live = YES;
         [_thermalCard applyRows:BCChgTempOK(t) ? @[@{@"name": @"电池", @"c": @(t)}] : @[]];
         _thermalCard.hidden = NO;
     }
