@@ -129,6 +129,9 @@ static int gDisplayDispatchToken = 0;
 
 // 记录只在本文件里写，设置页只读，互不干扰。
 static NSString * const BCChargeFile       = @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.plist";
+// 设置页点「清除历史」时留下的标记。history 全在 SpringBoard 内存里，只删文件的话
+// 下一次落盘（15 秒内）会原样写回来，所以清除必须让这边也知道。
+static NSString * const BCChargeClearFlag  = @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.clear";
 static const NSTimeInterval BCChargeInterval = 1.0;    // 充电采样周期（每秒一个点）
 static const NSTimeInterval BCChargeWriteGap = 15.0;   // 落盘间隔：每秒写会磨闪存
 static const NSUInteger BCChargePointLimit   = 600;    // 落盘抽稀到 600 点，3 小时曲线仍然平滑
@@ -925,6 +928,8 @@ static void BCChargeSanitizeLive(NSMutableDictionary *live) {
     }
 }
 
+static void BCChargeApplyClearIfNeeded(void);
+
 static void BCChargeLoad(void) {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:BCChargeFile];
     NSMutableDictionary *root = [NSMutableDictionary dictionary];
@@ -941,6 +946,17 @@ static void BCChargeLoad(void) {
         root[@"live"] = m;
     }
     gCharge = root;
+    BCChargeApplyClearIfNeeded();
+}
+
+// 设置页要求清空历史：把标记文件消费掉，并丢掉内存里的 history。
+// 正在进行的 live 不动 —— 用户清的是「过往记录」，不是当前这次充电。
+static void BCChargeApplyClearIfNeeded(void) {
+    if (!gCharge) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:BCChargeClearFlag]) return;
+    [fm removeItemAtPath:BCChargeClearFlag error:NULL];
+    gCharge[@"history"] = [NSMutableArray array];
 }
 
 // live 每 15 秒写一次：设置页自己会读实时值，落盘只负责「进程被杀也不丢」，
@@ -949,6 +965,8 @@ static void BCChargeSave(BOOL force) {
     if (!gCharge) return;
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     if (!force && now - gLastChargeWrite < BCChargeWriteGap) return;
+
+    BCChargeApplyClearIfNeeded();
 
     NSMutableDictionary *root = [NSMutableDictionary dictionary];
     root[@"history"] = BCChargeHistory();

@@ -178,12 +178,27 @@ NSDictionary *BCReadHIDSensors(void) {
         if (!power[item[@"name"]]) power[item[@"name"]] = item[@"v"];
     }
 
+    // all 保留原始读数（含被判为不可用的），供「传感器明细」页核对：
+    // 用户能看到 51.0°C 到底出自哪一颗、叫什么名字、被归到哪个区。
+    NSMutableArray *all = [NSMutableArray array];
     NSMutableArray *temps = [NSMutableArray array];
     for (NSDictionary *item in tempList) {
         NSString *name = item[@"name"];
         double c = [item[@"v"] doubleValue];
-        if (!BCTempUsable(name, c)) continue;
         NSString *zone = BCTempZone(name);
+        BOOL ok = BCTempUsable(name, c);
+        NSString *why = nil;
+        if (!ok) {
+            NSString *low = name.lowercaseString;
+            if ([low containsString:@"unknown"] || [name isEqualToString:@"?"]) why = @"占位名";
+            else if (c <= 1.0) why = @"值为 0";
+            else if (c >= 110.0) why = @"超出范围";
+            else why = @"不可用";
+        }
+        [all addObject:@{@"name": name, @"v": @(c), @"zone": zone,
+                         @"title": BCTempZoneTitle(zone), @"ok": @(ok),
+                         @"why": why ?: @""}];
+        if (!ok) continue;
         [temps addObject:@{@"name": name, @"v": @(c), @"zone": zone,
                            @"title": BCTempZoneTitle(zone)}];
     }
@@ -193,7 +208,7 @@ NSDictionary *BCReadHIDSensors(void) {
         return va > vb ? NSOrderedAscending : NSOrderedDescending;
     }];
 
-    return @{@"power": power, @"temps": temps};
+    return @{@"power": power, @"temps": temps, @"all": all};
 }
 
 // 从电源页读数里按名字片段找值。nameFragments 里任意一个命中即可。
@@ -280,6 +295,7 @@ NSDictionary *BCHIDThermalSummary(NSDictionary *hid) {
     NSMutableDictionary *m = [NSMutableDictionary dictionary];
     m[@"zones"] = zones;
     m[@"rows"] = temps;
+    if ([hid[@"all"] isKindOfClass:[NSArray class]]) m[@"all"] = hid[@"all"];
     // 显示用的顺序：电池 → 充电 IC → SoC → 无线 → 其他，各有就拿
     NSMutableArray *ordered = [NSMutableArray array];
     for (NSString *key in @[@"battery", @"charger", @"soc", @"wireless", @"storage"]) {

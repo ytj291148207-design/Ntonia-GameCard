@@ -15,6 +15,9 @@ extern NSDictionary *BCHIDThermalSummary(NSDictionary *hid);
 
 static NSString * const BCChgFile =
     @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.plist";
+// 与 Tweak.xm 里的 BCChargeClearFlag 必须是同一个路径
+static NSString * const BCChgClearFlag =
+    @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.clear";
 
 #pragma mark - 颜色与格式化
 
@@ -727,6 +730,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 
 @interface BCChgTempRow : UIView
 @property (nonatomic, strong) UILabel *name;
+@property (nonatomic, strong) UILabel *source;   // 原始传感器名，用来核对温度来源
 @property (nonatomic, strong) UILabel *value;
 @property (nonatomic, strong) BCChgThermalBar *bar;
 @end
@@ -739,6 +743,17 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     _name.font = [UIFont systemFontOfSize:12.5];
     _name.textColor = BCChgLabel2();
 
+    _source = [[UILabel alloc] init];
+    _source.font = [UIFont monospacedSystemFontOfSize:9 weight:UIFontWeightRegular];
+    _source.textColor = BCChgLabel3();
+    _source.lineBreakMode = NSLineBreakByTruncatingTail;
+    _source.hidden = YES;
+
+    UIStackView *labelBox = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _source]];
+    labelBox.axis = UILayoutConstraintAxisVertical;
+    labelBox.spacing = 1;
+    labelBox.alignment = UIStackViewAlignmentLeading;
+
     _value = [[UILabel alloc] init];
     _value.font = BCChgNumberFont(14, UIFontWeightSemibold);
     _value.textColor = BCChgLabel();
@@ -747,7 +762,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     _bar = [[BCChgThermalBar alloc] initWithFrame:CGRectZero];
     _bar.backgroundColor = [UIColor clearColor];
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _value, _bar]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[labelBox, _value, _bar]];
     stack.axis = UILayoutConstraintAxisHorizontal;
     stack.alignment = UIStackViewAlignmentCenter;
     stack.spacing = 10;
@@ -758,7 +773,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [stack.topAnchor constraintEqualToAnchor:self.topAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-        [_name.widthAnchor constraintEqualToConstant:58],
+        [labelBox.widthAnchor constraintEqualToConstant:96],
         [_value.widthAnchor constraintEqualToConstant:56],
         [_bar.heightAnchor constraintEqualToConstant:6],
     ]];
@@ -769,10 +784,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @interface BCChgThermalCard : BCChgCard
 @property (nonatomic, strong) UILabel *title;
 @property (nonatomic, strong) UILabel *peak;
+@property (nonatomic, strong) UILabel *detail;
 @property (nonatomic, strong) NSMutableArray<BCChgTempRow *> *rows;
 @property (nonatomic, strong) UIStackView *listStack;
-- (void)applyRows:(NSArray<NSDictionary *> *)rows;   // [{name, c}]
+@property (nonatomic, copy) void (^onTap)(void);
+- (void)applyRows:(NSArray<NSDictionary *> *)rows;   // [{name, c, src}]
 - (void)applyRecord:(NSDictionary *)rec;
+- (void)applySource:(BCChgTempRow *)row src:(NSString *)src;
+- (void)updateHeaderForRows:(NSArray<NSDictionary *> *)rows peak:(double)peak;
 @end
 
 @implementation BCChgThermalCard
@@ -790,6 +809,16 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     _peak.textColor = BCChgLabel2();
     _peak.textAlignment = NSTextAlignmentRight;
 
+    _detail = [[UILabel alloc] init];
+    _detail.font = [UIFont systemFontOfSize:11.5];
+    _detail.textColor = BCChgBlue();
+    _detail.text = @"明细 ›";
+    _detail.textAlignment = NSTextAlignmentRight;
+    _detail.hidden = YES;
+    _detail.userInteractionEnabled = YES;
+    [_detail addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                          action:@selector(handleTap)]];
+
     _rows = [NSMutableArray array];
     UIStackView *list = [[UIStackView alloc] init];
     list.axis = UILayoutConstraintAxisVertical;
@@ -802,8 +831,10 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     header.translatesAutoresizingMaskIntoConstraints = NO;
     [header addSubview:_title];
     [header addSubview:_peak];
+    [header addSubview:_detail];
     _title.translatesAutoresizingMaskIntoConstraints = NO;
     _peak.translatesAutoresizingMaskIntoConstraints = NO;
+    _detail.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:header];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -813,8 +844,12 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [header.heightAnchor constraintEqualToConstant:18],
         [_title.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
         [_title.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
-        [_peak.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+        [_detail.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+        [_detail.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [_detail.widthAnchor constraintEqualToConstant:40],
+        [_peak.trailingAnchor constraintEqualToAnchor:_detail.leadingAnchor constant:-6],
         [_peak.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [_peak.leadingAnchor constraintGreaterThanOrEqualToAnchor:_title.trailingAnchor constant:6],
 
         [list.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:9],
         [list.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
@@ -824,7 +859,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     return self;
 }
 
+- (void)handleTap {
+    if (self.onTap) self.onTap();
+}
+
 - (void)applyRows:(NSArray<NSDictionary *> *)rows {
+    // 有明细可看时才露入口（历史记录没有原始名，就不显示）
+    _detail.hidden = (self.onTap == nil);
+
     // 每秒刷新时行数一般不变，直接改文本，避免布局抖动
     if (rows.count > 0 && rows.count == self.rows.count) {
         BOOL same = YES;
@@ -837,6 +879,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
                 double c = [rows[i][@"c"] doubleValue];
                 self.rows[i].value.text = BCChgTempOK(c) ? [NSString stringWithFormat:@"%.1f°C", c] : @"—";
                 self.rows[i].bar.value = c;
+                [self applySource:self.rows[i] src:rows[i][@"src"]];
                 if (c > peak) peak = c;
             }
             [self updateHeaderForRows:rows peak:peak];
@@ -866,6 +909,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     for (NSDictionary *item in rows) {
         BCChgTempRow *row = [[BCChgTempRow alloc] initWithFrame:CGRectZero];
         row.name.text = item[@"name"];
+        [self applySource:row src:item[@"src"]];
         double c = [item[@"c"] doubleValue];
         row.value.text = BCChgTempOK(c) ? [NSString stringWithFormat:@"%.1f°C", c] : @"—";
         row.bar.value = c;
@@ -874,6 +918,12 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [self.rows addObject:row];
     }
     [self updateHeaderForRows:rows peak:peak];
+}
+
+- (void)applySource:(BCChgTempRow *)row src:(NSString *)src {
+    BOOL has = [src isKindOfClass:[NSString class]] && src.length;
+    row.source.hidden = !has;
+    row.source.text = has ? src : @"";
 }
 
 - (void)updateHeaderForRows:(NSArray<NSDictionary *> *)rows peak:(double)peak {
@@ -1342,6 +1392,219 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
 @end
 
+#pragma mark - 温度传感器明细
+
+// 「闪存 51.0°C」这种结论是从传感器名字里推出来的，名字本身必须能看到，
+// 否则归类错了谁也不知道。这一页把每一颗传感器的原始名、温度、归类和
+// 采纳/丢弃原因全列出来。
+@interface BCChgSensorRow : UIView
+@property (nonatomic, strong) UILabel *name;
+@property (nonatomic, strong) UILabel *meta;
+@property (nonatomic, strong) UILabel *value;
+@property (nonatomic, strong) UIView *dot;
+@end
+
+@implementation BCChgSensorRow
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _dot = [[UIView alloc] init];
+    _dot.layer.cornerRadius = 3.0;
+    _dot.translatesAutoresizingMaskIntoConstraints = NO;
+
+    _name = [[UILabel alloc] init];
+    _name.font = [UIFont monospacedSystemFontOfSize:11.5 weight:UIFontWeightRegular];
+    _name.textColor = BCChgLabel();
+    _name.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _name.numberOfLines = 1;
+
+    _meta = [[UILabel alloc] init];
+    _meta.font = [UIFont systemFontOfSize:10];
+    _meta.textColor = BCChgLabel3();
+    _meta.numberOfLines = 1;
+    _meta.lineBreakMode = NSLineBreakByTruncatingTail;
+
+    _value = [[UILabel alloc] init];
+    _value.font = BCChgNumberFont(14, UIFontWeightSemibold);
+    _value.textColor = BCChgLabel();
+    _value.textAlignment = NSTextAlignmentRight;
+    _value.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _meta]];
+    text.axis = UILayoutConstraintAxisVertical;
+    text.spacing = 1;
+    text.translatesAutoresizingMaskIntoConstraints = NO;
+
+    [self addSubview:_dot];
+    [self addSubview:text];
+    [self addSubview:_value];
+    [NSLayoutConstraint activateConstraints:@[
+        [_dot.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_dot.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_dot.widthAnchor constraintEqualToConstant:6],
+        [_dot.heightAnchor constraintEqualToConstant:6],
+
+        [text.leadingAnchor constraintEqualToAnchor:_dot.trailingAnchor constant:8],
+        [text.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [text.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [_value.leadingAnchor constraintGreaterThanOrEqualToAnchor:text.trailingAnchor constant:8],
+        [_value.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_value.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_value.widthAnchor constraintEqualToConstant:64],
+    ]];
+    return self;
+}
+@end
+
+@interface BCChargeSensorsController : UIViewController
+@property (nonatomic, strong) NSDictionary *hid;
+@end
+
+@implementation BCChargeSensorsController {
+    UIStackView *_stack;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = BCChgGroupBG();
+    self.title = @"温度传感器";
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"刷新"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(reload)];
+    _stack = BCChgInstallScroll(self);
+    [self rebuild];
+}
+
+- (void)reload {
+    self.hid = BCReadHIDSensors();
+    [self rebuild];
+}
+
+- (void)rebuild {
+    for (UIView *v in _stack.arrangedSubviews) {
+        [_stack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+
+    NSDictionary *hid = self.hid;
+    if (![hid isKindOfClass:[NSDictionary class]]) hid = BCReadHIDSensors();
+    NSArray *all = [hid[@"all"] isKindOfClass:[NSArray class]] ? hid[@"all"] : @[];
+
+    // 按温度降序，和卡片上的最高温对得上
+    NSArray *sorted = [all sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        double va = [a[@"v"] doubleValue], vb = [b[@"v"] doubleValue];
+        if (va == vb) return NSOrderedSame;
+        return va > vb ? NSOrderedAscending : NSOrderedDescending;
+    }];
+
+    NSUInteger adopted = 0;
+    for (NSDictionary *t in sorted) if ([t[@"ok"] boolValue]) adopted++;
+
+    // 概览
+    BCChgCard *top = [[BCChgCard alloc] initWithFrame:CGRectZero];
+    UILabel *big = [[UILabel alloc] init];
+    big.font = BCChgNumberFont(30, UIFontWeightMedium);
+    big.textColor = BCChgLabel();
+    big.text = [NSString stringWithFormat:@"%lu 颗", (unsigned long)all.count];
+    UILabel *bigUnit = [[UILabel alloc] init];
+    bigUnit.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    bigUnit.textColor = BCChgLabel2();
+    bigUnit.text = [NSString stringWithFormat:@"采纳 %lu 颗", (unsigned long)adopted];
+    UILabel *note = [[UILabel alloc] init];
+    note.font = [UIFont systemFontOfSize:12];
+    note.textColor = BCChgLabel2();
+    note.numberOfLines = 0;
+    note.text = @"数据来自 IO HID 事件系统（温度页 0xff00 / usage 5），"
+                @"温度已是 °C，每秒读一次。灰色点是被丢掉的读数。";
+    for (UILabel *l in @[big, bigUnit, note]) {
+        l.translatesAutoresizingMaskIntoConstraints = NO;
+        [top addSubview:l];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [big.topAnchor constraintEqualToAnchor:top.topAnchor constant:14],
+        [big.leadingAnchor constraintEqualToAnchor:top.leadingAnchor constant:16],
+        [bigUnit.leadingAnchor constraintEqualToAnchor:big.trailingAnchor constant:6],
+        [bigUnit.lastBaselineAnchor constraintEqualToAnchor:big.lastBaselineAnchor],
+        [note.topAnchor constraintEqualToAnchor:big.bottomAnchor constant:6],
+        [note.leadingAnchor constraintEqualToAnchor:top.leadingAnchor constant:16],
+        [note.trailingAnchor constraintEqualToAnchor:top.trailingAnchor constant:-16],
+        [note.bottomAnchor constraintEqualToAnchor:top.bottomAnchor constant:-14],
+    ]];
+    [_stack addArrangedSubview:top];
+
+    // 逐颗列表
+    BCChgCard *card = [[BCChgCard alloc] initWithFrame:CGRectZero];
+    UILabel *head = [[UILabel alloc] init];
+    head.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    head.textColor = BCChgLabel();
+    head.text = @"全部读数";
+    head.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:head];
+
+    UIStackView *list = [[UIStackView alloc] init];
+    list.axis = UILayoutConstraintAxisVertical;
+    list.spacing = 9;
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:list];
+
+    if (sorted.count == 0) {
+        UILabel *empty = [[UILabel alloc] init];
+        empty.font = [UIFont systemFontOfSize:11.5];
+        empty.textColor = BCChgLabel3();
+        empty.numberOfLines = 0;
+        empty.text = @"读不到温度页。可能是机型没暴露这组传感器，或者当前没有插电。";
+        [list addArrangedSubview:empty];
+    }
+
+    for (NSDictionary *t in sorted) {
+        BCChgSensorRow *row = [[BCChgSensorRow alloc] initWithFrame:CGRectZero];
+        row.name.text = t[@"name"];
+        double c = [t[@"v"] doubleValue];
+        row.value.text = BCChgTempOK(c) ? [NSString stringWithFormat:@"%.1f°C", c] : @"—";
+        BOOL ok = [t[@"ok"] boolValue];
+        row.dot.backgroundColor = ok ? BCChgGreen() : BCChgSep();
+        NSString *title = t[@"title"] ?: @"其他";
+        if (ok) {
+            row.meta.text = [NSString stringWithFormat:@"%@ · 采纳", title];
+        } else {
+            NSString *why = [t[@"why"] length] ? t[@"why"] : @"不可用";
+            row.meta.text = [NSString stringWithFormat:@"%@ · 丢弃（%@）", title, why];
+            row.name.textColor = BCChgLabel2();
+            row.value.textColor = BCChgLabel2();
+        }
+        [list addArrangedSubview:row];
+    }
+
+    [NSLayoutConstraint activateConstraints:@[
+        [head.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
+        [head.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [head.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+
+        [list.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:10],
+        [list.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [list.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
+    ]];
+    [_stack addArrangedSubview:card];
+
+    // 归类规则，写成能看懂的话
+    UILabel *rule = [[UILabel alloc] init];
+    rule.font = [UIFont systemFontOfSize:11];
+    rule.textColor = BCChgLabel3();
+    rule.numberOfLines = 0;
+    rule.text = @"「电池 / 充电 IC / 闪存 / SoC」这些标题是按传感器名字里的关键词分的，"
+                @"不是另外测的：nand、flash、ssd → 闪存；battery、gauge、cell → 电池；"
+                @"charger、usb、tcpm → 充电 IC；soc、pmu、die → SoC。"
+                @"关键词没命中的一律落到「其他」，不会硬塞进某个区。"
+                @"所以如果某颗明显不是闪存却被归到了闪存，把这颗的名字发我，我改映射表。";
+    [_stack addArrangedSubview:rule];
+}
+
+@end
+
 #pragma mark - 全部记录
 
 @interface BCChargeHistoryController : UIViewController
@@ -1389,6 +1652,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     BCChgSectionTitle *_historyTitle;
     UIStackView *_historyStack;
     BCChgLinkRow *_allRow;
+    BCChgLinkRow *_clearRow;
     UILabel *_footer;
 
     NSTimer *_timer;
@@ -1432,6 +1696,13 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     [_stack addArrangedSubview:_powerCard];
 
     _thermalCard = [[BCChgThermalCard alloc] initWithFrame:CGRectZero];
+    _thermalCard.onTap = ^{
+        __strong typeof(ws) strongSelf = ws;
+        if (!strongSelf) return;
+        BCChargeSensorsController *vc = [BCChargeSensorsController new];
+        vc.hid = strongSelf->_rtHid;
+        [strongSelf.navigationController pushViewController:vc animated:YES];
+    };
     [_stack addArrangedSubview:_thermalCard];
 
     _adapterCard = [[BCChgAdapterCard alloc] initWithFrame:CGRectZero];
@@ -1449,6 +1720,14 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     _allRow = [[BCChgLinkRow alloc] initWithFrame:CGRectZero];
     [_allRow addTarget:self action:@selector(openAllHistory) forControlEvents:UIControlEventTouchUpInside];
     [_stack addArrangedSubview:_allRow];
+
+    _clearRow = [[BCChgLinkRow alloc] initWithFrame:CGRectZero];
+    _clearRow.label.text = @"清除历史记录";
+    _clearRow.label.textColor = BCChgRed();
+    _clearRow.arrow.hidden = YES;
+    [_clearRow addTarget:self action:@selector(confirmClearHistory) forControlEvents:UIControlEventTouchUpInside];
+    _clearRow.hidden = YES;   // 没有历史时不显示
+    [_stack addArrangedSubview:_clearRow];
 
     _footer = [[UILabel alloc] init];
     _footer.font = [UIFont systemFontOfSize:11];
@@ -1655,7 +1934,9 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         NSArray *main = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"main"] : nil;
         NSMutableArray *rows = [NSMutableArray array];
         for (NSDictionary *t in main) {
-            [rows addObject:@{@"name": t[@"title"] ?: @"传感器", @"c": t[@"v"]}];
+            [rows addObject:@{@"name": t[@"title"] ?: @"传感器",
+                              @"c": t[@"v"],
+                              @"src": t[@"name"] ?: @""}];
         }
         if (!rows.count) {
             double t = [_rtBat[@"tempC"] doubleValue];
@@ -1724,6 +2005,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         _allRow.hidden = (count <= 5);
         _allRow.label.text = [NSString stringWithFormat:@"全部 %lu 条记录", (unsigned long)count];
     }
+    _clearRow.hidden = (count == 0);
 }
 
 - (void)openAllHistory {
@@ -1731,6 +2013,46 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     BCChargeHistoryController *vc = [BCChargeHistoryController new];
     vc.history = _history;
     [self.navigationController pushViewController:vc animated:YES];
+}
+
+- (void)confirmClearHistory {
+    NSUInteger n = _history.count;
+    NSString *msg = n
+        ? [NSString stringWithFormat:@"将删除全部 %lu 条充电记录。正在进行的这一次会保留，删除后无法恢复。",
+           (unsigned long)n]
+        : @"当前没有历史记录可清除。";
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"清除历史记录"
+                                                               message:msg
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) ws = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"清除"
+                                           style:UIAlertActionStyleDestructive
+                                         handler:^(UIAlertAction *a) {
+        __strong typeof(ws) strongSelf = ws;
+        [strongSelf doClearHistory];
+    }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)doClearHistory {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = [BCChgFile stringByDeletingLastPathComponent];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+
+    // 标记先落地。history 全在 SpringBoard 内存里，只删文件的话它 15 秒后落盘
+    // 又原样写回来；看到这个标记它才会把内存里的历史一起丢掉。
+    NSString *stamp = [NSString stringWithFormat:@"%.0f", [NSDate date].timeIntervalSince1970];
+    [stamp writeToFile:BCChgClearFlag atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [fm removeItemAtPath:BCChgFile error:NULL];
+
+    _store = @{};
+    _live = nil;
+    _history = @[];
+    [_tail removeAllObjects];
+    _historyBuilt = NSUIntegerMax;   // 强制重建历史区（0 会和初值相等被跳过）
+    _lastStoreRead = 0;
+    [self refresh];
 }
 
 @end
