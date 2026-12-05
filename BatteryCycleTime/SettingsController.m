@@ -129,8 +129,11 @@ static double BCTotalDischargeMah(NSDictionary *d) {
     double cap = BCCapacityFromState(d);
     double start = [d[@"cycleStartPercent"] doubleValue];
     double current = [d[@"lastBatteryPercent"] doubleValue];
-    if (cap > 0 && start > 0 && current >= 0 && start > current) {
-        return (start - current) / 100.0 * cap;
+    // 起点或当前值越界（老版本留下的脏数据）就整条作废，别拿它乘容量
+    if (start <= 0 || start > 100 || current < 0 || current > 100) return 0;
+    if (cap > 0 && start > current) {
+        // 一轮最多放掉一整块电池，超过就是数据不对
+        return MIN(cap, (start - current) / 100.0 * cap);
     }
     return 0;
 }
@@ -1252,7 +1255,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 static NSArray<NSDictionary *> *BCInfoBlocks(void) {
     return @[
         @{@"h": @"统计规则", @"b": @[
-            @"① 电量充满 100% 后拔掉充电器，本轮开始计时（第一次使用需要先充满一次）。",
+            @"① 拔掉充电器即开始一轮计时，起点就是当时的电量（首次安装也一样，不需要先充满）。想从 100% 开始更整齐，充到 100% 再拔即可。",
             @"② 亮屏、息屏按实测的屏幕状态分别累加，两者之和就是本轮合计。",
             @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始新的一轮。",
             @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新，并把最近几秒补上，所以秒数连续跳动。",
@@ -1546,14 +1549,15 @@ static NSString *BCClock(double value) {
 
     NSString *text;
     if (powerMode) {
-        if (pct >= 0) {
-            if (mah < 0) {
-                text = [NSString stringWithFormat:@"%.0f%%", pct * 100.0];
-            } else if (mah < 10) {
-                text = [NSString stringWithFormat:@"%.0f%% · %.1fmAh", pct * 100.0, mah];
-            } else {
-                text = [NSString stringWithFormat:@"%.0f%% · %.0fmAh", pct * 100.0, mah];
-            }
+        if (pct >= 0 && mah >= 0) {
+            text = mah < 10 ? [NSString stringWithFormat:@"%.0f%% · %.1fmAh", pct * 100.0, mah]
+                            : [NSString stringWithFormat:@"%.0f%% · %.0fmAh", pct * 100.0, mah];
+        } else if (pct >= 0) {
+            text = [NSString stringWithFormat:@"%.0f%%", pct * 100.0];
+        } else if (mah >= 0) {
+            // 「其他进程」这种合计行没有百分比，只给 mAh
+            text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
+                            : [NSString stringWithFormat:@"%.0fmAh", mah];
         } else {
             text = @"—";
         }
@@ -1764,8 +1768,8 @@ static NSInteger gProcSortMode = 1;
         double mah = -1;
         BOOL measured = NO;
         NSNumber *logged = self.appMahMap[bid];
-        if ([logged isKindOfClass:NSNumber.class] && logged.doubleValue >= 0) {
-            mah = logged.doubleValue * logScale;
+        if ([logged isKindOfClass:NSNumber.class] && logged.doubleValue >= 0 && totalMah > 0) {
+            mah = MIN(totalMah, logged.doubleValue * logScale);
             measured = YES;
         } else if (cpuOK && cpu > 0 && cpuTotal > 0.001 && totalMah > 0) {
             mah = cpu / cpuTotal * totalMah;
@@ -1793,8 +1797,8 @@ static NSInteger gProcSortMode = 1;
         BOOL cpuOK = (cpu > 0) || [procCPUOK[name] boolValue];
         double mah = -1;
         NSNumber *noded = nodeIndex[name.lowercaseString];
-        if ([noded isKindOfClass:NSNumber.class] && noded.doubleValue > 0) {
-            mah = noded.doubleValue * logScale;
+        if ([noded isKindOfClass:NSNumber.class] && noded.doubleValue > 0 && totalMah > 0) {
+            mah = MIN(totalMah, noded.doubleValue * logScale);
         } else if (cpuOK && cpu > 0 && cpuTotal > 0.001 && totalMah > 0) {
             mah = cpu / cpuTotal * totalMah;
         }
@@ -2322,10 +2326,11 @@ static NSInteger gProcSortMode = 1;
         }
         if (self.mode == 1) {
             if (mah >= 0) {
-                double share = self.totalMah > 0 ? mah / self.totalMah * 100.0 : 0;
+                double share = self.totalMah > 0 ? MIN(100.0, mah / self.totalMah * 100.0) : 0;
                 sub.text = [NSString stringWithFormat:@"%@ · 占比 %.0f%% · %@", cpuText, share, sourceText];
             } else {
-                sub.text = [NSString stringWithFormat:@"%@ · 运行 %@", cpuText, BCClock(run)];
+                // 本轮还没掉电时没有分母，不拿 PowerLog 的原始能耗硬凑一个 mAh
+                sub.text = [NSString stringWithFormat:@"%@ · 耗电待统计", cpuText];
             }
             if (mah >= 0) {
                 value.text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
@@ -2665,11 +2670,10 @@ static const NSInteger BCTagDot   = 9104;
 // 不再用 MobileGestalt 的 BatteryCurrentCapacity —— 它给的是百分比，
 // 当 mAh 差值用会算出「剩余 49mAh」「放电 3139mAh」这种错数。
 - (double)totalDischargeMah:(NSDictionary *)d {
-    double value = BCTotalDischargeMah(d);
-    if (value > 0) return value;
-    // PowerLog 能量总和（单位 1/1000 mAh）兜底，读得到才用。
-    if (self.powerLogTotalMah > 0) return self.powerLogTotalMah;
-    return 0;
+    // 只认「百分比差 × 容量」。PowerLog 的 totalMah 是整个查询窗口（最长 24 小时）
+    // 的能耗总和，不是本轮——刚拔线还没掉电时拿它兜底，会算出 159110mAh 这种
+    // 比电池容量大 35 倍的数字，再把每个应用的 mAh 一起放大。
+    return MAX(0, BCTotalDischargeMah(d));
 }
 
 - (double)batteryCapacityMah {
@@ -2748,12 +2752,16 @@ static const NSInteger BCTagDot   = 9104;
             pct = [cpus[bid] doubleValue] / cpuTotal;
         }
 
+        // 绝对 mAh 只在「本轮确实掉了电」时才算。还没掉电（totalMah=0）时
+        // PowerLog 的原始能耗值没有分母可校准，直接显示会变成几万 mAh。
         double mah = -1;
         NSNumber *logMah = [powerMah[bid] isKindOfClass:NSNumber.class] ? powerMah[bid] : nil;
-        if (logMah && logMah.doubleValue >= 0) {
-            mah = logMah.doubleValue * logScale;
-        } else if (pct >= 0 && totalMah > 0) {
-            mah = pct * totalMah;
+        if (totalMah > 0) {
+            if (logMah && logMah.doubleValue >= 0) {
+                mah = MIN(totalMah, logMah.doubleValue * logScale);
+            } else if (pct >= 0) {
+                mah = MIN(totalMah, pct * totalMah);
+            }
         }
         NSString *name = [names[bid] isKindOfClass:NSString.class] ? names[bid] : nil;
         [rows addObject:@{@"bid": bid,
@@ -2795,13 +2803,10 @@ static const NSInteger BCTagDot   = 9104;
     // 「其他进程」点进去的明细页列出了本轮所有进程（含应用），
     // 所以这一行的耗电应等于本轮全部放电量，而不是「扣除应用后的剩余」。
     // 否则「其他进程 + 应用」会和「本轮放电」对不上。
+    // 这一行是该页所有进程的合计，给百分比没有意义（永远是 100%），只显示 mAh；
+    // 没掉电时连 mAh 都给不出，显示「—」。
     double otherPct = -1;
-    double otherMah = -1;
-    double otherTotal = totalMah > 0 ? totalMah : self.powerLogTotalMah;
-    if (otherTotal > 0) {
-        otherPct = 1.0;
-        otherMah = otherTotal;
-    }
+    double otherMah = totalMah > 0 ? totalMah : -1;
     [rows addObject:@{@"bid": @"__other__",
                       @"name": @"其他进程",
                       @"sec": @(MAX(0.0, otherSec)),
@@ -2886,7 +2891,7 @@ static const NSInteger BCTagDot   = 9104;
     } else if ([d[@"hasStarted"] boolValue]) {
         status = @"本轮已结束，等待拔线";
     } else {
-        status = @"等待充满至 100%";
+        status = @"尚未开始 · 拔线后自动计时";
     }
 
     NSString *level = percent >= 0 ? [NSString stringWithFormat:@"%ld%%", (long)percent] : @"未知";
@@ -2941,7 +2946,7 @@ static const NSInteger BCTagDot   = 9104;
 
     // 与列表、总耗电用同一套口径，避免诊断数字和界面数字打架。
     double cycleMah = [self totalDischargeMah:d];
-    NSString *mahText = @"暂无记录";
+    NSString *mahText = [d[@"active"] boolValue] ? @"还没掉电" : @"暂无记录";
     if (cycleMah > 0 && cap > 100 && pct >= 0) {
         double startPctHere = [d[@"cycleStartPercent"] doubleValue];
         if (startPctHere > pct) {

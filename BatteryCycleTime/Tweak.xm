@@ -790,11 +790,11 @@ static void BCSample(void) {
                     BCFreezeCycle(now);                 // 插电：结束本轮，数值保留
                     gState[@"waitingForUnplug"] = @YES;
                     gDirty = YES;
-                } else if (BCFlag(@"hasStarted") || gSawFull) {
-                    BCStartCycle(now);                  // 拔线：从 0 开始新一轮
                 } else {
-                    gState[@"waitingForFullCharge"] = @YES;
-                    gDirty = YES;
+                    // 拔线就开新一轮，不再要求「首次必须先充满一次」：拔线时的
+                    // 电量和电池容量都读得到，满电只是让第一轮成为一次完整放电，
+                    // 不是数据前提。起点电量在诊断里能看到。
+                    BCStartCycle(now);
                 }
                 gCharging = charging;
                 gChargePending = 0;
