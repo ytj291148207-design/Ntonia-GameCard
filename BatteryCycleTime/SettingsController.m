@@ -541,6 +541,14 @@ static NSString *gPLSchemaError = nil;
 static NSString *gPLDisplayReason = nil;    // 诊断页用：为什么没接入
 // 老系统 / 部分机型把屏幕固定成 10 号，名字查不到时用它兜底。
 static const long long BCPLRootNodeDisplay = 10;
+// 射频（Wi-Fi / 蜂窝 / 基带 / 蓝牙）和屏幕是同一张能量表的同一个硬件维度，
+// 但名字各机型差异大，而且常常不止一个节点（WiFi 与 Baseband 分开记），
+// 所以认出来的值存成集合而不是单个编号。两种记法都保留，可能同时存在。
+static NSSet<NSNumber *> *gPLRadioRootValues = nil;   // A：RootNodeID 里代表射频的值
+static NSSet<NSNumber *> *gPLRadioOwnNodes  = nil;    // B：独立射频节点的 NodeID
+static NSString *gPLRadioSource = nil;                // 诊断用：认出的是哪一种
+static NSString *gPLRadioReason = nil;                // 诊断用：为什么没接入
+static NSArray<NSString *> *gPLRadioNames = nil;      // 诊断用：认出的节点名
 // App 前台亮屏时长的系统记录表。PowerLog 自己就按 App 记了 ScreenOnTime，
 // 比 SpringBoard 每 5 秒轮询 isFrontmost 更准，也不受私有属性改名影响。
 static NSString *gPLAppTimeTable = nil, *gPLAppTimeBundle = nil;
@@ -598,6 +606,71 @@ static NSArray<NSDictionary *> *BCPowerLogDisplayNodes(sqlite3 *db, NSString *ta
     return out;
 }
 
+// 射频硬件节点在节点表里的名字，各机型 / 系统版本差异很大：
+//   WiFi / WLAN / AppleBCMWLAN / Cellular / Baseband / BB / Modem / Radio /
+//   Bluetooth / Telephony / LTE …
+// 只能像屏幕那样按名字找。这里只认「明显是硬件」的名字：带域名、冒号、斜杠、
+// 空格的是 App 或守护进程节点，一律排除；wifid、networkd、apsd 这类以 d 结尾
+// 的短守护进程名也要排除，否则会把某个进程的全部耗电当成射频电。
+static BOOL BCIsRadioHardwareName(NSString *name) {
+    NSString *s = name.lowercaseString;
+    if (!s.length || s.length > 40) return NO;
+    if ([s containsString:@"."] || [s containsString:@":"] || [s containsString:@"/"] ||
+        [s containsString:@" "]) return NO;
+    if ([s hasPrefix:@"app"] || [s hasPrefix:@"daemon"] || [s hasPrefix:@"service"]) return NO;
+    if ([s isEqualToString:@"bb"]) return YES;   // 基带常用缩写，精确认
+    static NSArray *keys = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[@"wifi", @"wlan", @"cellular", @"baseband", @"modem",
+                 @"radio", @"bluetooth", @"telephony", @"lte"];
+    });
+    BOOL hit = NO;
+    for (NSString *k in keys) {
+        if ([s containsString:k]) { hit = YES; break; }
+    }
+    if (!hit) return NO;
+    // wifid / networkd / apsd：守护进程，不是硬件根节点。
+    if ([s hasSuffix:@"d"] && s.length <= 10) return NO;
+    return YES;
+}
+
+static NSArray<NSDictionary *> *BCPowerLogRadioNodes(sqlite3 *db, NSString *table,
+                                                     NSString *pkCol, NSString *numCol,
+                                                     NSString *nameCol) {
+    if (!table.length || !pkCol.length || !nameCol.length) return @[];
+    NSString *n = BCQuotedIdentifier(nameCol);
+    NSString *numSel = numCol.length ? BCQuotedIdentifier(numCol) : @"NULL";
+    NSArray *keys = @[@"wifi", @"wlan", @"cellular", @"baseband", @"modem",
+                      @"radio", @"bluetooth", @"telephony", @"lte"];
+    NSMutableArray *conds = [NSMutableArray array];
+    for (NSString *k in keys) {
+        [conds addObject:[NSString stringWithFormat:@"lower(%@) LIKE '%%%@%%'", n, k]];
+    }
+    [conds addObject:[NSString stringWithFormat:@"lower(%@) = 'bb'", n]];
+    NSString *sql = [NSString stringWithFormat:
+        @"SELECT %@, %@, %@ FROM %@ WHERE (%@) "
+         "AND instr(%@, '.') = 0 AND instr(%@, ':') = 0 AND instr(%@, '/') = 0 LIMIT 40",
+        BCQuotedIdentifier(pkCol), numSel, n, BCQuotedIdentifier(table),
+        [conds componentsJoinedByString:@" OR "], n, n, n];
+    NSMutableArray *out = [NSMutableArray array];
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            long long pk = sqlite3_column_int64(stmt, 0);
+            long long num = (sqlite3_column_type(stmt, 1) == SQLITE_NULL)
+                ? -1 : sqlite3_column_int64(stmt, 1);
+            const unsigned char *t = sqlite3_column_text(stmt, 2);
+            NSString *name = t ? [NSString stringWithUTF8String:(const char *)t] : @"";
+            if (pk > 0 && BCIsRadioHardwareName(name)) {
+                [out addObject:@{@"pk": @(pk), @"num": @(num), @"name": name ?: @""}];
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    return out;
+}
+
 static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
     NSTimeInterval now = [NSDate.date timeIntervalSince1970];
     if (gPLSchemaReady && now - gPLSchemaStamp < 300) return gPLSchemaValid;
@@ -607,6 +680,8 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
     gPLSchemaError = nil;
     gPLAppTimeTable = nil; gPLAppTimeBundle = nil;
     gPLAppTimeScreenOn = nil; gPLAppTimeStamp = nil;
+    gPLRadioRootValues = nil; gPLRadioOwnNodes = nil;
+    gPLRadioSource = nil; gPLRadioReason = nil; gPLRadioNames = nil;
 
     NSString *bestEnergyTable = nil, *bestEnergyCol = nil, *bestTimeCol = nil, *bestNodeFK = nil;
     NSString *bestNodeTable = nil, *bestNodePK = nil, *bestNameCol = nil, *bestRootCol = nil;
@@ -753,10 +828,58 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
                 gPLDisplayReason = @"找到了 Display 节点，但能量表里没有它的记录";
             }
         }
+
+        // 射频和屏幕共用这套探测：先按名字找节点，再分别拿主键 ID / 语义 NodeID
+        // 去 RootNodeID 列（硬件维度）和 NodeID 列（独立节点）试能量。射频可能有
+        // 多个节点（WiFi、Baseband 常常分开），所以结果存成集合，两种记法都保留。
+        NSArray *radioNodes = BCPowerLogRadioNodes(db, bestNodeTable, bestNodePK,
+                                                   bestNodeNumCol, bestNameCol);
+        NSMutableSet<NSNumber *> *roots = [NSMutableSet set];
+        NSMutableSet<NSNumber *> *owns = [NSMutableSet set];
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        for (NSDictionary *c in radioNodes) {
+            NSString *nm = c[@"name"] ?: @"";
+            long long pk = [c[@"pk"] longLongValue];
+            long long num = [c[@"num"] longLongValue];
+            BOOL got = NO;
+            if (bestRootCol.length) {
+                if (BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                        bestRootCol, pk) > 0) {
+                    [roots addObject:@(pk)]; got = YES;
+                }
+                if (num > 0 && num != pk &&
+                    BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                        bestRootCol, num) > 0) {
+                    [roots addObject:@(num)]; got = YES;
+                }
+            }
+            if (BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                    bestNodeFK, pk) > 0) {
+                [owns addObject:@(pk)]; got = YES;
+            }
+            if (num > 0 && num != pk &&
+                BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                    bestNodeFK, num) > 0) {
+                [owns addObject:@(num)]; got = YES;
+            }
+            if (got && nm.length) [names addObject:nm];
+        }
+        if (roots.count) gPLRadioRootValues = roots;
+        if (owns.count)  gPLRadioOwnNodes  = owns;
+        if (roots.count && owns.count)      gPLRadioSource = @"硬件维度 + 独立节点";
+        else if (roots.count)               gPLRadioSource = @"硬件维度";
+        else if (owns.count)                gPLRadioSource = @"独立节点";
+        else {
+            gPLRadioReason = radioNodes.count
+                ? @"找到了射频节点，但能量表里没有它的记录"
+                : @"节点表里没有 Wi-Fi / 蜂窝 / 基带节点";
+        }
+        gPLRadioNames = names;
         gPLSchemaValid = YES;
     } else {
         gPLSchemaError = @"未找到能量表/节点表";
         gPLDisplayReason = gPLSchemaError;
+        gPLRadioReason = gPLSchemaError;
     }
     return gPLSchemaValid;
 }
@@ -885,12 +1008,18 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     double displayEnergy = 0;      // 屏幕的总能耗（含已归到 App 的部分）
     double appDisplayEnergy = 0;   // 其中已经被系统归到具体 App 的部分
     double homeDisplayEnergy = 0;  // 归到 SpringBoard / backboardd 的部分（桌面、锁屏）
+    double radioEnergy = 0;        // 射频（Wi-Fi / 蜂窝 / 基带 / 蓝牙）总能耗
+    double appRadioEnergy = 0;     // 其中系统已经直接记到某个 App 名下的部分
+    double homeRadioEnergy = 0;    // 其中算在 SpringBoard / backboardd 行里的部分
     NSMutableDictionary<NSString *, NSNumber *> *sums = [NSMutableDictionary dictionary];
     // App -> 系统直接记在它名下的屏幕电。iOS 17/18 上 PowerLog 会把前台 App
     // 的屏幕电按 RootNodeID=Display 直接写进这个 App 的能量行里（同一行，
     // 不是独立节点），所以它已经含在 sums 里、不需要再摊；但界面上得说得出
     // 「这行含屏」，否则用户只会看到未归类一大坨，以为屏幕电没分下去。
     NSMutableDictionary<NSString *, NSNumber *> *displayByApp = [NSMutableDictionary dictionary];
+    // App -> 系统直接记在它名下的射频电。和屏幕一样，这部分已经在各 App 的能量
+    // 行里，不需要二次分摊，但界面上得说得出「这行含网」。
+    NSMutableDictionary<NSString *, NSNumber *> *radioByApp = [NSMutableDictionary dictionary];
     // 原始节点名 -> mAh。守护进程在 PowerLog 里也可能有独立节点（Daemon:xxx /
     // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
     NSMutableDictionary<NSString *, NSNumber *> *nodes = [NSMutableDictionary dictionary];
@@ -908,7 +1037,10 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         [sums removeAllObjects];
         [nodes removeAllObjects];
         [displayByApp removeAllObjects];
-        total = 0; rows = 0; displayEnergy = 0; appDisplayEnergy = 0; homeDisplayEnergy = 0;
+        [radioByApp removeAllObjects];
+        total = 0; rows = 0;
+        displayEnergy = 0; appDisplayEnergy = 0; homeDisplayEnergy = 0;
+        radioEnergy = 0; appRadioEnergy = 0; homeRadioEnergy = 0;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
             sqlite3_bind_double(stmt, 1, ws.doubleValue);
@@ -949,6 +1081,34 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
                         }
                     }
                 }
+                // 这一行是不是射频电：和屏幕同一套判定，只是射频可能有多个编号，
+                // 而且硬件维度（A）与独立节点（B）两种记法可能同时存在。
+                // hasRoot 时列序是 0=Name, 1=NodeID, 2=RootNodeID, 3=Energy。
+                BOOL isRadio = NO;
+                if (hasRoot && gPLRadioRootValues.count &&
+                    [gPLRadioRootValues containsObject:@(sqlite3_column_int64(stmt, 2))]) {
+                    isRadio = YES;
+                }
+                if (!isRadio && gPLRadioOwnNodes.count &&
+                    [gPLRadioOwnNodes containsObject:@(sqlite3_column_int64(stmt, 1))]) {
+                    isRadio = YES;
+                }
+                if (isRadio) {
+                    radioEnergy += energy;
+                    if (bid.length) {
+                        appRadioEnergy += energy;
+                        radioByApp[bid] = @([radioByApp[bid] doubleValue] + energy);
+                    } else if (nodeName.length) {
+                        NSString *lower = nodeName.lowercaseString;
+                        if ([lower containsString:@"springboard"] || [lower containsString:@"backboard"]) {
+                            homeRadioEnergy += energy;
+                        } else {
+                            // 独立射频硬件节点不是进程，别写进 nodes，
+                            // 否则进程页会多出一行 WiFi / Baseband。
+                            continue;
+                        }
+                    }
+                }
                 if (nodeName.length) {
                     nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
                 }
@@ -971,6 +1131,23 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         result[@"displayByApp"] = perApp;
     }
     result[@"homeDisplay"] = @(homeDisplayEnergy / 1000.0);
+    result[@"radio"] = @(radioEnergy / 1000.0);
+    result[@"appRadio"] = @(appRadioEnergy / 1000.0);
+    result[@"homeRadio"] = @(homeRadioEnergy / 1000.0);
+    {
+        NSMutableDictionary *perApp = [NSMutableDictionary dictionary];
+        for (NSString *bid in radioByApp) {
+            perApp[bid] = @([radioByApp[bid] doubleValue] / 1000.0);
+        }
+        result[@"radioByApp"] = perApp;
+    }
+    result[@"radioKnown"] = @(radioEnergy > 0);
+    result[@"radioSource"] = gPLRadioSource ?: @"";
+    result[@"radioNames"] = gPLRadioNames ?: @[];
+    if (gPLRadioSource.length && radioEnergy <= 0) {
+        gPLRadioReason = [NSString stringWithFormat:
+                          @"认出了 %@，但当前时间窗内没有射频记录", gPLRadioSource];
+    }
     // 认出了屏幕节点、但当前时间窗里一条屏幕记录都没有：如实写进诊断，
     // 别让界面只显示「未接入」而看不出是「认出来了但没数据」。
     if (gPLDisplaySource.length && displayEnergy <= 0) {
@@ -1585,7 +1762,8 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"「其他进程」点进去是本轮所有进程的排行（含应用），可切「按时长 / 按耗电」。",
             @"耗电优先用系统记录（标「实测」）；读不到该进程能耗的，才按 CPU 时间占比估算（标「估算」），只作参考。",
             @"屏幕是整块屏幕的开销，本来不属于哪个进程。插件会按「你亮屏使用每个应用的时间」把屏幕那部分电摊回去：连着刷两小时抖音，这两小时的屏幕电就记在抖音头上，行尾标「含屏」。已经由系统归过的那部分不重复算。",
-            @"剩下摊不出去的（桌面、锁屏、息屏待机、射频、内核）放在顶部「未归类（系统 / 射频 / 息屏）」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
+            @"射频（Wi-Fi / 蜂窝 / 基带 / 蓝牙）和屏幕一样按硬件维度拆：系统已经把某个 App 用的网络电直接记在它名下的，行尾标「含网」，不重复算；独立射频节点、桌面锁屏、息屏后台流量这些没主人的，按各 App「非屏幕实测能耗」占比摊回去，标「含网(估)」。不用前台亮屏时长——后台下载、息屏推送的流量跟前台时长完全不成比例。",
+            @"内核 / kernel_task 是系统开销（内核线程、驱动、中断、内存与文件系统、后台守护），跟哪个 App 在前台关系很弱，所以只留在「未归类」里显示，不摊给 App：硬按占比分只会把误差放大，数字看着更精细其实更假。剩下摊不出去的一起放在顶部「未归类」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
             @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
@@ -1593,6 +1771,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
             @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源，并按「屏幕占系统记录总能耗的比例 × 本轮实际放电量」折算后列出：屏幕约多少、系统已直接记到各 App 名下多少、桌面锁屏多少、还剩多少待摊。PowerLog 的原始能量值量纲不固定、窗口还可能是最近 24 小时，所以不直接写成 mAh。系统已经记到 App 名下的那部分不重复摊，行尾照样标「含屏」；剩下没归属的，按你前台亮屏使用各应用的时间摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
+            @"射频分摊：与屏幕同一张能量表、同一套探测，只是节点名不固定（WiFi / WLAN / Cellular / Baseband / Modem / Radio / Bluetooth / Telephony / BB），而且常常不止一个，所以「RootNodeID 硬件维度」与「独立射频节点」两种记法都认、编号存成集合。诊断里写出认出的节点名与来源，并按本轮放电量折算后列出射频总量、系统已记给 App 多少、还剩多少待摊。没接入时会带上原因，这时射频电继续留在「未归类」，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -1982,11 +2161,17 @@ static NSString *BCClock(double value) {
 @property(nonatomic) double powerAppDisplayMah;   // 其中系统已归到 App 的部分
 @property(nonatomic) double powerHomeDisplayMah;  // 其中算在 SpringBoard/backboardd 行里的部分
 @property(nonatomic) BOOL powerDisplayKnown;
+@property(nonatomic) double powerRadioMah;        // 射频硬件节点的总能耗（换算前）
+@property(nonatomic) double powerAppRadioMah;     // 其中系统已直接记到 App 的部分
+@property(nonatomic) double powerHomeRadioMah;    // 其中算在 SpringBoard/backboardd 的部分
+@property(nonatomic) BOOL powerRadioKnown;
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appMahMap;
 // App -> 系统已经直接记在它名下的屏幕电（中间值，×logScale 才是 mAh）。
 // 这部分不走二次分摊，但要在行尾标「含屏」——否则页面上看着像屏幕电没分给 App。
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appDisplayMap;
+// App -> 系统已经直接记在它名下的射频电，同样只标「含网」、不重复摊。
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appRadioMap;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *nodeMahMap;
 // PowerLog 按 App 记的前台亮屏秒数，屏幕分摊在 SpringBoard 采不到时用它兜底。
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appScreenOnMap;
@@ -2086,12 +2271,23 @@ static NSInteger gProcSortMode = 1;
             if ([sd isKindOfClass:NSNumber.class]) sysScreen = sd.doubleValue * logScale;
             sysScreen = MIN(sysScreen, mah);
         }
+        // 同一行的射频电：系统按 RootNodeID=WiFi/Baseband 直接记在 App 名下的
+        // 那部分，已经在 mah 里了，只是要标「含网」。屏幕与射频是这一行的两个
+        // 不同组成，两者相加不能超过 mah。
+        double sysRadio = 0;
+        if (mah >= 0) {
+            NSNumber *rd = self.appRadioMap[bid];
+            if ([rd isKindOfClass:NSNumber.class]) sysRadio = rd.doubleValue * logScale;
+            sysRadio = MIN(sysRadio, MAX(0.0, mah - sysScreen));
+        }
         [list addObject:@{@"key": [@"app:" stringByAppendingString:bid],
                           @"name": name,
                           @"run": @(run),
                           @"cpu": @(cpuOK ? cpu : -1),
                           @"mah": @(mah),
                           @"screen": @(sysScreen),
+                          @"radio": @(sysRadio),
+                          @"radioEst": @NO,
                           @"measured": @(measured),
                           @"app": @YES}];
     }
@@ -2193,6 +2389,59 @@ static NSInteger gProcSortMode = 1;
         }
     }
 
+    // 射频（Wi-Fi / 蜂窝 / 基带 / 蓝牙）分摊：系统已经直接按 App 记账的那部分
+    // 已经含在各行 mah 里，行尾标「含网」即可；剩下没有主人的（独立射频节点、
+    // 桌面锁屏、息屏后台流量）按「各 App 非屏幕实测能耗」的占比摊回。
+    // 这里刻意不用前台亮屏时长：后台下载、息屏推送、微信常驻收消息的流量跟
+    // 前台时长完全不成比例，用实测能耗当权重更贴近「谁在用这块电」，但仍只是
+    // 估算，行尾标「含网(估)」，诊断页也会把「待摊」单列出来。
+    // 摊出去的钱从「未归类」里出，账目仍然闭合。
+    if (self.powerRadioKnown && self.powerRadioMah > 0 && totalMah > 0 && list.count) {
+        double restRadio = MAX(0.0, self.powerRadioMah - self.powerAppRadioMah -
+                                    self.powerHomeRadioMah) * logScale;
+        double accountedPre = 0;
+        for (NSDictionary *row in list) {
+            double m = [row[@"mah"] doubleValue];
+            if (m >= 0) accountedPre += m;
+        }
+        restRadio = MIN(restRadio, MAX(0.0, totalMah - accountedPre));
+        if (restRadio > 0.5) {
+            NSMutableDictionary<NSString *, NSNumber *> *w = [NSMutableDictionary dictionary];
+            double wSum = 0;
+            for (NSDictionary *row in list) {
+                if (![row[@"app"] boolValue]) continue;
+                NSString *bid = [row[@"key"] substringFromIndex:4];
+                double e = [self.appMahMap[bid] doubleValue];
+                double s = [self.appDisplayMap[bid] doubleValue];
+                // 去掉屏幕电，剩下的主要是 CPU + 网络 + 其他，用它当射频权重。
+                double base = MAX(0.0, e - s);
+                if (base <= 0) base = e * 0.3;   // 能耗几乎全是屏幕的 App 给个小权重
+                if (base <= 0) continue;
+                w[bid] = @(base);
+                wSum += base;
+            }
+            if (wSum > 0) {
+                NSMutableArray *adjusted = [NSMutableArray arrayWithCapacity:list.count];
+                for (NSDictionary *row in list) {
+                    NSString *bid = [row[@"key"] hasPrefix:@"app:"]
+                        ? [row[@"key"] substringFromIndex:4] : nil;
+                    double ww = bid ? [w[bid] doubleValue] : 0;
+                    if (ww > 0) {
+                        NSMutableDictionary *m = [row mutableCopy];
+                        double share = restRadio * ww / wSum;
+                        m[@"mah"] = @([row[@"mah"] doubleValue] + share);
+                        m[@"radio"] = @([row[@"radio"] doubleValue] + share);
+                        if (share > 0.5) m[@"radioEst"] = @YES;
+                        [adjusted addObject:m];
+                    } else {
+                        [adjusted addObject:row];
+                    }
+                }
+                list = adjusted;
+            }
+        }
+    }
+
     if (self.mode == 1) {
         // 有耗电数的排前面；都没有就按 CPU，再按运行时长。
         [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -2226,11 +2475,15 @@ static NSInteger gProcSortMode = 1;
 
     if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
 
-    // 「未归类（系统 / 射频 / 息屏）」固定置顶，两种排序模式下都一眼能看到，
-    // 不用滚到底部找；它只显示 mAh，不参与时长 / 耗电的进度条基准。
+    // 「未归类」固定置顶，两种排序模式下都一眼能看到，不用滚到底部找；
+    // 它只显示 mAh，不参与时长 / 耗电的进度条基准。射频已接入时，
+    // 那部分电已经标到各行 / 摊回去了，行名就不再提「射频」。
     if (totalMah > 0) {
+        NSString *unName = self.powerRadioKnown
+            ? @"未归类（内核 / 息屏待机）"
+            : @"未归类（系统 / 射频 / 息屏）";
         [list insertObject:@{@"key": @"unaccounted",
-                             @"name": @"未归类（系统 / 射频 / 息屏）",
+                             @"name": unName,
                              @"run": @(-1),
                              @"cpu": @(-1),
                              @"mah": @(unaccountedMah),
@@ -2287,6 +2540,7 @@ static NSInteger gProcSortMode = 1;
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程排行"];
     [group setProperty:@"「耗电」优先用系统记录（标「实测」）；读不到进程能耗的，按 CPU 时间占比估算（标「估算」），用来看谁最费 CPU，不是精确电量。\n"
                       @"「实测·含屏」= 这行电里含屏幕耗电：系统直接记在它名下的，或按你亮屏使用它的时长摊进来的。\n"
+                      @"「含网」= 这行里含 Wi-Fi / 蜂窝电，系统按硬件维度直接记在 App 名下的实测部分；「含网(估)」= 独立射频节点 / 息屏后台那部分没主人的电，按各 App 非屏幕实测能耗占比摊回来的估算。\n"
                       @"顶部的「合计」= 各进程 + 未归类，正好等于本轮放电量；息屏待机的电也在「未归类」里。\n"
                       @"以 root 运行的系统守护进程，SpringBoard 读不到 CPU，只能显示运行时长，耗电列是「—」。"
                 forKey:@"footerText"];
@@ -2440,6 +2694,12 @@ static NSInteger gProcSortMode = 1;
             strongSelf.powerAppDisplayMah = [info[@"appDisplay"] doubleValue];
             strongSelf.powerHomeDisplayMah = [info[@"homeDisplay"] doubleValue];
             strongSelf.powerDisplayKnown = [info[@"displayKnown"] boolValue];
+            strongSelf.appRadioMap = [info[@"radioByApp"] isKindOfClass:NSDictionary.class]
+                ? info[@"radioByApp"] : @{};
+            strongSelf.powerRadioMah = [info[@"radio"] doubleValue];
+            strongSelf.powerAppRadioMah = [info[@"appRadio"] doubleValue];
+            strongSelf.powerHomeRadioMah = [info[@"homeRadio"] doubleValue];
+            strongSelf.powerRadioKnown = [info[@"radioKnown"] boolValue];
             strongSelf->_specifiers = nil;
             [strongSelf reloadSpecifiers];
             strongSelf.rowCount = [strongSelf displayRows].count;
@@ -2640,7 +2900,9 @@ static NSInteger gProcSortMode = 1;
         value.textColor = [UIColor labelColor];
     } else if (unaccounted) {
         // 无进程归属的耗电：两种排序模式下都只显示 mAh，不参与时长排序。
-        sub.text = @"桌面、锁屏、息屏待机、射频、内核等没有归到进程的耗电";
+        sub.text = self.powerRadioKnown
+            ? @"内核、系统服务、息屏待机等没有归到进程的耗电（射频已标记 / 分摊）"
+            : @"桌面、锁屏、息屏待机、射频、内核等没有归到进程的耗电";
         value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
         value.textColor = [UIColor labelColor];
     } else {
@@ -2649,6 +2911,12 @@ static NSInteger gProcSortMode = 1;
         // 「含屏」= 这行 mAh 里已经按亮屏使用时长摊进了屏幕耗电。
         if ([row[@"screen"] doubleValue] > 0.5) {
             sourceText = [sourceText stringByAppendingString:@"·含屏"];
+        }
+        // 「含网」= 这行里含 Wi-Fi / 蜂窝电。系统直接记账的是实测量，
+        // 按非屏幕能耗占比摊回来的是估算，后缀 (估) 区分，不混为一谈。
+        if ([row[@"radio"] doubleValue] > 0.5) {
+            sourceText = [sourceText stringByAppendingString:
+                          [row[@"radioEst"] boolValue] ? @"·含网(估)" : @"·含网"];
         }
         if (self.mode == 1) {
             if (mah >= 0) {
@@ -2791,6 +3059,7 @@ static const NSInteger BCTagDot   = 9104;
                            @[@"diagBattery", @"电池容量 / 剩余"],
                            @[@"diagPowerLog", @"PowerLog"],
                            @[@"diagScreen", @"屏幕分摊"],
+                           @[@"diagRadio", @"射频分摊"],
                            @[@"diagMah", @"本轮放电"]]) {
         // 这台机器根本读不到 PowerLog 的话，这一行不显示，免得天天看一条错误。
         if ([row[0] isEqualToString:@"diagPowerLog"] && !BCResolvePowerLogPath()) continue;
@@ -3401,6 +3670,49 @@ static const NSInteger BCTagDot   = 9104;
         }
     }
 
+    // 射频分摊状态：和屏幕用同一套折算（比例 × 本轮放电量），不直接写原始量纲。
+    // 另外把「认出了哪些节点名」也写出来，方便判断是不是把守护进程误认成硬件。
+    NSString *radioText = @"—";
+    if (self.powerInfo) {
+        if ([self.powerInfo[@"radioKnown"] boolValue]) {
+            NSString *src = [self.powerInfo[@"radioSource"] isKindOfClass:NSString.class]
+                ? self.powerInfo[@"radioSource"] : @"";
+            NSArray *names = [self.powerInfo[@"radioNames"] isKindOfClass:NSArray.class]
+                ? self.powerInfo[@"radioNames"] : @[];
+            NSString *namePart = @"";
+            if (names.count) {
+                NSArray *show = names.count > 3
+                    ? [names subarrayWithRange:NSMakeRange(0, 3)] : names;
+                namePart = [NSString stringWithFormat:@" [%@]",
+                            [show componentsJoinedByString:@", "]];
+            }
+            double cycleMah = [self totalDischargeMah:d];
+            double logTotal = self.powerLogTotalMah;
+            double scale = 1.0;
+            if (cycleMah > 0 && logTotal > 0) {
+                double s = cycleMah / logTotal;
+                if (s > 0.0001 && s < 100.0) scale = s;
+            }
+            double rm  = [self.powerInfo[@"radio"] doubleValue] * scale;
+            double arm = [self.powerInfo[@"appRadio"] doubleValue] * scale;
+            double hrm = [self.powerInfo[@"homeRadio"] doubleValue] * scale;
+            if (cycleMah > 0) rm = MIN(rm, cycleMah);
+            arm = MIN(arm, rm);
+            hrm = MIN(hrm, MAX(0.0, rm - arm));
+            double restm = MAX(0.0, rm - arm - hrm);
+            NSString *account = [NSString stringWithFormat:
+                @"射频约 %.0f mAh：系统记给 App %.0f · 桌面锁屏 %.0f · 待摊 %.0f（按本轮折算）",
+                rm, arm, hrm, restm];
+            NSString *head = src.length
+                ? [NSString stringWithFormat:@"已接入 · %@", src] : @"已接入";
+            radioText = [NSString stringWithFormat:@"%@%@ · %@", head, namePart, account];
+        } else {
+            radioText = gPLRadioReason.length
+                ? [NSString stringWithFormat:@"未接入 · %@", gPLRadioReason]
+                : @"未接入";
+        }
+    }
+
     self.values = @{
         @"screenOnSeconds": @{@"t": @"亮屏", @"v": [self clock:on], @"c": [UIColor labelColor], @"ic": BCSunYellow()},
         @"screenOffSeconds": @{@"t": @"息屏", @"v": [self clock:off], @"c": [UIColor labelColor], @"ic": BCNightBlue()},
@@ -3422,6 +3734,7 @@ static const NSInteger BCTagDot   = 9104;
         @"diagBattery": @{@"t": @"电池容量 / 剩余", @"v": batText, @"c": [UIColor secondaryLabelColor]},
         @"diagPowerLog": @{@"t": @"PowerLog", @"v": plText, @"c": [UIColor secondaryLabelColor]},
         @"diagScreen": @{@"t": @"屏幕分摊", @"v": screenText, @"c": [UIColor secondaryLabelColor]},
+        @"diagRadio": @{@"t": @"射频分摊", @"v": radioText, @"c": [UIColor secondaryLabelColor]},
         @"diagMah": @{@"t": @"本轮放电", @"v": mahText, @"c": [UIColor secondaryLabelColor]}
     };
 
@@ -3525,6 +3838,12 @@ static const NSInteger BCTagDot   = 9104;
         vc.powerAppDisplayMah = [self.powerInfo[@"appDisplay"] doubleValue];
         vc.powerHomeDisplayMah = [self.powerInfo[@"homeDisplay"] doubleValue];
         vc.powerDisplayKnown = [self.powerInfo[@"displayKnown"] boolValue];
+        vc.appRadioMap = [self.powerInfo[@"radioByApp"] isKindOfClass:NSDictionary.class]
+                         ? self.powerInfo[@"radioByApp"] : @{};
+        vc.powerRadioMah = [self.powerInfo[@"radio"] doubleValue];
+        vc.powerAppRadioMah = [self.powerInfo[@"appRadio"] doubleValue];
+        vc.powerHomeRadioMah = [self.powerInfo[@"homeRadio"] doubleValue];
+        vc.powerRadioKnown = [self.powerInfo[@"radioKnown"] boolValue];
         vc.appScreenOnMap = [self.powerInfo[@"appScreenOn"] isKindOfClass:NSDictionary.class]
                             ? self.powerInfo[@"appScreenOn"] : @{};
         [self.navigationController pushViewController:vc animated:YES];
