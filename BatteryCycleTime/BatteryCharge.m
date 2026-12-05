@@ -142,9 +142,19 @@ NSDictionary *BCReadChargeBattery(void) {
     // 插着线但充满时 IsCharging 可能为 false，「会话是否继续」要看 ExternalConnected。
     if (!external && charging) external = 1;
 
+    // 电量百分比优先用系统口径的 CurrentCapacity（0~100），和状态栏、设置里显示的
+    // 电量完全一致。原来用 AppleRawCurrentCapacity / AppleRawMaxCapacity 算，那是电芯
+    // 原始容量比，在 40% 附近会比系统低 1~2%，两个数并排出现会让人以为谁算错了。
+    // raw 容量仍然保留，用来算 mAh 和充入量。
+    int64_t sysPct = -1;
     double percent = -1;
-    if (currentMah > 0 && maxMah > 100) percent = currentMah / maxMah * 100.0;
-    if (percent < 0 || percent > 100.5) percent = -1;
+    if (BCReadIntProperty(service, CFSTR("CurrentCapacity"), &sysPct)
+        && sysPct >= 0 && sysPct <= 100) {
+        percent = (double)sysPct;
+    } else if (currentMah > 0 && maxMah > 100) {
+        percent = currentMah / maxMah * 100.0;
+        if (percent < 0 || percent > 100.5) percent = -1;
+    }
 
     IOObjectRelease(service);
 
