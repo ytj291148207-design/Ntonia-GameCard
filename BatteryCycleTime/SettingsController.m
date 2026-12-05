@@ -573,11 +573,15 @@ static NSArray<NSDictionary *> *BCPowerLogDisplayNodes(sqlite3 *db, NSString *ta
                                                        NSString *nameCol) {
     if (!table.length || !pkCol.length || !nameCol.length) return @[];
     NSString *numSel = numCol.length ? BCQuotedIdentifier(numCol) : @"NULL";
+    // 排除带点/冒号的名字：那些是 App / 守护进程节点（com.xxx.display 之类），
+    // 不是硬件节点，误认成屏幕会把整个 App 的耗电都当成屏幕电。
     NSString *sql = [NSString stringWithFormat:
-        @"SELECT %@, %@, %@ FROM %@ WHERE lower(%@) LIKE '%%display%%' "
-         "OR lower(%@) LIKE '%%backlight%%' LIMIT 12",
+        @"SELECT %@, %@, %@ FROM %@ WHERE (lower(%@) LIKE '%%display%%' "
+         "OR lower(%@) LIKE '%%backlight%%') AND instr(%@, '.') = 0 "
+         "AND instr(%@, ':') = 0 LIMIT 12",
         BCQuotedIdentifier(pkCol), numSel, BCQuotedIdentifier(nameCol),
-        BCQuotedIdentifier(table), BCQuotedIdentifier(nameCol), BCQuotedIdentifier(nameCol)];
+        BCQuotedIdentifier(table), BCQuotedIdentifier(nameCol), BCQuotedIdentifier(nameCol),
+        BCQuotedIdentifier(nameCol), BCQuotedIdentifier(nameCol)];
     NSMutableArray *out = [NSMutableArray array];
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
