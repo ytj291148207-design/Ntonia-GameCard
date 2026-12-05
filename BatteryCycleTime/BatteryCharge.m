@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <IOKit/IOKitLib.h>
+#import <dlfcn.h>
+#import <math.h>
 
 // 「充电记录」用的电池读数。
 //
@@ -137,4 +139,38 @@ NSDictionary *BCReadChargeBattery(void) {
         @"external":    @(external != 0),
         @"full":        @(full != 0)
     };
+}
+
+// 充电器身份与协商档位。IOPSCopyExternalPowerAdapterDetails 是 powerd 的私有接口，
+// 越狱进程能直接调；沙盒里也能用，所以没有额外权限要求。
+//
+// 注意：Voltage / Current 是这档 PD 的「上限」，不是实测值——实测在 VQ0u/IQ0u。
+NSDictionary *BCReadAdapterDetails(void) {
+    typedef CFDictionaryRef (*BCAdapterDetailsFn)(void);
+    static BCAdapterDetailsFn fn = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (handle) fn = (BCAdapterDetailsFn)dlsym(handle, "IOPSCopyExternalPowerAdapterDetails");
+    });
+    if (!fn) return nil;
+
+    CFDictionaryRef details = fn();
+    if (!details) return nil;
+    NSDictionary *d = (__bridge_transfer NSDictionary *)details;
+    if (![d isKindOfClass:[NSDictionary class]] || d.count == 0) return nil;
+
+    NSString *name = d[@"Name"] ?: d[@"Description"] ?: d[@"Manufacturer"];
+    double watts = [d[@"Watts"] doubleValue];
+    double mv = [d[@"Voltage"] doubleValue] ?: [d[@"AdapterVoltage"] doubleValue];
+    double ma = [d[@"Current"] doubleValue];
+    BOOL wireless = [d[@"IsWireless"] boolValue];
+
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    if ([name isKindOfClass:[NSString class]] && name.length) m[@"name"] = name;
+    if (watts > 0) m[@"watts"] = @(watts);
+    if (mv > 0) m[@"mv"] = @(mv);
+    if (ma > 0) m[@"ma"] = @(ma);
+    if (wireless) m[@"wireless"] = @YES;
+    return m.count ? m : nil;
 }

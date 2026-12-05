@@ -143,6 +143,55 @@ static NSDate *gLastChargeTick = nil;
 // BatteryCharge.m 是纯 ObjC/C 编译单元，这里必须按 C 符号链接，
 // 否则 ObjC++ 会把名字 mangle 成 _Z19BCReadChargeBatteryv，链接找不到。
 extern "C" NSDictionary *BCReadChargeBattery(void);
+extern "C" NSDictionary *BCReadHIDSensors(void);
+extern "C" NSDictionary *BCReadAdapterDetails(void);
+extern "C" double BCHIDPowerValue(NSDictionary *power, NSArray<NSString *> *nameFragments);
+
+// 从 HID 电源页算「充电器输入 → 电池」的功率流。
+// VQ0u/IQ0u 是 USB-C 口上的电压电流，VQ0l/VP0u + IQ0B 是电芯侧。
+// 读不到就返回 nil，界面隐藏这一行，不显示 0。
+static NSDictionary *BCPowerFlow(NSDictionary *hid) {
+    if (![hid isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *power = hid[@"power"];
+    if (![power isKindOfClass:[NSDictionary class]] || power.count == 0) return nil;
+
+    double inV = BCHIDPowerValue(power, @[@"VQ0u"]);
+    double inA = BCHIDPowerValue(power, @[@"IQ0u"]);
+    double batV = BCHIDPowerValue(power, @[@"VQ0l", @"VP0u"]);
+    double batA = BCHIDPowerValue(power, @[@"IQ0B"]);
+
+    BOOL hasIn = (inV > 1 && inV < 30 && inA > 0.01 && inA < 10);
+    BOOL hasBat = (batV > 2 && batV < 30 && batA > 0.01 && batA < 15);
+    if (!hasIn && !hasBat) return nil;
+
+    double inW = hasIn ? inV * inA : 0;
+    double batW = hasBat ? batV * batA : 0;
+    // 电芯侧功率高于口上很常见（升压/多相），这时不硬算损耗，只报两端。
+    double lossW = (hasIn && hasBat && inW >= batW) ? inW - batW : 0;
+    double eff = (hasIn && hasBat && inW > 0.5 && batW > 0) ? MIN(batW / inW, 1.0) * 100.0 : 0;
+
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    m[@"inW"] = @(inW);
+    m[@"batW"] = @(batW);
+    m[@"lossW"] = @(lossW);
+    m[@"eff"] = @(eff);
+    m[@"hasIn"] = @(hasIn);
+    m[@"hasBat"] = @(hasBat);
+    if (hasIn) m[@"inV"] = @(inV);
+    if (hasIn) m[@"inA"] = @(inA);
+    return m;
+}
+
+// 全机温度里最高的一个，用于曲线和记录。HID 读不到时退回电池温度。
+static NSDictionary *BCHottestTemp(NSDictionary *hid) {
+    if (![hid isKindOfClass:[NSDictionary class]]) return nil;
+    NSArray *temps = hid[@"temps"];
+    if (![temps isKindOfClass:[NSArray class]] || temps.count == 0) return nil;
+    NSDictionary *top = temps.firstObject;   // BCHIDSensors 已按温度降序
+    double c = [top[@"v"] doubleValue];
+    if (!(c > -40 && c < 150)) return nil;
+    return @{@"name": top[@"name"] ?: @"", @"c": @(c)};
+}
 
 #pragma mark - 状态读写
 
@@ -965,17 +1014,30 @@ static void BCChargeBegin(NSDate *now, NSDictionary *bat) {
     live[@"endTemp"] = @(t);
     live[@"minTemp"] = @(t);
     live[@"maxTemp"] = @(t);
+    // 充电器身份只在开始时读一次，中途换头会重新开始一段会话，所以不用每帧读
+    NSDictionary *adapter = BCReadAdapterDetails();
+    if (adapter) live[@"adapter"] = adapter;
     live[@"mah"] = @0;
     live[@"wh"] = @0;
     live[@"peakW"] = @0;
     live[@"peakWT"] = @0;
+    // 充电器输入 / 电芯侧能量与峰值，HID 读不到时这些字段保持 0 / -1，界面自动隐藏
+    live[@"inWh"] = @0;
+    live[@"batWh"] = @0;
+    live[@"peakInW"] = @0;
+    live[@"peakInWT"] = @0;
+    live[@"maxHotC"] = @(-1);
+    live[@"maxHotName"] = @"";
+    live[@"hotName"] = @"";
+    live[@"hotC"] = @(-1);
+    live[@"lastHot"] = @(-1);
     live[@"lastPercent"] = @(p);
     live[@"lastMah"] = @(cur);
     live[@"lastTemp"] = @(t);
     live[@"lastW"] = @0;
     live[@"lastAmp"] = @(-1);
     NSMutableArray *pts = [NSMutableArray array];
-    [pts addObject:@{@"t": @0, @"p": @(p), @"temp": @(t), @"w": @0}];
+    [pts addObject:@{@"t": @0, @"p": @(p), @"temp": @(t), @"hot": @(-1), @"w": @0}];
     live[@"points"] = pts;
     gCharge[@"live"] = live;
     gLastChargeTick = now;
@@ -984,7 +1046,7 @@ static void BCChargeBegin(NSDate *now, NSDictionary *bat) {
 }
 
 // 采样一个点。充入 mAh 优先用「原始容量差」（最准），读不到再按电流积分。
-static void BCChargeSample(NSDate *now, NSDictionary *bat) {
+static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
     NSMutableDictionary *live = BCChargeLive();
     if (!live) return;
     NSDate *start = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : now;
@@ -1033,6 +1095,37 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat) {
         live[@"endTemp"] = @(temp);
     }
 
+    // 充电器输入 → 电芯的功率流。VQ0u/IQ0u 和 VQ0l/VP0u+IQ0B 都读得到才有意义。
+    NSDictionary *flow = BCPowerFlow(hid);
+    if (flow) {
+        live[@"lastFlow"] = flow;
+        if ([flow[@"hasIn"] boolValue] && !reachedFull) {
+            double inW = [flow[@"inW"] doubleValue];
+            if (inW > [live[@"peakInW"] doubleValue]) {
+                live[@"peakInW"] = @(inW);
+                live[@"peakInWT"] = @(elapsed);
+            }
+            live[@"inWh"] = @([live[@"inWh"] doubleValue] + inW * dt / 3600.0);
+        }
+        if ([flow[@"hasBat"] boolValue] && !reachedFull) {
+            live[@"batWh"] = @([live[@"batWh"] doubleValue] + [flow[@"batW"] doubleValue] * dt / 3600.0);
+        }
+    }
+
+    // 全机最热传感器：曲线和「最高温」用它，比单个电池温度更能说明手机烫不烫。
+    NSDictionary *hot = BCHottestTemp(hid);
+    double hotC = -1;
+    if (hot) {
+        hotC = [hot[@"c"] doubleValue];
+        if (hotC > [live[@"maxHotC"] doubleValue]) {
+            live[@"maxHotC"] = @(hotC);
+            live[@"maxHotName"] = hot[@"name"] ?: @"";
+        }
+        live[@"hotName"] = hot[@"name"] ?: @"";
+        live[@"hotC"] = @(hotC);
+        live[@"lastHot"] = @(hotC);
+    }
+
     // 100% 以后停表：后面的涓流不计入「用时」和曲线，避免插一晚上显示 8 小时。
     if (p >= 99.5 && ![live[@"fullAt"] isKindOfClass:[NSDate class]]) {
         live[@"fullAt"] = now;
@@ -1045,6 +1138,7 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat) {
         [pts addObject:@{@"t": @(elapsed),
                          @"p": @(MAX(0, p)),
                          @"temp": @(hasTemp ? temp : -1),
+                         @"hot": @(hotC),
                          @"w": @(w)}];
         // 单次充电超过 5 小时只保留最近 6000 点（约 5 小时），内存不无限涨
         if (pts.count > 6000) [pts removeObjectsInRange:NSMakeRange(0, pts.count - 6000)];
@@ -1121,6 +1215,21 @@ static void BCChargeFinish(NSDate *now, NSDictionary *bat, BOOL aborted) {
     rec[@"points"] = BCChargeThin(pts, BCChargePointLimit);
     rec[@"aborted"] = @(aborted);
 
+    // 功率流与全机温度：旧记录没有这些键，读取方按 0 / -1 处理即可。
+    double inWh = [live[@"inWh"] doubleValue];
+    double batWh = [live[@"batWh"] doubleValue];
+    double avgInW = seconds > 1 ? inWh / (seconds / 3600.0) : 0;
+    double avgBatW = seconds > 1 ? batWh / (seconds / 3600.0) : 0;
+    rec[@"avgInW"] = @(MAX(0, avgInW));
+    rec[@"avgBatW"] = @(MAX(0, avgBatW));
+    rec[@"avgLossW"] = @((avgInW > 0.5 && avgInW >= avgBatW) ? avgInW - avgBatW : 0);
+    rec[@"avgEff"] = @((avgInW > 0.5 && avgBatW > 0) ? MIN(avgBatW / avgInW, 1.0) * 100.0 : 0);
+    rec[@"peakInW"] = live[@"peakInW"] ?: @0;
+    rec[@"peakInWT"] = live[@"peakInWT"] ?: @0;
+    rec[@"maxHotC"] = live[@"maxHotC"] ?: @(-1);
+    rec[@"maxHotName"] = live[@"maxHotName"] ?: @"";
+    rec[@"adapter"] = live[@"adapter"] ?: @{};
+
     NSMutableArray *history = BCChargeHistory();
     [history insertObject:rec atIndex:0];
     if (history.count > 100) {
@@ -1131,7 +1240,7 @@ static void BCChargeFinish(NSDate *now, NSDictionary *bat, BOOL aborted) {
 }
 
 // 每 3 秒跑一次。插拔各确认两次（6 秒）才动作，避免读数抖一下断成两段。
-static void BCChargePollWithBattery(NSDictionary *bat) {
+static void BCChargePollWithBattery(NSDictionary *bat, NSDictionary *hid) {
     if (!gReady) return;
     if (!gCharge) BCChargeLoad();
     if (!bat) bat = BCChargeFallbackSnapshot();
@@ -1169,7 +1278,7 @@ static void BCChargePollWithBattery(NSDictionary *bat) {
     }
 
     if (BCChargeLive()) {
-        BCChargeSample(now, bat);
+        BCChargeSample(now, bat, hid);
         // 已充满就不再频繁落盘，等拔线时一次性收尾。
         NSMutableDictionary *live = BCChargeLive();
         if (live && ![live[@"fullAt"] isKindOfClass:[NSDate class]]) BCChargeSave(NO);
@@ -1186,7 +1295,12 @@ static void BCChargePoll(void) {
     });
     dispatch_async(queue, ^{
         NSDictionary *bat = BCReadChargeBattery();
-        dispatch_async(dispatch_get_main_queue(), ^{ BCChargePollWithBattery(bat); });
+        // 只在插着电的时候读 HID：拔电后充电器传感器本来就没了，也省掉每秒枚举服务的开销。
+        NSDictionary *hid = nil;
+        if ([bat[@"external"] boolValue] || [bat[@"charging"] boolValue]) {
+            hid = BCReadHIDSensors();
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ BCChargePollWithBattery(bat, hid); });
     });
 }
 

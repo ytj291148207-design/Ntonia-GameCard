@@ -1665,6 +1665,40 @@ static NSString *BCChargeDuration(double seconds) {
 // 电池温度的合理区间。超出这个范围说明单位没对上或者读串了（曾经出现过 118.8°C），
 // 一律按无效处理：不画线、不参与最高温、显示 —。
 static BOOL BCChargeTempOK(double t) { return (t > -10.0 && t < 65.0); }
+
+// 记录里的「机身最高温」。旧记录没有 maxHotC 这个键，直接 doubleValue 会得到 0，
+// 而 0°C 正好落在有效区间里，会显示成 0.0°C——所以必须按键存在与否判断。
+static double BCMaxHot(NSDictionary *rec) {
+    NSNumber *n = [rec[@"maxHotC"] isKindOfClass:[NSNumber class]] ? rec[@"maxHotC"] : nil;
+    if (n && BCChargeTempOK(n.doubleValue)) return n.doubleValue;
+    return [rec[@"maxTemp"] doubleValue];
+}
+
+// 曲线上的温度点：优先用「全机最热」（hot），旧记录没有这个字段就退回电池温度。
+static double BCPointTemp(NSDictionary *pt) {
+    double h = [pt[@"hot"] doubleValue];
+    if (BCChargeTempOK(h)) return h;
+    return [pt[@"temp"] doubleValue];
+}
+
+// 把 HID 的原始传感器名缩成能放进一行的小标签。名字因机型而异，认不出来就截断原名。
+static NSString *BCChargeShortSensorName(NSString *raw) {
+    if (![raw isKindOfClass:[NSString class]] || raw.length == 0) return @"";
+    NSString *s = raw.lowercaseString;
+    if ([s containsString:@"tdie"] || [s containsString:@"tcal"] || [s containsString:@"soc"] ||
+        [s containsString:@"cpu"] || [s containsString:@"gpu"] || [s containsString:@"ane"] ||
+        [s containsString:@"pmu"]) return @"SoC";
+    if ([s containsString:@"charger"] || [s containsString:@"chg"] || [s containsString:@"tcpm"] ||
+        [s containsString:@"usb"] || [s containsString:@"vbus"]) return @"充电 IC";
+    if ([s containsString:@"gauge"] || [s containsString:@"batt"] || [s containsString:@"cell"]) return @"电池";
+    if ([s containsString:@"nand"] || [s containsString:@"ssd"] || [s containsString:@"flash"]) return @"闪存";
+    if ([s containsString:@"wlc"] || [s containsString:@"coil"] || [s containsString:@"magsafe"]) return @"无线线圈";
+    if ([s containsString:@"cam"]) return @"相机";
+    if ([s containsString:@"modem"] || [s containsString:@"baseband"] || [s containsString:@"wifi"] ||
+        [s containsString:@"antenna"] || [s containsString:@"cellular"]) return @"基带";
+    if ([s containsString:@"display"] || [s containsString:@"lcd"] || [s containsString:@"oled"]) return @"屏幕";
+    return raw.length > 14 ? [[raw substringToIndex:14] stringByAppendingString:@"…"] : raw;
+}
 static NSString *BCChargeTempText(double t) {
     return BCChargeTempOK(t) ? [NSString stringWithFormat:@"%.1f°C", t] : @"—";
 }
@@ -1753,7 +1787,7 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
         if (p >= 0 && p <= 105) {
             minP = MIN(minP, p); maxP = MAX(maxP, p);
         }
-        double t = [pt[@"temp"] doubleValue];
+        double t = BCPointTemp(pt);
         if (BCChargeTempOK(t)) {
             minT = MIN(minT, t); maxT = MAX(maxT, t);
         }
@@ -1829,7 +1863,7 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
         UIBezierPath *temp = [UIBezierPath bezierPath];
         BOOL tempOpen = NO;
         for (NSDictionary *pt in pts) {
-            double t = [pt[@"temp"] doubleValue];
+            double t = BCPointTemp(pt);
             if (!BCChargeTempOK(t)) { tempOpen = NO; continue; }
             CGPoint point = CGPointMake(BC_X([pt[@"t"] doubleValue]), BC_Y_T(t));
             if (!tempOpen) { [temp moveToPoint:point]; tempOpen = YES; }
@@ -1846,7 +1880,7 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
     if (hasTemp) {
         double peakT = -1000, peakAt = 0;
         for (NSDictionary *pt in pts) {
-            double t = [pt[@"temp"] doubleValue];
+            double t = BCPointTemp(pt);
             if (BCChargeTempOK(t) && t > peakT) { peakT = t; peakAt = [pt[@"t"] doubleValue]; }
         }
         if (peakT > -100) {
@@ -1948,7 +1982,7 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
 
     _legendTemp = [UILabel new];
     _legendTemp.font = [UIFont systemFontOfSize:10];
-    _legendTemp.text = @"● 温度";
+    _legendTemp.text = @"● 机身温度";
     _legendTemp.textColor = [UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:1.0];
     [_legendRow addSubview:_legendTemp];
 
@@ -2076,12 +2110,147 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
     double wh = [rec[@"wh"] doubleValue];
     double avgW = [rec[@"avgW"] doubleValue];
     if (avgW <= 0 && wh > 0 && sec > 1) avgW = wh / (sec / 3600.0);
-    double maxTemp = [rec[@"maxTemp"] doubleValue];
+    double maxTemp = BCMaxHot(rec);
 
     self.values[0].attributedText = BCMetricText(BCChargeGrouped(mah), @"mAh");
     self.values[1].attributedText = BCMetricText(BCChargeDuration(sec), @"");
     self.values[2].attributedText = BCMetricText(avgW > 0 ? [NSString stringWithFormat:@"%.1f", avgW] : @"—", @"W");
     self.values[3].attributedText = BCMetricText(BCChargeTempOK(maxTemp) ? [NSString stringWithFormat:@"%.1f", maxTemp] : @"—", @"°C");
+}
+
+@end
+
+#pragma mark - 充电功率流 + 温度
+
+// 充电器口上的功率 → 电芯的功率，中间差是线材和充电 IC 的损耗（基本都变成热）。
+// 数据来自 HID 的 VQ0u×IQ0u 与 VQ0l×IQ0B；读不到时整张卡隐藏，不显示 0 误导人。
+@interface BCChargeFlowView : UIView
+@property(nonatomic,strong) UILabel *flowLabel;    // 27.0 W → 23.5 W
+@property(nonatomic,strong) UILabel *effLabel;     // 效率 87%
+@property(nonatomic,strong) UILabel *lossLabel;    // 损耗 3.5 W · Apple 35W
+@property(nonatomic,strong) UILabel *tempLabel;    // 最高 41.2°C（SoC）· 电池 38.5°C
+- (BOOL)applyRecord:(NSDictionary *)rec live:(BOOL)live;
+@end
+
+@implementation BCChargeFlowView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.layer.cornerRadius = 10;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+
+    _flowLabel = [UILabel new];
+    _flowLabel.font = [UIFont monospacedDigitSystemFontOfSize:19 weight:UIFontWeightSemibold];
+    _flowLabel.textColor = [UIColor labelColor];
+    [self addSubview:_flowLabel];
+
+    _effLabel = [UILabel new];
+    _effLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium];
+    _effLabel.textColor = BCOrange();
+    _effLabel.textAlignment = NSTextAlignmentRight;
+    [self addSubview:_effLabel];
+
+    _lossLabel = [UILabel new];
+    _lossLabel.font = [UIFont systemFontOfSize:11];
+    _lossLabel.textColor = [UIColor secondaryLabelColor];
+    [self addSubview:_lossLabel];
+
+    _tempLabel = [UILabel new];
+    _tempLabel.font = [UIFont systemFontOfSize:11];
+    _tempLabel.textColor = [UIColor secondaryLabelColor];
+    _tempLabel.numberOfLines = 1;
+    _tempLabel.adjustsFontSizeToFitWidth = YES;
+    _tempLabel.minimumScaleFactor = 0.8;
+    [self addSubview:_tempLabel];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width, pad = 14;
+    self.flowLabel.frame = CGRectMake(pad, 10, W - pad * 2 - 70, 24);
+    self.effLabel.frame = CGRectMake(W - pad - 72, 14, 72, 18);
+    self.lossLabel.frame = CGRectMake(pad, 36, W - pad * 2, 15);
+    self.tempLabel.frame = CGRectMake(pad, 55, W - pad * 2, 15);
+}
+
+- (BOOL)applyRecord:(NSDictionary *)rec live:(BOOL)live {
+    if (![rec isKindOfClass:[NSDictionary class]]) {
+        self.hidden = YES;
+        return NO;
+    }
+
+    double inW = 0, batW = 0, lossW = 0, eff = 0;
+    NSDictionary *flow = [rec[@"lastFlow"] isKindOfClass:[NSDictionary class]] ? rec[@"lastFlow"] : nil;
+    if (live && flow) {
+        inW = [flow[@"inW"] doubleValue];
+        batW = [flow[@"batW"] doubleValue];
+        lossW = [flow[@"lossW"] doubleValue];
+        eff = [flow[@"eff"] doubleValue];
+    } else {
+        inW = [rec[@"avgInW"] doubleValue];
+        batW = [rec[@"avgBatW"] doubleValue];
+        lossW = [rec[@"avgLossW"] doubleValue];
+        eff = [rec[@"avgEff"] doubleValue];
+    }
+
+    double hot = BCMaxHot(rec);
+    NSString *hotName = [rec[@"maxHotName"] isKindOfClass:[NSString class]] ? rec[@"maxHotName"] : @"";
+    double battT = [rec[@"maxTemp"] doubleValue];
+
+    BOOL hasPower = (inW > 0.5 || batW > 0.5);
+    BOOL hasTemp = BCChargeTempOK(hot);
+    if (!hasPower && !hasTemp) {
+        self.hidden = YES;
+        return NO;
+    }
+    self.hidden = NO;
+
+    if (hasPower) {
+        NSString *arrow = (inW > 0.5 && batW > 0.5)
+            ? [NSString stringWithFormat:@"%.1f W → %.1f W", inW, batW]
+            : (inW > 0.5 ? [NSString stringWithFormat:@"%.1f W", inW]
+                         : [NSString stringWithFormat:@"→ %.1f W", batW]);
+        self.flowLabel.text = arrow;
+        self.flowLabel.hidden = NO;
+
+        BOOL hasEff = (eff > 1 && eff <= 100.5 && inW > 0.5 && batW > 0.5);
+        self.effLabel.text = hasEff ? [NSString stringWithFormat:@"效率 %.0f%%", eff] : @"";
+        self.effLabel.hidden = !hasEff;
+
+        NSMutableArray *bits = [NSMutableArray array];
+        if (lossW > 0.05) [bits addObject:[NSString stringWithFormat:@"损耗 %.1f W", lossW]];
+        NSDictionary *ad = [rec[@"adapter"] isKindOfClass:[NSDictionary class]] ? rec[@"adapter"] : nil;
+        NSString *adName = [ad[@"name"] isKindOfClass:[NSString class]] ? ad[@"name"] : @"";
+        double adW = [ad[@"watts"] doubleValue];
+        if (adName.length) {
+            [bits addObject:adW > 0 ? [NSString stringWithFormat:@"%@ %.0fW", adName, adW] : adName];
+        }
+        self.lossLabel.text = [bits componentsJoinedByString:@" · "];
+        self.lossLabel.hidden = (bits.count == 0);
+    } else {
+        self.flowLabel.hidden = YES;
+        self.effLabel.hidden = YES;
+        self.lossLabel.hidden = YES;
+    }
+
+    if (hasTemp) {
+        NSString *name = BCChargeShortSensorName(hotName);
+        NSString *text = name.length
+            ? [NSString stringWithFormat:@"最高 %.1f°C（%@）", hot, name]
+            : [NSString stringWithFormat:@"最高 %.1f°C", hot];
+        if (BCChargeTempOK(battT) && fabs(battT - hot) > 0.4) {
+            text = [text stringByAppendingFormat:@" · 电池 %.1f°C", battT];
+        }
+        self.tempLabel.text = text;
+        self.tempLabel.hidden = NO;
+    } else {
+        self.tempLabel.hidden = YES;
+    }
+    return YES;
 }
 
 @end
@@ -2155,7 +2324,7 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
 
     self.mahLabel.text = [NSString stringWithFormat:@"%@ mAh", BCChargeGrouped([rec[@"mah"] doubleValue])];
     double sec = BCChargeSeconds(rec, NO);
-    double maxTemp = [rec[@"maxTemp"] doubleValue];
+    double maxTemp = BCMaxHot(rec);
     NSString *meta = BCChargeDuration(sec);
     if (BCChargeTempOK(maxTemp)) meta = [NSString stringWithFormat:@"%@ · %.1f°C", meta, maxTemp];
     self.metaLabel.text = meta;
@@ -2205,6 +2374,11 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
     metrics.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:metrics];
 
+    BCChargeFlowView *flow = [[BCChargeFlowView alloc] initWithFrame:CGRectZero];
+    BOOL hasFlow = [flow applyRecord:self.record live:NO];
+    flow.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:flow];
+
     UIView *info = [UIView new];
     info.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     info.layer.cornerRadius = 10;
@@ -2233,6 +2407,43 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
         tempLine = [NSString stringWithFormat:@"%@ → %@", BCChargeTempText(st), BCChargeTempText(et)];
     }
     [rows addObject:@[@"电池温度", tempLine]];
+
+    // 功率流与全机温度（2.4 新增，旧记录没有这些字段就整段跳过）
+    double avgInW = [self.record[@"avgInW"] doubleValue];
+    double avgBatW = [self.record[@"avgBatW"] doubleValue];
+    double avgLossW = [self.record[@"avgLossW"] doubleValue];
+    double avgEff = [self.record[@"avgEff"] doubleValue];
+    double peakInW = [self.record[@"peakInW"] doubleValue];
+    if (avgInW > 0.5) [rows addObject:@[@"输入功率", [NSString stringWithFormat:@"%.1f W", avgInW]]];
+    if (avgBatW > 0.5) [rows addObject:@[@"进电池", [NSString stringWithFormat:@"%.1f W", avgBatW]]];
+    if (avgLossW > 0.05) [rows addObject:@[@"路径损耗", [NSString stringWithFormat:@"%.1f W", avgLossW]]];
+    if (avgEff > 1) [rows addObject:@[@"充电效率", [NSString stringWithFormat:@"%.0f%%", avgEff]]];
+    if (peakInW > 0.5) [rows addObject:@[@"峰值输入", [NSString stringWithFormat:@"%.1f W", peakInW]]];
+
+    double maxHot = BCMaxHot(self.record);
+    if (BCChargeTempOK(maxHot)) {
+        NSString *name = BCChargeShortSensorName(self.record[@"maxHotName"]);
+        NSString *line = name.length
+            ? [NSString stringWithFormat:@"%.1f°C（%@）", maxHot, name]
+            : [NSString stringWithFormat:@"%.1f°C", maxHot];
+        [rows addObject:@[@"机身最高温", line]];
+    }
+
+    NSDictionary *ad = [self.record[@"adapter"] isKindOfClass:[NSDictionary class]] ? self.record[@"adapter"] : nil;
+    if (ad.count) {
+        NSMutableArray *parts = [NSMutableArray array];
+        if ([ad[@"name"] isKindOfClass:[NSString class]]) [parts addObject:ad[@"name"]];
+        double w = [ad[@"watts"] doubleValue];
+        double mv = [ad[@"mv"] doubleValue];
+        double ma = [ad[@"ma"] doubleValue];
+        if (w > 0) [parts addObject:[NSString stringWithFormat:@"%.0fW", w]];
+        if (mv > 0 && ma > 0) {
+            [parts addObject:[NSString stringWithFormat:@"%.1fV/%.2fA", mv / 1000.0, ma / 1000.0]];
+        }
+        if ([ad[@"wireless"] boolValue]) [parts addObject:@"无线"];
+        if (parts.count) [rows addObject:@[@"充电器", [parts componentsJoinedByString:@" · "]]];
+    }
+
     NSArray *pts = self.record[@"points"];
     [rows addObject:@[@"采样间隔", [NSString stringWithFormat:@"3 秒（曲线 %lu 点）", (unsigned long)pts.count]]];
     [rows addObject:@[@"记录状态", [self.record[@"aborted"] boolValue] ? @"中途结束" : @"插电 → 拔电 完整记录"]];
@@ -2279,7 +2490,12 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
         [metrics.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-pad],
         [metrics.heightAnchor constraintEqualToConstant:66],
 
-        [info.topAnchor constraintEqualToAnchor:metrics.bottomAnchor constant:10],
+        [flow.topAnchor constraintEqualToAnchor:metrics.bottomAnchor constant:(hasFlow ? 10 : 0)],
+        [flow.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:pad],
+        [flow.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-pad],
+        [flow.heightAnchor constraintEqualToConstant:(hasFlow ? 82 : 0)],
+
+        [info.topAnchor constraintEqualToAnchor:flow.bottomAnchor constant:10],
         [info.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:pad],
         [info.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:-pad],
         [info.heightAnchor constraintEqualToConstant:rows.count * 32 + 8],
@@ -2295,6 +2511,7 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
 @property(nonatomic,strong) UIView *headerContainer;
 @property(nonatomic,strong) BCChargeCardView *card;
 @property(nonatomic,strong) BCChargeMetricsView *metrics;
+@property(nonatomic,strong) BCChargeFlowView *flow;
 @property(nonatomic,strong) NSArray<NSDictionary *> *history;
 @property(nonatomic,strong) NSDictionary *live;
 @property(nonatomic,strong) NSTimer *timer;
@@ -2366,8 +2583,10 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
 
     self.card = [[BCChargeCardView alloc] initWithFrame:CGRectZero];
     self.metrics = [[BCChargeMetricsView alloc] initWithFrame:CGRectZero];
+    self.flow = [[BCChargeFlowView alloc] initWithFrame:CGRectZero];
     [container addSubview:self.card];
     [container addSubview:self.metrics];
+    [container addSubview:self.flow];
     self.headerContainer = container;
     self.table.tableHeaderView = container;
     [self applyDataToHeader];
@@ -2407,9 +2626,12 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
     CGFloat cardW = MAX(200, width - inset * 2);
 
     BOOL changed = fabs(container.frame.size.width - width) > 0.5;
-    container.frame = CGRectMake(0, 0, width, 338);
+    CGFloat baseHeight = 12 + 236 + 10 + 66;   // 曲线卡 + 四格
+    CGFloat flowHeight = self.flow.hidden ? 0 : (10 + 82);
+    container.frame = CGRectMake(0, 0, width, baseHeight + flowHeight + 12);
     self.card.frame = CGRectMake(inset, 12, cardW, 236);
     self.metrics.frame = CGRectMake(inset, 12 + 236 + 10, cardW, 66);
+    self.flow.frame = CGRectMake(inset, baseHeight + 10, cardW, 82);
     // reloadSpecifiers 有时会把 tableHeaderView 摘掉，这里每次都确认挂回去。
     if (changed || self.table.tableHeaderView != container) {
         self.table.tableHeaderView = container;
@@ -2421,6 +2643,15 @@ static NSAttributedString *BCMetricText(NSString *value, NSString *unit) {
     BOOL live = (self.live != nil);
     [self.card applyRecord:rec live:live];
     [self.metrics applyRecord:rec live:live];
+    [self.flow applyRecord:rec live:live];
+    // 功率卡显示/隐藏会改变 header 高度，这里把 tableHeaderView 重新挂一次让它量高度
+    UIView *container = self.headerContainer;
+    if (container && self.table.tableHeaderView == container) {
+        CGRect f = container.frame;
+        f.size.height = 12 + 236 + 10 + 66 + (self.flow.hidden ? 0 : 10 + 82) + 12;
+        container.frame = f;
+        self.table.tableHeaderView = container;
+    }
 }
 
 - (void)tick {

@@ -37,6 +37,32 @@ prefscur="$(otool -D "$prefs" | tail -n +2 | head -n 1 || true)"
 if [ -n "$prefscur" ]; then install_name_tool -id "/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings" "$prefs"; fi
 "$ldid" -S "$bin"
 "$ldid" -S "$prefs"
+
+# arm64e 必须是 versioned/PAC ABI（cpusubtype 0x80000002）。
+# Linux 上的 clang 13 只能生成 0x02，那种包装进 arm64e 设备会让 objc_msgSend
+# 拿到未签名的 isa，SpringBoard 直接 SIGBUS。只有 macOS Xcode 构建才带 PAC。
+python3 - "$bin" <<'PY'
+import struct, sys
+path = sys.argv[1]
+d = open(path, 'rb').read()
+if d[:4] != b'\xca\xfe\xba\xbe':
+    sys.exit(0)
+count = struct.unpack_from('>I', d, 4)[0]
+ok = False
+have_arm64e = False
+for i in range(count):
+    cputype, cpusubtype, off, size, _align = struct.unpack_from('>IIIII', d, 8 + i * 20)
+    if cputype == 0x0100000c:
+        have_arm64e = True
+        if cpusubtype == 0x80000002:
+            ok = True
+if have_arm64e and not ok:
+    sys.stderr.write('ABI CHECK FAILED: arm64e slice is not PAC versioned ABI (0x80000002).\n')
+    sys.stderr.write('这个包在 arm64e 设备上会崩进安全模式，请用 GitHub Actions 的产物。\n')
+    sys.exit(1)
+print('ABI OK: arm64e slice is versioned/PAC ABI' if ok else 'ABI OK: no arm64e slice')
+PY
+
 echo "--- linked libraries ---"
 otool -L "$bin"
 if otool -L "$bin" | grep -F '/var/jb/'; then echo 'Unrewritten /var/jb dependency'; exit 1; fi
