@@ -65,14 +65,6 @@ static NSString *BCChgGrouped(double v) {
     return [f stringFromNumber:@((double)llround(v))];
 }
 
-static NSString *BCChgDuration(double sec) {
-    if (sec < 1) return @"—";
-    if (sec < 60) return [NSString stringWithFormat:@"%.0f 秒", sec];
-    NSInteger m = (NSInteger)llround(sec / 60.0);
-    if (m < 60) return [NSString stringWithFormat:@"%ld 分钟", (long)m];
-    return [NSString stringWithFormat:@"%ld 小时 %ld 分", (long)(m / 60), (long)(m % 60)];
-}
-
 static NSString *BCChgDurationShort(double sec) {
     if (sec < 1) return @"—";
     if (sec < 60) return [NSString stringWithFormat:@"%.0fs", sec];
@@ -1075,8 +1067,8 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 
     NSMutableArray *bits = [NSMutableArray array];
     [bits addObject:[NSString stringWithFormat:@"%.0f%% → %.0f%%", sp, ep]];
-    [bits addObject:BCChgDuration(sec)];
-    if (BCChgTempOK(hot)) [bits addObject:[NSString stringWithFormat:@"最高 %.1f°C", hot]];
+    [bits addObject:BCChgDurationShort(sec)];
+    if (BCChgTempOK(hot)) [bits addObject:[NSString stringWithFormat:@"%.1f°C", hot]];
     self.meta.text = [bits componentsJoinedByString:@" · "];
     self.mah.text = [NSString stringWithFormat:@"%@ mAh", BCChgGrouped(mah)];
     self.spark.points = rec[@"points"];
