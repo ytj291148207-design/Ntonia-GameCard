@@ -34,10 +34,12 @@ UIColor *BCThemeGlassDeep(void) { return [UIColor tertiarySystemFillColor]; }
 UIColor *BCThemeBorder(void)    { return [UIColor clearColor]; }
 UIColor *BCThemeShadow(void)    { return [UIColor clearColor]; }
 
-UIColor *BCThemeLabel(void)  { return BCDyn(15,23,42,1,     255,255,255,1); }
-UIColor *BCThemeLabel2(void) { return BCDyn(71,85,105,.82,  255,255,255,.62); }
-UIColor *BCThemeLabel3(void) { return BCDyn(100,116,139,.62, 255,255,255,.38); }
-UIColor *BCThemeSep(void)    { return BCDyn(15,23,42,.09,   255,255,255,.13); }
+// 文字与分隔线直接用系统语义色：和「设置」里的灰阶完全一致，
+// 深色模式也不用自己再调一套。
+UIColor *BCThemeLabel(void)  { return [UIColor labelColor]; }
+UIColor *BCThemeLabel2(void) { return [UIColor secondaryLabelColor]; }
+UIColor *BCThemeLabel3(void) { return [UIColor tertiaryLabelColor]; }
+UIColor *BCThemeSep(void)    { return [UIColor separatorColor]; }
 
 // 主数据色。深色底上白色最清楚；浅色底上换靛蓝，保持「这是主要数据」的层级。
 UIColor *BCThemeAccent(void) { return BCDyn(91,75,224,1,     255,255,255,1); }
