@@ -1715,6 +1715,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     dispatch_queue_t _queue;
     BOOL _reading;
     BOOL _built;
+    BOOL _appeared;
 }
 
 - (void)viewDidLoad {
@@ -1729,15 +1730,36 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     _stack = BCChgInstallScroll(self);
     [self buildStatic];
     [self applyHid:BCReadHIDSensors()];
+
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(appDidEnterBackground)
+               name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(appWillEnterForeground)
+               name:UIApplicationWillEnterForegroundNotification object:nil];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)appDidEnterBackground {
+    [_timer invalidate];
+    _timer = nil;
+}
+
+- (void)appWillEnterForeground {
+    if (_appeared) [self startTimer];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    _appeared = YES;
     [self startTimer];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    _appeared = NO;
     [_timer invalidate];
     _timer = nil;
 }
@@ -1979,8 +2001,8 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     NSTimer *_timer;
     dispatch_queue_t _queue;
     BOOL _reading;
+    BOOL _appeared;                 // 页面是否在屏幕上（切后台时停表用）
     NSTimeInterval _lastStoreRead;
-    NSTimeInterval _lastIdleRead;   // 未在充电时上一次读 IOKit 的时刻
 
     NSDictionary *_store;
     NSDictionary *_live;
@@ -2077,15 +2099,39 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     _rtBat = BCReadChargeBattery();
     [self reloadStoreForce:YES];
     [self refresh];
+
+    // 页面不可见就停表：除了 pop / push 会走 viewDidDisappear，
+    // App 退到后台时也要显式停——主线程的 NSTimer 在后台仍可能被唤醒，
+    // 那样每秒读一次 HID 就是纯浪费。
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(appDidEnterBackground)
+               name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(appWillEnterForeground)
+               name:UIApplicationWillEnterForegroundNotification object:nil];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)appDidEnterBackground {
+    [_timer invalidate];
+    _timer = nil;
+}
+
+- (void)appWillEnterForeground {
+    if (_appeared) [self startTimer];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    _appeared = YES;
     [self startTimer];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    _appeared = NO;
     [_timer invalidate];
     _timer = nil;
 }
@@ -2100,14 +2146,10 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
 - (void)tick {
     if (_reading) return;
-    // 没在充电时页面全是对上一次记录的回放，没有秒级数据要跟。
-    // 每秒去匹配一次 AppleSmartBattery 只是白耗电，改成 3 秒一次，
-    // 充电开始最多晚 3 秒切到实时态，看不出来。
-    if (!_live) {
-        NSTimeInterval nowTs = [NSDate date].timeIntervalSince1970;
-        if (nowTs - _lastIdleRead < 3.0) return;
-        _lastIdleRead = nowTs;
-    }
+    // 只要这个页面在屏幕上，就每秒读一次：温度卡的四路传感器（电池 / 充电 IC /
+    // 闪存 / 其他）变化虽然慢，但读数停着不动会让人以为插件卡住了。
+    // 省电靠「页面不可见就停表」——离开这个页面时定时器已 invalidate，
+    // App 切到后台也会停，不该靠把前台刷新降到 3 秒来省。
     _reading = YES;
     __weak typeof(self) ws = self;
     dispatch_async(_queue, ^{
