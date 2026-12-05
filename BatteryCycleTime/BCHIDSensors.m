@@ -3,15 +3,15 @@
 #import <math.h>
 #import <dlfcn.h>
 
-// 读 Apple 私有 HID 传感器，拿两样东西：
+// 读 Apple 私有 HID 传感器，数据源与系统自己控制充电时看的一致：
 //   0xff08 电源页   usage 2 = 电流(A)、usage 3 = 电压(V)
 //   0xff00 厂商页   usage 5 = 温度(°C)
 //
-// 这些就是 iOS 自己控制充电时看的传感器。沙盒 App 每个进程只能建一个 client，
-// 越狱进程没这个限制，但仍然只建一个反复用——建多了每个服务都会返回 NaN。
+// 两个页分开缓存服务列表：枚举服务（SetMatching + CopyServices）比读值贵一个量级，
+// 而传感器只在插电后出现，所以每 8 秒重扫一次、中间每秒只 CopyEvent。
 //
-// 名字因机型而异（VQ0u/IQ0u/VQ0l/IQ0B/VP0u 是 iPhone 14/15 这一代），所以这里
-// 不写死任何服务名，把整页读回来交给上层按名字片段匹配；匹配不上就不显示。
+// 名字因机型而异（VQ0u/IQ0u/VQ0l/IQ0B/VP0u 是 iPhone 14/15 这一代），这里不写死
+// 任何服务名，把整页读回来按名字片段匹配；匹配不上就不显示，绝不编数。
 
 typedef CFTypeRef (*BCHIDCreateFn)(CFAllocatorRef);
 typedef void (*BCHIDSetMatchingFn)(CFTypeRef, CFDictionaryRef);
@@ -29,6 +29,13 @@ static CFTypeRef gHIDClient = NULL;
 static BOOL gHIDReady = NO;
 static dispatch_once_t gHIDOnce;
 
+// 服务列表缓存。CFArray 里的 service client 由我们 retain，重扫时统一释放；
+// 服务消失（拔线）后 CopyEvent 会返回 NULL，调用方按「这一帧没数据」处理。
+static CFArrayRef gPowerCache = NULL;
+static CFArrayRef gTempCache = NULL;
+static NSTimeInterval gCacheStamp = 0;
+static const NSTimeInterval BCHIDRescanInterval = 8.0;
+
 static void BCHIDSetup(void) {
     dispatch_once(&gHIDOnce, ^{
         void *handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
@@ -45,11 +52,40 @@ static void BCHIDSetup(void) {
     });
 }
 
-// 按一个匹配字典枚举服务并读值。eventType: 25=电源、15=温度。
-static NSArray<NSDictionary *> *BCHIDReadPage(NSDictionary *matching, int64_t eventType) {
-    if (!gHIDReady) return @[];
+// Product 不保证是字符串：某些服务是 CFNumber 甚至 CFData，强转会崩。
+static NSString *BCHIDServiceName(CFTypeRef service) {
+    CFTypeRef nameRef = gCopyProperty(service, CFSTR("Product"));
+    if (!nameRef) return @"";
+    NSString *name = @"";
+    CFTypeID type = CFGetTypeID(nameRef);
+    if (type == CFStringGetTypeID()) {
+        name = (__bridge_transfer NSString *)nameRef;
+    } else if (type == CFNumberGetTypeID()) {
+        name = [(__bridge_transfer NSNumber *)nameRef stringValue];
+    } else {
+        CFRelease(nameRef);
+    }
+    return [name isKindOfClass:[NSString class]] ? name : @"";
+}
+
+static CFArrayRef BCHIDCopyCachedServices(NSDictionary *matching, BOOL tempPage) {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    CFArrayRef *slot = tempPage ? &gTempCache : &gPowerCache;
+    if (*slot && now - gCacheStamp < BCHIDRescanInterval) return (CFArrayRef)CFRetain(*slot);
+
     gSetMatching(gHIDClient, (__bridge CFDictionaryRef)matching);
     CFArrayRef services = gCopyServices(gHIDClient);
+    if (*slot) CFRelease(*slot);
+    *slot = services ? (CFArrayRef)CFRetain(services) : NULL;
+    gCacheStamp = now;
+    if (services) CFRelease(services);
+    return *slot ? (CFArrayRef)CFRetain(*slot) : NULL;
+}
+
+// 读一页的原始值。eventType: 25=电源、15=温度。
+static NSArray<NSDictionary *> *BCHIDReadPage(NSDictionary *matching, int64_t eventType, BOOL tempPage) {
+    if (!gHIDReady) return @[];
+    CFArrayRef services = BCHIDCopyCachedServices(matching, tempPage);
     if (!services) return @[];
 
     NSMutableArray *out = [NSMutableArray array];
@@ -62,20 +98,7 @@ static NSArray<NSDictionary *> *BCHIDReadPage(NSDictionary *matching, int64_t ev
         CFRelease(event);
         if (!isfinite(value)) continue;
 
-        // Product 不保证是字符串：某些服务是 CFNumber 甚至 CFData，强转会崩。
-        CFTypeRef nameRef = gCopyProperty(service, CFSTR("Product"));
-        NSString *name = @"";
-        if (nameRef) {
-            if (CFGetTypeID(nameRef) == CFStringGetTypeID()) {
-                name = (__bridge_transfer NSString *)nameRef;
-            } else {
-                if (CFGetTypeID(nameRef) == CFNumberGetTypeID()) {
-                    name = [(__bridge_transfer NSNumber *)nameRef stringValue];
-                } else {
-                    CFRelease(nameRef);
-                }
-            }
-        }
+        NSString *name = BCHIDServiceName(service);
         if (name.length == 0) continue;
         [out addObject:@{@"name": name, @"v": @(value)}];
     }
@@ -83,32 +106,91 @@ static NSArray<NSDictionary *> *BCHIDReadPage(NSDictionary *matching, int64_t ev
     return out;
 }
 
+#pragma mark - 温度分区
+
+// 名字按「词首」匹配，避免 cellular 被当成 cell（电池）、surface 被当成 rf（射频）。
+static NSString *BCTempZone(NSString *name) {
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    NSString *lower = name.lowercaseString;
+    NSArray *parts = [lower componentsSeparatedByCharactersInSet:
+                      [[NSCharacterSet alphanumericCharacterSet] invertedSet]];
+    for (NSString *p in parts) if (p.length) [words addObject:p];
+
+    BOOL (^has)(NSArray<NSString *> *) = ^BOOL(NSArray<NSString *> *keys) {
+        for (NSString *k in keys) {
+            for (NSString *w in words) if ([w hasPrefix:k]) return YES;
+        }
+        return NO;
+    };
+    if (has(@[@"modem", @"baseband", @"wifi", @"antenna", @"cellular", @"nfc", @"uwb", @"bt"])) return @"radio";
+    if (has(@[@"cam"])) return @"camera";
+    if (has(@[@"wlc", @"coil", @"magsafe", @"wireless", @"qi"])) return @"wireless";
+    if (has(@[@"charger", @"chg", @"tcpm", @"usb", @"vbus", @"tq0"])) return @"charger";
+    if (has(@[@"battery", @"batt", @"gauge", @"gas", @"cell", @"pack"])) return @"battery";
+    if (has(@[@"nand", @"ssd", @"flash", @"nvme"])) return @"storage";
+    if (has(@[@"display", @"lcd", @"oled", @"backlight"])) return @"display";
+    if (has(@[@"tdie", @"tcal", @"soc", @"cpu", @"gpu", @"ane", @"pmu", @"die"])) return @"soc";
+    if (has(@[@"skin", @"chassis", @"enclosure", @"front", @"back", @"rear", @"case"])) return @"surface";
+    return @"other";
+}
+
+NSString *BCTempZoneTitle(NSString *zone) {
+    if ([zone isEqualToString:@"battery"])  return @"电池";
+    if ([zone isEqualToString:@"charger"])  return @"充电 IC";
+    if ([zone isEqualToString:@"soc"])      return @"SoC";
+    if ([zone isEqualToString:@"wireless"]) return @"无线线圈";
+    if ([zone isEqualToString:@"storage"])  return @"闪存";
+    if ([zone isEqualToString:@"radio"])    return @"射频";
+    if ([zone isEqualToString:@"display"])  return @"屏幕";
+    if ([zone isEqualToString:@"camera"])   return @"相机";
+    if ([zone isEqualToString:@"surface"])  return @"外壳";
+    return @"其他";
+}
+
+// 「Unknown Source」这类名字是系统占位，不是传感器；值为 0 也不是温度
+// （充电中的手机不可能 0°C）。上一版只按 -40~150 过滤，于是把 0.0°C 当成了
+// 机身最高温显示出来。
+static BOOL BCTempUsable(NSString *name, double c) {
+    if (name.length == 0) return NO;
+    NSString *low = name.lowercaseString;
+    if ([low containsString:@"unknown"]) return NO;
+    if ([low isEqualToString:@"?"]) return NO;
+    return (c > 1.0 && c < 110.0);
+}
+
+#pragma mark - 对外接口
+
 // 返回：
-//   power  电源页全部读数，按名字索引（VQ0u/IQ0u/VQ0l/IQ0B/VP0u…）
-//   temps  温度页全部读数 [{name, v}]，已过滤掉不可能的温度
+//   power   电源页 {name: value}
+//   temps   温度页 [{name, v, zone, title}]，已过滤并按温度降序
 // 读不到返回 nil（老系统 / 符号缺失 / 权限不足），上层隐藏对应卡片。
 NSDictionary *BCReadHIDSensors(void) {
     BCHIDSetup();
     if (!gHIDReady) return nil;
 
-    NSArray *powerList = BCHIDReadPage(@{@"PrimaryUsagePage": @(0xff08)}, 25);
+    NSArray *powerList = BCHIDReadPage(@{@"PrimaryUsagePage": @(0xff08)}, 25, NO);
     NSArray *tempList  = BCHIDReadPage(@{@"PrimaryUsagePage": @(0xff00),
-                                         @"PrimaryUsage": @(5)}, 15);
+                                         @"PrimaryUsage": @(5)}, 15, YES);
 
     NSMutableDictionary *power = [NSMutableDictionary dictionary];
     for (NSDictionary *item in powerList) {
-        // 同名服务会有多个（例如四条 gas gauge），保留第一个，跟旧版行为一致
+        // 同名服务会有多个（例如四条 gas gauge），保留第一个
         if (!power[item[@"name"]]) power[item[@"name"]] = item[@"v"];
     }
 
-    // 温度合理性：-40~150°C 之外是哨兵值或读错的计数器，不是温度。
     NSMutableArray *temps = [NSMutableArray array];
     for (NSDictionary *item in tempList) {
+        NSString *name = item[@"name"];
         double c = [item[@"v"] doubleValue];
-        if (c > -40.0 && c < 150.0) [temps addObject:item];
+        if (!BCTempUsable(name, c)) continue;
+        NSString *zone = BCTempZone(name);
+        [temps addObject:@{@"name": name, @"v": @(c), @"zone": zone,
+                           @"title": BCTempZoneTitle(zone)}];
     }
     [temps sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [b[@"v"] doubleValue] > [a[@"v"] doubleValue] ? NSOrderedAscending : NSOrderedDescending;
+        double va = [a[@"v"] doubleValue], vb = [b[@"v"] doubleValue];
+        if (va == vb) return NSOrderedSame;
+        return va > vb ? NSOrderedAscending : NSOrderedDescending;
     }];
 
     return @{@"power": power, @"temps": temps};
@@ -125,4 +207,86 @@ double BCHIDPowerValue(NSDictionary *power, NSArray<NSString *> *nameFragments) 
         }
     }
     return -1;
+}
+
+// 充电器输入 → 电芯的功率轨道。
+// USB-C 用 VQ0u/IQ0u，MagSafe 用 VQ1u/IQ1u；电芯侧优先 VQ0l/VP0u + IQ0B，
+// HID 缺这一路时用 IOKit 的电压电流兜底（bat 传 nil 就不兜底）。
+NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
+    NSDictionary *power = [hid isKindOfClass:[NSDictionary class]] ? hid[@"power"] : nil;
+    if (![power isKindOfClass:[NSDictionary class]]) power = @{};
+
+    double inV = BCHIDPowerValue(power, @[@"VQ0u"]);
+    double inA = BCHIDPowerValue(power, @[@"IQ0u"]);
+    BOOL wireless = NO;
+    BOOL hasIn = (inV > 3.0 && inV < 30.0 && inA > 0.02 && inA < 8.0);
+    if (!hasIn) {
+        double wV = BCHIDPowerValue(power, @[@"VQ1u"]);
+        double wA = BCHIDPowerValue(power, @[@"IQ1u"]);
+        if (wV > 3.0 && wV < 30.0 && wA > 0.02 && wA < 8.0) {
+            inV = wV; inA = wA; hasIn = YES; wireless = YES;
+        }
+    }
+
+    double batV = BCHIDPowerValue(power, @[@"VQ0l", @"VP0u"]);
+    double batA = BCHIDPowerValue(power, @[@"IQ0B"]);
+    BOOL hasBat = (batV > 2.0 && batV < 30.0 && batA > 0.02 && batA < 15.0);
+
+    if (!hasBat && [bat isKindOfClass:[NSDictionary class]]) {
+        double mv = [bat[@"voltageMv"] doubleValue];
+        double ma = [bat[@"amperageMa"] doubleValue];
+        if (mv > 2000 && mv < 30000 && ma > 20 && ma < 15000) {
+            batV = mv / 1000.0;
+            batA = ma / 1000.0;
+            hasBat = YES;
+        }
+    }
+    if (!hasIn && ![power isKindOfClass:[NSDictionary class]]) return nil;
+    if (!hasIn && !hasBat) return nil;
+
+    double inW  = hasIn ? inV * inA : 0;
+    double batW = hasBat ? batV * batA : 0;
+    // 口上功率低于电芯侧很常见（多相/升压），这时不硬算损耗与效率。
+    double lossW = (hasIn && hasBat && inW >= batW) ? inW - batW : 0;
+    double eff = (hasIn && hasBat && inW > 0.5 && batW > 0)
+                 ? MIN(batW / inW, 1.0) * 100.0 : 0;
+
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    m[@"inW"] = @(inW);
+    m[@"batW"] = @(batW);
+    m[@"lossW"] = @(lossW);
+    m[@"eff"] = @(eff);
+    m[@"hasIn"] = @(hasIn);
+    m[@"hasBat"] = @(hasBat);
+    m[@"wireless"] = @(wireless);
+    if (hasIn) { m[@"inV"] = @(inV); m[@"inA"] = @(inA); }
+    if (hasBat) { m[@"batV"] = @(batV); m[@"batA"] = @(batA); }
+    return m;
+}
+
+// 温度汇总：每个区域只留最高的一颗，再给出全机最高。
+// 没有可信传感器时 hottest 为 nil，界面显示「—」而不是 0.0°C。
+NSDictionary *BCHIDThermalSummary(NSDictionary *hid) {
+    NSArray *temps = [hid isKindOfClass:[NSDictionary class]] ? hid[@"temps"] : nil;
+    if (![temps isKindOfClass:[NSArray class]] || temps.count == 0) return nil;
+
+    NSMutableDictionary *zones = [NSMutableDictionary dictionary];
+    for (NSDictionary *t in temps) {
+        NSString *zone = t[@"zone"];
+        NSDictionary *prev = zones[zone];
+        if (!prev || [t[@"v"] doubleValue] > [prev[@"v"] doubleValue]) zones[zone] = t;
+    }
+
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    m[@"zones"] = zones;
+    m[@"rows"] = temps;
+    // 显示用的顺序：电池 → 充电 IC → SoC → 无线 → 其他，各有就拿
+    NSMutableArray *ordered = [NSMutableArray array];
+    for (NSString *key in @[@"battery", @"charger", @"soc", @"wireless", @"storage"]) {
+        NSDictionary *t = zones[key];
+        if (t) [ordered addObject:t];
+    }
+    m[@"main"] = ordered;
+    if (temps.count) m[@"hottest"] = temps.firstObject;   // 已按温度降序
+    return m;
 }

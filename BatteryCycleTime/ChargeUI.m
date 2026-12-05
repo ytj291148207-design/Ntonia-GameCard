@@ -1,0 +1,1731 @@
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <Preferences/PSViewController.h>
+#import <math.h>
+
+// 充电记录的全部界面。数据有两路：
+//   1) charging.plist —— SpringBoard 每秒采样、每 15 秒落盘，负责「整段曲线」；
+//   2) 本进程每秒读一次 IOKit/HID —— 负责页面上的实时数字，不受落盘间隔影响。
+// 设置页自己也有电池权限，所以打开页面时看到的功率和温度是真的每秒在跳。
+
+extern NSDictionary *BCReadChargeBattery(void);
+extern NSDictionary *BCReadHIDSensors(void);
+extern NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat);
+extern NSDictionary *BCHIDThermalSummary(NSDictionary *hid);
+
+static NSString * const BCChgFile =
+    @"/var/mobile/Library/Preferences/BatteryCycleTime/charging.plist";
+
+#pragma mark - 颜色与格式化
+
+static UIColor *BCChgGroupBG(void) {
+    if (@available(iOS 13.0, *)) return [UIColor systemGroupedBackgroundColor];
+    return [UIColor colorWithWhite:0.95 alpha:1];
+}
+static UIColor *BCChgCardBG(void) {
+    if (@available(iOS 13.0, *)) return [UIColor secondarySystemGroupedBackgroundColor];
+    return [UIColor whiteColor];
+}
+static UIColor *BCChgLabel(void) {
+    if (@available(iOS 13.0, *)) return [UIColor labelColor];
+    return [UIColor blackColor];
+}
+static UIColor *BCChgLabel2(void) {
+    if (@available(iOS 13.0, *)) return [UIColor secondaryLabelColor];
+    return [UIColor darkGrayColor];
+}
+static UIColor *BCChgLabel3(void) {
+    if (@available(iOS 13.0, *)) return [UIColor tertiaryLabelColor];
+    return [UIColor grayColor];
+}
+static UIColor *BCChgSep(void) {
+    if (@available(iOS 13.0, *)) return [UIColor separatorColor];
+    return [UIColor colorWithWhite:0.85 alpha:1];
+}
+static UIColor *BCChgOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1]; }
+static UIColor *BCChgBlue(void)   { return [UIColor colorWithRed:0.04 green:0.52 blue:1.00 alpha:1]; }
+static UIColor *BCChgRed(void)    { return [UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1]; }
+static UIColor *BCChgGreen(void)  { return [UIColor colorWithRed:0.16 green:0.75 blue:0.34 alpha:1]; }
+static UIColor *BCChgYellow(void) { return [UIColor colorWithRed:0.98 green:0.72 blue:0.10 alpha:1]; }
+
+static UIFont *BCChgNumberFont(CGFloat size, UIFontWeight weight) {
+    return [UIFont monospacedDigitSystemFontOfSize:size weight:weight];
+}
+
+static BOOL BCChgTempOK(double t) { return (t > 1.0 && t < 110.0); }
+
+static NSString *BCChgGrouped(double v) {
+    static NSNumberFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSNumberFormatter new];
+        f.numberStyle = NSNumberFormatterDecimalStyle;
+        f.maximumFractionDigits = 0;
+    });
+    return [f stringFromNumber:@((double)llround(v))];
+}
+
+static NSString *BCChgDuration(double sec) {
+    if (sec < 1) return @"—";
+    if (sec < 60) return [NSString stringWithFormat:@"%.0f 秒", sec];
+    NSInteger m = (NSInteger)llround(sec / 60.0);
+    if (m < 60) return [NSString stringWithFormat:@"%ld 分钟", (long)m];
+    return [NSString stringWithFormat:@"%ld 小时 %ld 分", (long)(m / 60), (long)(m % 60)];
+}
+
+static NSString *BCChgDurationShort(double sec) {
+    if (sec < 1) return @"—";
+    if (sec < 60) return [NSString stringWithFormat:@"%.0fs", sec];
+    NSInteger m = (NSInteger)llround(sec / 60.0);
+    if (m < 60) return [NSString stringWithFormat:@"%ldm", (long)m];
+    return [NSString stringWithFormat:@"%ldh%02ldm", (long)(m / 60), (long)(m % 60)];
+}
+
+// 预计充满用的短格式：38 分钟 → 00:38
+static NSString *BCChgCountdown(double sec) {
+    NSInteger s = (NSInteger)MAX(0, sec);
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(s / 3600), (long)((s % 3600) / 60)];
+}
+
+static NSDateFormatter *BCChgTimeFmt(BOOL withSeconds) {
+    static NSDateFormatter *shortF = nil, *longF = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shortF = [NSDateFormatter new];
+        shortF.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        shortF.dateFormat = @"HH:mm";
+        longF = [NSDateFormatter new];
+        longF.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        longF.dateFormat = @"HH:mm:ss";
+    });
+    return withSeconds ? longF : shortF;
+}
+
+static NSDateFormatter *BCChgDayFmt(void) {
+    static NSDateFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        f.dateFormat = @"M月d日 HH:mm";
+    });
+    return f;
+}
+
+static NSString *BCChgWatts(double w) {
+    if (w <= 0.05) return @"—";
+    if (w < 10) return [NSString stringWithFormat:@"%.1f", w];
+    return [NSString stringWithFormat:@"%.0f", w];
+}
+
+static double BCChgMaxHot(NSDictionary *rec) {
+    NSNumber *n = [rec[@"maxHotC"] isKindOfClass:[NSNumber class]] ? rec[@"maxHotC"] : nil;
+    if (n && BCChgTempOK(n.doubleValue)) return n.doubleValue;
+    double t = [rec[@"maxTemp"] doubleValue];
+    return BCChgTempOK(t) ? t : -1;
+}
+
+static double BCChgZoneMax(NSDictionary *rec, NSString *key) {
+    NSNumber *n = [rec[key] isKindOfClass:[NSNumber class]] ? rec[key] : nil;
+    return (n && BCChgTempOK(n.doubleValue)) ? n.doubleValue : -1;
+}
+
+static UIColor *BCChgTempColor(double c) {
+    if (c >= 45) return BCChgRed();
+    if (c >= 40) return BCChgOrange();
+    if (c >= 35) return BCChgYellow();
+    return BCChgGreen();
+}
+
+static NSDictionary *BCChgStore(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:BCChgFile];
+    return [d isKindOfClass:[NSDictionary class]] ? d : @{};
+}
+static NSArray *BCChgHistoryOf(NSDictionary *store) {
+    NSArray *h = store[@"history"];
+    return [h isKindOfClass:[NSArray class]] ? h : @[];
+}
+static NSDictionary *BCChgLiveOf(NSDictionary *store) {
+    NSDictionary *l = store[@"live"];
+    return ([l isKindOfClass:[NSDictionary class]] && l.count) ? l : nil;
+}
+
+#pragma mark - 圆环
+
+@interface BCChgRing : UIView
+@property (nonatomic) double progress;
+@property (nonatomic, copy) NSString *text;
+@end
+
+@implementation BCChgRing
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+    }
+    return self;
+}
+- (void)setProgress:(double)progress {
+    _progress = MAX(0, MIN(1, progress));
+    [self setNeedsDisplay];
+}
+- (void)setText:(NSString *)text {
+    _text = [text copy];
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    CGFloat line = 7.0;
+    CGRect r = CGRectInset(self.bounds, line / 2 + 1, line / 2 + 1);
+    UIBezierPath *bg = [UIBezierPath bezierPathWithOvalInRect:r];
+    bg.lineWidth = line;
+    [BCChgSep() setStroke];
+    [bg stroke];
+
+    if (self.progress > 0.001) {
+        UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r))
+                                                          radius:r.size.width / 2
+                                                      startAngle:-M_PI_2
+                                                        endAngle:-M_PI_2 + M_PI * 2 * self.progress
+                                                       clockwise:YES];
+        arc.lineWidth = line;
+        arc.lineCapStyle = kCGLineCapRound;
+        [BCChgOrange() setStroke];
+        [arc stroke];
+    }
+
+    NSString *text = self.text ?: @"";
+    NSDictionary *attrs = @{NSFontAttributeName: BCChgNumberFont(17, UIFontWeightSemibold),
+                            NSForegroundColorAttributeName: BCChgLabel()};
+    CGSize size = [text sizeWithAttributes:attrs];
+    [text drawAtPoint:CGPointMake((self.bounds.size.width - size.width) / 2,
+                                  (self.bounds.size.height - size.height) / 2)
+       withAttributes:attrs];
+}
+@end
+
+#pragma mark - 卡片底座
+
+@interface BCChgCard : UIView
+@end
+@implementation BCChgCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = BCChgCardBG();
+        self.layer.cornerRadius = 14;
+        if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+    }
+    return self;
+}
+@end
+
+#pragma mark - 顶部：圆环 + 当前功率 + 状态
+
+@interface BCChgHeroCard : BCChgCard
+@property (nonatomic, strong) BCChgRing *ring;
+@property (nonatomic, strong) UILabel *power;
+@property (nonatomic, strong) UILabel *powerUnit;
+@property (nonatomic, strong) UILabel *status;
+@property (nonatomic, strong) UILabel *detail;
+- (void)applyPercent:(double)percent power:(double)power
+              status:(NSString *)status detail:(NSString *)detail;
+@end
+
+@implementation BCChgHeroCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _ring = [[BCChgRing alloc] initWithFrame:CGRectZero];
+    _ring.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_ring];
+
+    _power = [[UILabel alloc] init];
+    _power.font = BCChgNumberFont(40, UIFontWeightMedium);
+    _power.textColor = BCChgLabel();
+    _power.translatesAutoresizingMaskIntoConstraints = NO;
+    _power.adjustsFontSizeToFitWidth = YES;
+    _power.minimumScaleFactor = 0.6;
+    [self addSubview:_power];
+
+    _powerUnit = [[UILabel alloc] init];
+    _powerUnit.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    _powerUnit.textColor = BCChgLabel2();
+    _powerUnit.text = @"W";
+    _powerUnit.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_powerUnit];
+
+    _status = [[UILabel alloc] init];
+    _status.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _status.textColor = BCChgLabel();
+    _status.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_status];
+
+    _detail = [[UILabel alloc] init];
+    _detail.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    _detail.textColor = BCChgLabel2();
+    _detail.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_detail];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_ring.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:18],
+        [_ring.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_ring.widthAnchor constraintEqualToConstant:76],
+        [_ring.heightAnchor constraintEqualToConstant:76],
+
+        [_power.leadingAnchor constraintEqualToAnchor:_ring.trailingAnchor constant:16],
+        [_power.topAnchor constraintEqualToAnchor:self.topAnchor constant:24],
+        [_power.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
+
+        [_powerUnit.leadingAnchor constraintEqualToAnchor:_power.trailingAnchor constant:3],
+        [_powerUnit.firstBaselineAnchor constraintEqualToAnchor:_power.firstBaselineAnchor],
+        [_powerUnit.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
+
+        [_status.leadingAnchor constraintEqualToAnchor:_power.leadingAnchor],
+        [_status.topAnchor constraintEqualToAnchor:_power.bottomAnchor constant:0],
+        [_status.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
+
+        [_detail.leadingAnchor constraintEqualToAnchor:_power.leadingAnchor],
+        [_detail.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:3],
+        [_detail.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
+        [self.heightAnchor constraintEqualToConstant:124],
+    ]];
+    return self;
+}
+
+- (void)applyPercent:(double)percent power:(double)power
+              status:(NSString *)status detail:(NSString *)detail {
+    if (percent < 0 || percent > 100.5) {
+        self.ring.progress = 0;
+        self.ring.text = @"--";
+    } else {
+        self.ring.progress = percent / 100.0;
+        self.ring.text = [NSString stringWithFormat:@"%.0f%%", percent];
+    }
+    if (power > 0.05) {
+        self.power.text = BCChgWatts(power);
+        self.powerUnit.hidden = NO;
+    } else {
+        self.power.text = @"—";
+        self.powerUnit.hidden = YES;
+    }
+    self.status.text = status;
+    self.detail.text = detail;
+}
+@end
+
+#pragma mark - 曲线
+
+@interface BCChgChart : UIView
+@property (nonatomic, strong) NSArray *points;
+@property (nonatomic) NSInteger mode;   // 0 电量 1 功率 2 温度
+@property (nonatomic) double duration;
+@property (nonatomic, strong) NSDate *startDate;
+@property (nonatomic, strong) UIColor *tint;
+@end
+
+@implementation BCChgChart
+
+- (void)setPoints:(NSArray *)points {
+    _points = points;
+    [self setNeedsDisplay];
+}
+- (void)setMode:(NSInteger)mode {
+    _mode = mode;
+    [self setNeedsDisplay];
+}
+- (void)setDuration:(double)duration {
+    _duration = duration;
+    [self setNeedsDisplay];
+}
+- (void)setStartDate:(NSDate *)startDate {
+    _startDate = startDate;
+    [self setNeedsDisplay];
+}
+
+- (double)valueOfPoint:(NSDictionary *)pt {
+    if (self.mode == 0) return [pt[@"p"] doubleValue];
+    if (self.mode == 1) return [pt[@"w"] doubleValue];
+    double hot = [pt[@"hot"] doubleValue];
+    if (BCChgTempOK(hot)) return hot;
+    double temp = [pt[@"temp"] doubleValue];
+    return BCChgTempOK(temp) ? temp : -1;
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGFloat W = self.bounds.size.width;
+    CGFloat H = self.bounds.size.height - 18;
+    if (W < 10 || H < 10) return;
+
+    NSArray *pts = self.points;
+    if (![pts isKindOfClass:[NSArray class]] || pts.count < 2) {
+        NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:12],
+                                NSForegroundColorAttributeName: BCChgLabel3()};
+        NSString *empty = @"还没有数据";
+        CGSize s = [empty sizeWithAttributes:attrs];
+        [empty drawAtPoint:CGPointMake((W - s.width) / 2, H / 2 - 8) withAttributes:attrs];
+        return;
+    }
+
+    double duration = self.duration;
+    if (duration <= 0) duration = [[pts.lastObject objectForKey:@"t"] doubleValue];
+    if (duration <= 0) duration = 1;
+
+    // y 轴范围跟着数据走：只充 3% 的时候固定 0~100 会画成一条直线
+    double minV = 1e9, maxV = -1e9;
+    for (NSDictionary *pt in pts) {
+        double v = [self valueOfPoint:pt];
+        if (v < -100 || !isfinite(v)) continue;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+    }
+    if (minV > maxV) {
+        NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:12],
+                                NSForegroundColorAttributeName: BCChgLabel3()};
+        NSString *empty = @"没有有效的温度读数";
+        CGSize s = [empty sizeWithAttributes:attrs];
+        [empty drawAtPoint:CGPointMake((W - s.width) / 2, H / 2 - 8) withAttributes:attrs];
+        return;
+    }
+
+    double lo = 0, hi = 1;
+    if (self.mode == 0) {
+        lo = MAX(0, minV - 1.5);
+        hi = MIN(100, maxV + 1.5);
+        if (hi - lo < 4) { double mid = (hi + lo) / 2; lo = MAX(0, mid - 2); hi = MIN(100, mid + 2); }
+    } else if (self.mode == 1) {
+        lo = 0;
+        hi = MAX(5, maxV * 1.15);
+    } else {
+        lo = minV - 1.0;
+        hi = maxV + 1.0;
+        if (hi - lo < 3) { double mid = (hi + lo) / 2; lo = mid - 1.5; hi = mid + 1.5; }
+    }
+    if (hi <= lo) hi = lo + 1;
+
+    // 三条横向网格线 + 右侧刻度
+    NSDictionary *tickAttrs = @{NSFontAttributeName: BCChgNumberFont(9, UIFontWeightRegular),
+                                NSForegroundColorAttributeName: BCChgLabel3()};
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGContextSetStrokeColorWithColor(ctx, [BCChgSep() colorWithAlphaComponent:0.6].CGColor);
+    CGContextSetLineWidth(ctx, 0.5);
+    for (int i = 0; i <= 2; i++) {
+        double v = lo + (hi - lo) * i / 2.0;
+        CGFloat y = H - (v - lo) / (hi - lo) * H;
+        CGContextMoveToPoint(ctx, 0, y);
+        CGContextAddLineToPoint(ctx, W - 34, y);
+        CGContextStrokePath(ctx);
+        NSString *label = (self.mode == 0)
+            ? [NSString stringWithFormat:@"%.0f%%", v]
+            : (self.mode == 1 ? [NSString stringWithFormat:@"%.0fW", v]
+                              : [NSString stringWithFormat:@"%.0f°", v]);
+        [label drawAtPoint:CGPointMake(W - 30, y - 5) withAttributes:tickAttrs];
+    }
+
+    CGFloat plotW = W - 34;
+    UIBezierPath *line = [UIBezierPath bezierPath];
+    CGPoint first = CGPointZero, last = CGPointZero;
+    double peakV = -1e9, peakT = 0;
+    BOOL started = NO;
+    for (NSDictionary *pt in pts) {
+        double v = [self valueOfPoint:pt];
+        if (v < -100 || !isfinite(v)) continue;
+        double t = [[pt objectForKey:@"t"] doubleValue];
+        CGFloat x = (CGFloat)(t / duration) * plotW;
+        CGFloat y = H - (CGFloat)((v - lo) / (hi - lo)) * H;
+        y = MAX(1, MIN(H - 1, y));
+        CGPoint p = CGPointMake(x, y);
+        if (!started) { [line moveToPoint:p]; first = p; started = YES; }
+        else [line addLineToPoint:p];
+        last = p;
+        if (v > peakV) { peakV = v; peakT = t; }
+    }
+    if (!started) return;
+
+    // 面积填充
+    UIBezierPath *fill = [line copy];
+    [fill addLineToPoint:CGPointMake(last.x, H)];
+    [fill addLineToPoint:CGPointMake(first.x, H)];
+    [fill closePath];
+    UIColor *tint = self.tint ?: BCChgOrange();
+    CGContextSaveGState(ctx);
+    [fill addClip];
+    NSArray *colors = @[(id)[tint colorWithAlphaComponent:0.26].CGColor,
+                        (id)[tint colorWithAlphaComponent:0.02].CGColor];
+    CGGradientRef grad = CGGradientCreateWithColors(NULL, (__bridge CFArrayRef)colors, NULL);
+    CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 0), CGPointMake(0, H), 0);
+    CGGradientRelease(grad);
+    CGContextRestoreGState(ctx);
+
+    line.lineWidth = 2.0;
+    line.lineJoinStyle = kCGLineJoinRound;
+    line.lineCapStyle = kCGLineCapRound;
+    [tint setStroke];
+    [line stroke];
+
+    // 峰值：功率画最大功率点，温度画最高温点，电量不画（右端就是当前值）
+    if (self.mode != 0) {
+        CGFloat x = (CGFloat)(peakT / duration) * plotW;
+        CGFloat y = H - (CGFloat)((peakV - lo) / (hi - lo)) * H;
+        UIBezierPath *dot = [UIBezierPath bezierPathWithArcCenter:CGPointMake(x, MAX(3, MIN(H - 3, y)))
+                                                           radius:3 startAngle:0
+                                                         endAngle:M_PI * 2 clockwise:YES];
+        [tint setFill];
+        [dot fill];
+    }
+
+    // 时间轴：总时长不到 3 分钟带秒，避免三个标签全一样
+    if (self.startDate) {
+        BOOL withSec = duration < 180;
+        NSDictionary *axisAttrs = @{NSFontAttributeName: BCChgNumberFont(9, UIFontWeightRegular),
+                                    NSForegroundColorAttributeName: BCChgLabel3()};
+        NSString *left = [BCChgTimeFmt(withSec) stringFromDate:self.startDate];
+        NSString *mid = [BCChgTimeFmt(withSec) stringFromDate:
+                         [self.startDate dateByAddingTimeInterval:duration / 2]];
+        NSString *right = [BCChgTimeFmt(withSec) stringFromDate:
+                           [self.startDate dateByAddingTimeInterval:duration]];
+        [left drawAtPoint:CGPointMake(0, H + 5) withAttributes:axisAttrs];
+        CGSize ms = [mid sizeWithAttributes:axisAttrs];
+        if (plotW > ms.width + 60) [mid drawAtPoint:CGPointMake((plotW - ms.width) / 2, H + 5) withAttributes:axisAttrs];
+        CGSize rs = [right sizeWithAttributes:axisAttrs];
+        [right drawAtPoint:CGPointMake(plotW - rs.width, H + 5) withAttributes:axisAttrs];
+    }
+}
+@end
+
+#pragma mark - 曲线卡（分段切换）
+
+@interface BCChgChartCard : BCChgCard
+@property (nonatomic, strong) UISegmentedControl *seg;
+@property (nonatomic, strong) BCChgChart *chart;
+@property (nonatomic, copy) void (^onModeChange)(NSInteger mode);
+- (void)applyPoints:(NSArray *)points duration:(double)duration start:(NSDate *)start;
+@end
+
+@implementation BCChgChartCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _seg = [[UISegmentedControl alloc] initWithItems:@[@"电量", @"功率", @"温度"]];
+    _seg.selectedSegmentIndex = 0;
+    _seg.translatesAutoresizingMaskIntoConstraints = NO;
+    _seg.apportionsSegmentWidthsByContent = YES;
+    [_seg addTarget:self action:@selector(segChanged) forControlEvents:UIControlEventValueChanged];
+    [self addSubview:_seg];
+
+    _chart = [[BCChgChart alloc] initWithFrame:CGRectZero];
+    _chart.translatesAutoresizingMaskIntoConstraints = NO;
+    _chart.backgroundColor = [UIColor clearColor];
+    _chart.tint = BCChgOrange();
+    _chart.mode = 0;
+    [self addSubview:_chart];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_seg.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+        [_seg.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [_seg.heightAnchor constraintEqualToConstant:30],
+        [_seg.widthAnchor constraintEqualToConstant:174],
+
+        [_chart.topAnchor constraintEqualToAnchor:_seg.bottomAnchor constant:10],
+        [_chart.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+        [_chart.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [_chart.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-10],
+        [_chart.heightAnchor constraintEqualToConstant:168],
+    ]];
+    return self;
+}
+
+- (void)segChanged {
+    NSInteger mode = self.seg.selectedSegmentIndex;
+    self.chart.mode = mode;
+    self.chart.tint = (mode == 0) ? BCChgOrange() : (mode == 1 ? BCChgBlue() : BCChgRed());
+    if (self.onModeChange) self.onModeChange(mode);
+}
+
+- (void)applyPoints:(NSArray *)points duration:(double)duration start:(NSDate *)start {
+    self.chart.points = points;
+    self.chart.duration = duration;
+    self.chart.startDate = start;
+}
+@end
+
+#pragma mark - 横向小标题 + 数值
+
+@interface BCChgStatColumn : UIView
+@property (nonatomic, strong) UILabel *title;
+@property (nonatomic, strong) UILabel *value;
+@property (nonatomic, strong) UILabel *unit;
+@property (nonatomic, strong) UILabel *sub;
+@end
+
+@implementation BCChgStatColumn
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _title = [[UILabel alloc] init];
+    _title.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+    _title.textColor = BCChgLabel2();
+    _title.textAlignment = NSTextAlignmentCenter;
+
+    _value = [[UILabel alloc] init];
+    _value.font = BCChgNumberFont(23, UIFontWeightSemibold);
+    _value.textColor = BCChgLabel();
+    _value.textAlignment = NSTextAlignmentRight;
+    _value.adjustsFontSizeToFitWidth = YES;
+    _value.minimumScaleFactor = 0.6;
+
+    _unit = [[UILabel alloc] init];
+    _unit.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    _unit.textColor = BCChgLabel2();
+    _unit.textAlignment = NSTextAlignmentLeft;
+
+    UIStackView *valueRow = [[UIStackView alloc] initWithArrangedSubviews:@[_value, _unit]];
+    valueRow.axis = UILayoutConstraintAxisHorizontal;
+    valueRow.alignment = UIStackViewAlignmentLastBaseline;
+    valueRow.spacing = 2;
+
+    _sub = [[UILabel alloc] init];
+    _sub.font = BCChgNumberFont(10, UIFontWeightRegular);
+    _sub.textColor = BCChgLabel3();
+    _sub.textAlignment = NSTextAlignmentCenter;
+    _sub.adjustsFontSizeToFitWidth = YES;
+    _sub.minimumScaleFactor = 0.7;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_title, valueRow, _sub]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 1;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:4],
+        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-4],
+    ]];
+    return self;
+}
+@end
+
+@interface BCChgPowerCard : BCChgCard
+@property (nonatomic, strong) BCChgStatColumn *c1;
+@property (nonatomic, strong) BCChgStatColumn *c2;
+@property (nonatomic, strong) BCChgStatColumn *c3;
+@property (nonatomic, strong) UIView *effTrack;
+@property (nonatomic, strong) UIView *effFill;
+@property (nonatomic, strong) UILabel *effLabel;
+@property (nonatomic) double effRatio;
+- (void)setAverageMode:(BOOL)avg;
+@end
+
+@implementation BCChgPowerCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _c1 = [[BCChgStatColumn alloc] initWithFrame:CGRectZero];
+    _c2 = [[BCChgStatColumn alloc] initWithFrame:CGRectZero];
+    _c3 = [[BCChgStatColumn alloc] initWithFrame:CGRectZero];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_c1, _c2, _c3]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:row];
+
+    _effTrack = [[UIView alloc] init];
+    _effTrack.backgroundColor = [BCChgSep() colorWithAlphaComponent:0.5];
+    _effTrack.layer.cornerRadius = 2.5;
+    _effTrack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_effTrack];
+
+    _effFill = [[UIView alloc] init];
+    _effFill.backgroundColor = BCChgGreen();
+    _effFill.layer.cornerRadius = 2.5;
+    _effFill.translatesAutoresizingMaskIntoConstraints = YES;
+    [_effTrack addSubview:_effFill];
+
+    _effLabel = [[UILabel alloc] init];
+    _effLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    _effLabel.textColor = BCChgLabel2();
+    _effLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_effLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:14],
+        [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:6],
+        [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-6],
+
+        [_effTrack.topAnchor constraintEqualToAnchor:row.bottomAnchor constant:12],
+        [_effTrack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+        [_effTrack.heightAnchor constraintEqualToConstant:5],
+        [_effTrack.trailingAnchor constraintEqualToAnchor:_effLabel.leadingAnchor constant:-10],
+        [_effTrack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-14],
+
+        [_effLabel.centerYAnchor constraintEqualToAnchor:_effTrack.centerYAnchor],
+        [_effLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
+        [_effLabel.widthAnchor constraintEqualToConstant:62],
+    ]];
+    [self setAverageMode:NO];
+    return self;
+}
+
+- (void)setAverageMode:(BOOL)avg {
+    self.c1.title.text = avg ? @"平均输入" : @"输入";
+    self.c2.title.text = avg ? @"平均电池" : @"电池";
+    self.c3.title.text = avg ? @"平均损耗" : @"损耗";
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect r = self.effTrack.bounds;
+    self.effFill.frame = CGRectMake(0, 0, r.size.width * self.effRatio, r.size.height);
+}
+
+- (void)applyIn:(double)inW inV:(double)inV inA:(double)inA
+            bat:(double)batW batV:(double)batV batA:(double)batA
+           loss:(double)lossW eff:(double)eff hasIn:(BOOL)hasIn {
+    self.c1.value.text = hasIn ? BCChgWatts(inW) : @"—";
+    self.c1.unit.text = hasIn ? @"W" : @"";
+    self.c1.sub.text = (inV > 0) ? [NSString stringWithFormat:@"%.2fV %.2fA", inV, inA] : @"—";
+
+    self.c2.value.text = BCChgWatts(batW);
+    self.c2.unit.text = @"W";
+    self.c2.sub.text = (batV > 0) ? [NSString stringWithFormat:@"%.2fV %.2fA", batV, batA] : @"—";
+
+    self.c3.value.text = (lossW > 0.05) ? BCChgWatts(lossW) : @"—";
+    self.c3.unit.text = (lossW > 0.05) ? @"W" : @"";
+    self.c3.sub.text = (eff > 0) ? [NSString stringWithFormat:@"效率 %.0f%%", eff] : @"—";
+
+    self.c1.hidden = !hasIn;
+    BOOL showEff = (hasIn && eff > 0);
+    self.effTrack.hidden = !showEff;
+    self.effLabel.hidden = !showEff;
+    self.effLabel.text = showEff ? [NSString stringWithFormat:@"效率 %.0f%%", eff] : @"";
+    self.effRatio = MAX(0.02, MIN(1.0, eff / 100.0));
+    [self setNeedsLayout];
+}
+@end
+
+#pragma mark - 温度卡
+
+@interface BCChgThermalBar : UIView
+@property (nonatomic) double value;   // °C
+@end
+@implementation BCChgThermalBar
+- (void)setValue:(double)value {
+    _value = value;
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, W, H) cornerRadius:H / 2];
+    [BCChgSep() setFill];
+    [bg fill];
+    if (!BCChgTempOK(self.value)) return;
+    CGFloat ratio = MAX(0.03, MIN(1.0, (self.value - 25.0) / 25.0));
+    UIBezierPath *fill = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, W * ratio, H)
+                                                       cornerRadius:H / 2];
+    [BCChgTempColor(self.value) setFill];
+    [fill fill];
+}
+@end
+
+@interface BCChgTempRow : UIView
+@property (nonatomic, strong) UILabel *name;
+@property (nonatomic, strong) UILabel *value;
+@property (nonatomic, strong) BCChgThermalBar *bar;
+@end
+
+@implementation BCChgTempRow
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _name = [[UILabel alloc] init];
+    _name.font = [UIFont systemFontOfSize:12.5];
+    _name.textColor = BCChgLabel2();
+
+    _value = [[UILabel alloc] init];
+    _value.font = BCChgNumberFont(14, UIFontWeightSemibold);
+    _value.textColor = BCChgLabel();
+    _value.textAlignment = NSTextAlignmentRight;
+
+    _bar = [[BCChgThermalBar alloc] initWithFrame:CGRectZero];
+    _bar.backgroundColor = [UIColor clearColor];
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _value, _bar]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [_name.widthAnchor constraintEqualToConstant:58],
+        [_value.widthAnchor constraintEqualToConstant:56],
+        [_bar.heightAnchor constraintEqualToConstant:6],
+    ]];
+    return self;
+}
+@end
+
+@interface BCChgThermalCard : BCChgCard
+@property (nonatomic, strong) UILabel *title;
+@property (nonatomic, strong) UILabel *peak;
+@property (nonatomic, strong) NSMutableArray<BCChgTempRow *> *rows;
+@property (nonatomic, strong) UIStackView *listStack;
+- (void)applyRows:(NSArray<NSDictionary *> *)rows;   // [{name, c}]
+- (void)applyRecord:(NSDictionary *)rec;
+@end
+
+@implementation BCChgThermalCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _title = [[UILabel alloc] init];
+    _title.text = @"机身温度";
+    _title.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    _title.textColor = BCChgLabel();
+
+    _peak = [[UILabel alloc] init];
+    _peak.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    _peak.textColor = BCChgLabel2();
+    _peak.textAlignment = NSTextAlignmentRight;
+
+    _rows = [NSMutableArray array];
+    UIStackView *list = [[UIStackView alloc] init];
+    list.axis = UILayoutConstraintAxisVertical;
+    list.spacing = 7;
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:list];
+    _listStack = list;
+
+    UIView *header = [[UIView alloc] init];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:_title];
+    [header addSubview:_peak];
+    _title.translatesAutoresizingMaskIntoConstraints = NO;
+    _peak.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:header];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [header.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+        [header.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+        [header.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
+        [header.heightAnchor constraintEqualToConstant:18],
+        [_title.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
+        [_title.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [_peak.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+        [_peak.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+
+        [list.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:9],
+        [list.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+        [list.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
+        [list.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
+    ]];
+    return self;
+}
+
+- (void)applyRows:(NSArray<NSDictionary *> *)rows {
+    // 每秒刷新时行数一般不变，直接改文本，避免布局抖动
+    if (rows.count > 0 && rows.count == self.rows.count) {
+        BOOL same = YES;
+        for (NSUInteger i = 0; i < rows.count; i++) {
+            if (![self.rows[i].name.text isEqualToString:rows[i][@"name"]]) { same = NO; break; }
+        }
+        if (same) {
+            double peak = -1;
+            for (NSUInteger i = 0; i < rows.count; i++) {
+                double c = [rows[i][@"c"] doubleValue];
+                self.rows[i].value.text = BCChgTempOK(c) ? [NSString stringWithFormat:@"%.1f°C", c] : @"—";
+                self.rows[i].bar.value = c;
+                if (c > peak) peak = c;
+            }
+            self.peak.text = (peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
+            return;
+        }
+    }
+
+    for (UIView *v in self.listStack.arrangedSubviews) {
+        [self.listStack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    [self.rows removeAllObjects];
+
+    if (rows.count == 0) {
+        UILabel *empty = [[UILabel alloc] init];
+        empty.font = [UIFont systemFontOfSize:11.5];
+        empty.textColor = BCChgLabel3();
+        empty.numberOfLines = 0;
+        empty.text = @"这台机型没有暴露可读的温度传感器";
+        [self.listStack addArrangedSubview:empty];
+        self.peak.text = @"";
+        return;
+    }
+
+    double peak = -1;
+    for (NSDictionary *item in rows) {
+        BCChgTempRow *row = [[BCChgTempRow alloc] initWithFrame:CGRectZero];
+        row.name.text = item[@"name"];
+        double c = [item[@"c"] doubleValue];
+        row.value.text = BCChgTempOK(c) ? [NSString stringWithFormat:@"%.1f°C", c] : @"—";
+        row.bar.value = c;
+        if (c > peak) peak = c;
+        [self.listStack addArrangedSubview:row];
+        [self.rows addObject:row];
+    }
+    self.peak.text = (peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
+}
+
+- (void)applyRecord:(NSDictionary *)rec {
+    NSMutableArray *rows = [NSMutableArray array];
+    double battery = BCChgZoneMax(rec, @"maxBatteryC");
+    double charger = BCChgZoneMax(rec, @"maxChargerC");
+    double soc = BCChgZoneMax(rec, @"maxSocC");
+    if (!BCChgTempOK(battery)) battery = [rec[@"maxTemp"] doubleValue];
+    if (BCChgTempOK(battery)) [rows addObject:@{@"name": @"电池", @"c": @(battery)}];
+    if (BCChgTempOK(charger)) [rows addObject:@{@"name": @"充电 IC", @"c": @(charger)}];
+    if (BCChgTempOK(soc)) [rows addObject:@{@"name": @"SoC", @"c": @(soc)}];
+    [self applyRows:rows];
+}
+@end
+
+#pragma mark - 充电器卡
+
+@interface BCChgAdapterCard : BCChgCard
+@property (nonatomic, strong) UILabel *icon;
+@property (nonatomic, strong) UILabel *name;
+@property (nonatomic, strong) UILabel *detail;
+@end
+
+@implementation BCChgAdapterCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _icon = [[UILabel alloc] init];
+    _icon.font = [UIFont systemFontOfSize:20];
+    _icon.text = @"⚡️";
+    _icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_icon];
+
+    _name = [[UILabel alloc] init];
+    _name.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _name.textColor = BCChgLabel();
+    _name.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_name];
+
+    _detail = [[UILabel alloc] init];
+    _detail.font = [UIFont systemFontOfSize:11.5];
+    _detail.textColor = BCChgLabel2();
+    _detail.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_detail];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_icon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
+        [_icon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_name.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:8],
+        [_name.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+        [_name.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [_detail.leadingAnchor constraintEqualToAnchor:_name.leadingAnchor],
+        [_detail.topAnchor constraintEqualToAnchor:_name.bottomAnchor constant:3],
+        [_detail.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [self.heightAnchor constraintEqualToConstant:62],
+    ]];
+    return self;
+}
+
+- (void)applyAdapter:(NSDictionary *)adapter realIn:(BOOL)hasIn {
+    NSMutableArray *bits = [NSMutableArray array];
+    double mv = [adapter[@"mv"] doubleValue];
+    double ma = [adapter[@"ma"] doubleValue];
+    double watts = [adapter[@"watts"] doubleValue];
+    if (mv > 0) [bits addObject:[NSString stringWithFormat:@"协商 %.1fV / %.2fA", mv / 1000.0, ma / 1000.0]];
+    if (watts > 0) [bits addObject:[NSString stringWithFormat:@"额定 %.0fW", watts]];
+    if ([adapter[@"wireless"] boolValue]) [bits addObject:@"无线"];
+    self.name.text = adapter[@"name"] ?: @"充电器";
+    self.detail.text = bits.count ? [bits componentsJoinedByString:@" · "] : @"未读到协商信息";
+}
+@end
+
+#pragma mark - 历史行
+
+@interface BCChgSpark : UIView
+@property (nonatomic, strong) NSArray *points;
+@end
+@implementation BCChgSpark
+- (void)setPoints:(NSArray *)points { _points = points; [self setNeedsDisplay]; }
+- (void)drawRect:(CGRect)rect {
+    NSArray *pts = self.points;
+    if (pts.count < 2) return;
+    double minV = 1e9, maxV = -1e9, maxT = 0;
+    for (NSDictionary *pt in pts) {
+        double p = [pt[@"p"] doubleValue], t = [pt[@"t"] doubleValue];
+        if (p < minV) minV = p;
+        if (p > maxV) maxV = p;
+        if (t > maxT) maxT = t;
+    }
+    if (maxT <= 0) return;
+    if (maxV - minV < 1) { maxV += 0.5; minV -= 0.5; }
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    UIBezierPath *line = [UIBezierPath bezierPath];
+    BOOL started = NO;
+    for (NSDictionary *pt in pts) {
+        double p = [pt[@"p"] doubleValue], t = [pt[@"t"] doubleValue];
+        CGFloat x = (CGFloat)(t / maxT) * W;
+        CGFloat y = H - (CGFloat)((p - minV) / (maxV - minV)) * H;
+        CGPoint point = CGPointMake(x, MAX(1, MIN(H - 1, y)));
+        if (!started) { [line moveToPoint:point]; started = YES; }
+        else [line addLineToPoint:point];
+    }
+    line.lineWidth = 1.6;
+    line.lineJoinStyle = kCGLineJoinRound;
+    [BCChgOrange() setStroke];
+    [line stroke];
+}
+@end
+
+@interface BCChgHistoryRow : UIControl
+@property (nonatomic, strong) UILabel *day;
+@property (nonatomic, strong) UILabel *meta;
+@property (nonatomic, strong) UILabel *mah;
+@property (nonatomic, strong) BCChgSpark *spark;
+@property (nonatomic, copy) void (^onTap)(void);
+- (void)applyRecord:(NSDictionary *)rec;
+@end
+
+@implementation BCChgHistoryRow
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = BCChgCardBG();
+    self.layer.cornerRadius = 12;
+    if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
+
+    _day = [[UILabel alloc] init];
+    _day.font = BCChgNumberFont(14, UIFontWeightMedium);
+    _day.textColor = BCChgLabel();
+
+    _meta = [[UILabel alloc] init];
+    _meta.font = [UIFont systemFontOfSize:11.5];
+    _meta.textColor = BCChgLabel2();
+
+    _mah = [[UILabel alloc] init];
+    _mah.font = BCChgNumberFont(15, UIFontWeightSemibold);
+    _mah.textColor = BCChgLabel();
+    _mah.textAlignment = NSTextAlignmentRight;
+
+    _spark = [[BCChgSpark alloc] initWithFrame:CGRectZero];
+    _spark.backgroundColor = [UIColor clearColor];
+
+    UIStackView *left = [[UIStackView alloc] initWithArrangedSubviews:@[_day, _meta]];
+    left.axis = UILayoutConstraintAxisVertical;
+    left.spacing = 3;
+    left.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:left];
+
+    UIStackView *right = [[UIStackView alloc] initWithArrangedSubviews:@[_mah, _spark]];
+    right.axis = UILayoutConstraintAxisVertical;
+    right.alignment = UIStackViewAlignmentTrailing;
+    right.spacing = 6;
+    right.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:right];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [left.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
+        [left.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [left.trailingAnchor constraintLessThanOrEqualToAnchor:right.leadingAnchor constant:-10],
+        [right.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [right.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [right.widthAnchor constraintEqualToConstant:78],
+        [_spark.widthAnchor constraintEqualToConstant:78],
+        [_spark.heightAnchor constraintEqualToConstant:18],
+        [self.heightAnchor constraintEqualToConstant:64],
+    ]];
+    return self;
+}
+
+- (void)applyRecord:(NSDictionary *)rec {
+    NSDate *start = [rec[@"start"] isKindOfClass:[NSDate class]] ? rec[@"start"] : nil;
+    self.day.text = start ? [BCChgDayFmt() stringFromDate:start] : @"—";
+    double sp = [rec[@"startPercent"] doubleValue];
+    double ep = [rec[@"endPercent"] doubleValue];
+    double mah = [rec[@"mah"] doubleValue];
+    double sec = [rec[@"seconds"] doubleValue];
+    double hot = BCChgMaxHot(rec);
+
+    NSMutableArray *bits = [NSMutableArray array];
+    [bits addObject:[NSString stringWithFormat:@"%.0f%% → %.0f%%", sp, ep]];
+    [bits addObject:BCChgDuration(sec)];
+    if (BCChgTempOK(hot)) [bits addObject:[NSString stringWithFormat:@"最高 %.1f°C", hot]];
+    self.meta.text = [bits componentsJoinedByString:@" · "];
+    self.mah.text = [NSString stringWithFormat:@"%@ mAh", BCChgGrouped(mah)];
+    self.spark.points = rec[@"points"];
+}
+
+- (void)handleTap {
+    if (self.onTap) self.onTap();
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.55 : 1.0;
+}
+@end
+
+@interface BCChgSectionTitle : UIView
+@property (nonatomic, strong) UILabel *label;
+@end
+@implementation BCChgSectionTitle
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _label = [[UILabel alloc] init];
+    _label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    _label.textColor = BCChgLabel2();
+    _label.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_label];
+    [NSLayoutConstraint activateConstraints:@[
+        [_label.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:4],
+        [_label.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [self.heightAnchor constraintEqualToConstant:26],
+    ]];
+    return self;
+}
+@end
+
+@interface BCChgLinkRow : UIControl
+@property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) UILabel *arrow;
+@end
+@implementation BCChgLinkRow
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = BCChgCardBG();
+    self.layer.cornerRadius = 12;
+    _label = [[UILabel alloc] init];
+    _label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+    _label.textColor = BCChgLabel2();
+    _label.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_label];
+    _arrow = [[UILabel alloc] init];
+    _arrow.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    _arrow.textColor = BCChgLabel3();
+    _arrow.text = @"›";
+    _arrow.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_arrow];
+    [NSLayoutConstraint activateConstraints:@[
+        [_label.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
+        [_label.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_arrow.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [_arrow.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [self.heightAnchor constraintEqualToConstant:46],
+    ]];
+    return self;
+}
+@end
+
+#pragma mark - 信息行卡片
+
+@interface BCChgInfoCard : BCChgCard
+- (void)applyRows:(NSArray<NSArray<NSString *> *> *)rows;
+@end
+
+@implementation BCChgInfoCard {
+    UIStackView *_stack;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _stack = [[UIStackView alloc] init];
+    _stack.axis = UILayoutConstraintAxisVertical;
+    _stack.spacing = 0;
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [_stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:4],
+        [_stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
+        [_stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [_stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-4],
+    ]];
+    return self;
+}
+
+- (void)applyRows:(NSArray<NSArray<NSString *> *> *)rows {
+    for (UIView *v in _stack.arrangedSubviews) {
+        [_stack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    BOOL first = YES;
+    for (NSArray *pair in rows) {
+        if (!first) {
+            UIView *line = [[UIView alloc] init];
+            line.backgroundColor = [BCChgSep() colorWithAlphaComponent:0.6];
+            line.translatesAutoresizingMaskIntoConstraints = NO;
+            [line.heightAnchor constraintEqualToConstant:0.5].active = YES;
+            [_stack addArrangedSubview:line];
+        }
+        first = NO;
+
+        UIView *row = [[UIView alloc] init];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        [row.heightAnchor constraintEqualToConstant:32].active = YES;
+        UILabel *k = [[UILabel alloc] init];
+        k.font = [UIFont systemFontOfSize:12.5];
+        k.textColor = BCChgLabel2();
+        k.text = pair.firstObject;
+        k.translatesAutoresizingMaskIntoConstraints = NO;
+        UILabel *v = [[UILabel alloc] init];
+        v.font = BCChgNumberFont(12.5, UIFontWeightMedium);
+        v.textColor = BCChgLabel();
+        v.text = pair.count > 1 ? pair[1] : @"";
+        v.textAlignment = NSTextAlignmentRight;
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [row addSubview:k];
+        [row addSubview:v];
+        [NSLayoutConstraint activateConstraints:@[
+            [k.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+            [k.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [v.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+            [v.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [v.leadingAnchor constraintGreaterThanOrEqualToAnchor:k.trailingAnchor constant:8],
+        ]];
+        [_stack addArrangedSubview:row];
+    }
+}
+@end
+
+#pragma mark - 滚动容器
+
+static UIStackView *BCChgInstallScroll(UIViewController *vc) {
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.alwaysBounceVertical = YES;
+    scroll.showsVerticalScrollIndicator = YES;
+    [vc.view addSubview:scroll];
+
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:vc.view.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:vc.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:vc.view.bottomAnchor],
+
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:12],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
+    ]];
+    return stack;
+}
+
+#pragma mark - 单条记录详情
+
+@interface BCChargeDetailController : UIViewController
+@property (nonatomic, strong) NSDictionary *record;
+@end
+
+@implementation BCChargeDetailController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = BCChgGroupBG();
+    NSDictionary *rec = self.record;
+    NSDate *start = [rec[@"start"] isKindOfClass:[NSDate class]] ? rec[@"start"] : nil;
+    self.title = start ? [BCChgDayFmt() stringFromDate:start] : @"充电详情";
+
+    UIStackView *stack = BCChgInstallScroll(self);
+
+    // 概览：充入 / 用时 / 平均功率
+    BCChgCard *overview = [[BCChgCard alloc] initWithFrame:CGRectZero];
+    BCChgStatColumn *c1 = [[BCChgStatColumn alloc] initWithFrame:CGRectZero];
+    BCChgStatColumn *c2 = [[BCChgStatColumn alloc] initWithFrame:CGRectZero];
+    BCChgStatColumn *c3 = [[BCChgStatColumn alloc] initWithFrame:CGRectZero];
+    double mah = [rec[@"mah"] doubleValue];
+    double sec = [rec[@"seconds"] doubleValue];
+    double avgW = [rec[@"avgW"] doubleValue];
+    c1.title.text = @"充入"; c1.value.text = BCChgGrouped(mah); c1.unit.text = @"mAh"; c1.sub.text = @" ";
+    c2.title.text = @"用时"; c2.value.text = BCChgDurationShort(sec); c2.unit.text = @""; c2.sub.text = @" ";
+    c3.title.text = @"平均"; c3.value.text = BCChgWatts(avgW); c3.unit.text = @"W"; c3.sub.text = @" ";
+    UIStackView *ovRow = [[UIStackView alloc] initWithArrangedSubviews:@[c1, c2, c3]];
+    ovRow.axis = UILayoutConstraintAxisHorizontal;
+    ovRow.distribution = UIStackViewDistributionFillEqually;
+    ovRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [overview addSubview:ovRow];
+    [NSLayoutConstraint activateConstraints:@[
+        [ovRow.topAnchor constraintEqualToAnchor:overview.topAnchor constant:14],
+        [ovRow.bottomAnchor constraintEqualToAnchor:overview.bottomAnchor constant:-14],
+        [ovRow.leadingAnchor constraintEqualToAnchor:overview.leadingAnchor constant:6],
+        [ovRow.trailingAnchor constraintEqualToAnchor:overview.trailingAnchor constant:-6],
+    ]];
+    [stack addArrangedSubview:overview];
+
+    // 曲线
+    BCChgChartCard *chart = [[BCChgChartCard alloc] initWithFrame:CGRectZero];
+    [chart applyPoints:rec[@"points"] duration:sec start:start];
+    [stack addArrangedSubview:chart];
+
+    // 平均功率流
+    double avgIn = [rec[@"avgInW"] doubleValue];
+    double avgBat = [rec[@"avgBatW"] doubleValue];
+    double loss = [rec[@"avgLossW"] doubleValue];
+    double eff = [rec[@"avgEff"] doubleValue];
+    if (avgIn <= 0 && avgBat <= 0) avgBat = avgW;
+    BCChgPowerCard *power = [[BCChgPowerCard alloc] initWithFrame:CGRectZero];
+    [power setAverageMode:YES];
+    NSDictionary *lastRails = [rec[@"lastRails"] isKindOfClass:[NSDictionary class]] ? rec[@"lastRails"] : nil;
+    [power applyIn:avgIn
+              inV:[lastRails[@"inV"] doubleValue]
+              inA:[lastRails[@"inA"] doubleValue]
+              bat:avgBat
+             batV:[lastRails[@"batV"] doubleValue]
+             batA:[lastRails[@"batA"] doubleValue]
+             loss:loss eff:eff hasIn:(avgIn > 0)];
+    [stack addArrangedSubview:power];
+
+    // 温度
+    BCChgThermalCard *thermal = [[BCChgThermalCard alloc] initWithFrame:CGRectZero];
+    [thermal applyRecord:rec];
+    [stack addArrangedSubview:thermal];
+
+    // 充电器
+    NSDictionary *adapter = [rec[@"adapter"] isKindOfClass:[NSDictionary class]] ? rec[@"adapter"] : nil;
+    if (adapter.count) {
+        BCChgAdapterCard *ad = [[BCChgAdapterCard alloc] initWithFrame:CGRectZero];
+        [ad applyAdapter:adapter realIn:YES];
+        [stack addArrangedSubview:ad];
+    }
+
+    // 明细
+    NSMutableArray *rows = [NSMutableArray array];
+    if (start) [rows addObject:@[@"开始", [BCChgTimeFmt(YES) stringFromDate:start]]];
+    NSDate *end = [rec[@"end"] isKindOfClass:[NSDate class]] ? rec[@"end"] : nil;
+    if (end) [rows addObject:@[@"结束", [BCChgTimeFmt(YES) stringFromDate:end]]];
+    double peakIn = [rec[@"peakInW"] doubleValue];
+    double peakBat = [rec[@"peakW"] doubleValue];
+    if (peakIn > 0) [rows addObject:@[@"峰值输入", [NSString stringWithFormat:@"%@ W", BCChgWatts(peakIn)]]];
+    if (peakBat > 0) [rows addObject:@[@"峰值进电池", [NSString stringWithFormat:@"%@ W", BCChgWatts(peakBat)]]];
+    double wh = [rec[@"wh"] doubleValue];
+    if (wh > 0) [rows addObject:@[@"充电量", [NSString stringWithFormat:@"%.1f Wh", wh]]];
+    double maxHot = BCChgMaxHot(rec);
+    if (BCChgTempOK(maxHot)) {
+        NSString *name = [rec[@"maxHotName"] isKindOfClass:[NSString class]] ? rec[@"maxHotName"] : @"";
+        NSString *label = name.length ? [NSString stringWithFormat:@"最高温（%@）", name] : @"最高温";
+        [rows addObject:@[label, [NSString stringWithFormat:@"%.1f°C", maxHot]]];
+    }
+    if ([rec[@"aborted"] boolValue]) [rows addObject:@[@"状态", @"未完整结束"]];
+    if (rows.count) {
+        BCChgInfoCard *info = [[BCChgInfoCard alloc] initWithFrame:CGRectZero];
+        [info applyRows:rows];
+        [stack addArrangedSubview:info];
+    }
+}
+
+@end
+
+#pragma mark - 全部记录
+
+@interface BCChargeHistoryController : UIViewController
+@property (nonatomic, strong) NSArray *history;
+@end
+
+@implementation BCChargeHistoryController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = BCChgGroupBG();
+    self.title = @"全部记录";
+    UIStackView *stack = BCChgInstallScroll(self);
+    for (NSDictionary *rec in self.history) {
+        BCChgHistoryRow *row = [[BCChgHistoryRow alloc] initWithFrame:CGRectZero];
+        row.spark.hidden = YES;
+        [row applyRecord:rec];
+        __weak typeof(self) ws = self;
+        row.onTap = ^{
+            BCChargeDetailController *vc = [BCChargeDetailController new];
+            vc.record = rec;
+            [ws.navigationController pushViewController:vc animated:YES];
+        };
+        [stack addArrangedSubview:row];
+    }
+}
+
+@end
+
+#pragma mark - 充电记录页
+
+// 必须是 PSViewController 的子类：Preferences 在 push 详情页时会发
+// setRootController:/setParentController:/setSpecifier:，普通 UIViewController
+// 收到这些消息会直接崩。
+@interface BCChargeController : PSViewController
+@end
+
+@implementation BCChargeController {
+    UIStackView *_stack;
+    BCChgHeroCard *_hero;
+    BCChgChartCard *_chartCard;
+    BCChgPowerCard *_powerCard;
+    BCChgThermalCard *_thermalCard;
+    BCChgAdapterCard *_adapterCard;
+    BCChgSectionTitle *_historyTitle;
+    UIStackView *_historyStack;
+    BCChgLinkRow *_allRow;
+    UILabel *_footer;
+
+    NSTimer *_timer;
+    dispatch_queue_t _queue;
+    BOOL _reading;
+    NSTimeInterval _lastStoreRead;
+
+    NSDictionary *_store;
+    NSDictionary *_live;
+    NSArray *_history;
+    NSDictionary *_rtBat;
+    NSDictionary *_rtHid;
+    NSMutableArray *_tail;
+    NSUInteger _historyBuilt;
+    NSInteger _chartMode;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"充电记录";
+    self.view.backgroundColor = BCChgGroupBG();
+
+    _queue = dispatch_queue_create("com.ytj.batterycycletime.chargeui", DISPATCH_QUEUE_SERIAL);
+    _tail = [NSMutableArray array];
+    _history = @[];
+
+    _stack = BCChgInstallScroll(self);
+
+    _hero = [[BCChgHeroCard alloc] initWithFrame:CGRectZero];
+    [_stack addArrangedSubview:_hero];
+
+    _chartCard = [[BCChgChartCard alloc] initWithFrame:CGRectZero];
+    __weak typeof(self) ws = self;
+    _chartCard.onModeChange = ^(NSInteger mode) {
+        __strong typeof(ws) strongSelf = ws;
+        if (strongSelf) strongSelf->_chartMode = mode;
+    };
+    [_stack addArrangedSubview:_chartCard];
+
+    _powerCard = [[BCChgPowerCard alloc] initWithFrame:CGRectZero];
+    [_stack addArrangedSubview:_powerCard];
+
+    _thermalCard = [[BCChgThermalCard alloc] initWithFrame:CGRectZero];
+    [_stack addArrangedSubview:_thermalCard];
+
+    _adapterCard = [[BCChgAdapterCard alloc] initWithFrame:CGRectZero];
+    [_stack addArrangedSubview:_adapterCard];
+
+    _historyTitle = [[BCChgSectionTitle alloc] initWithFrame:CGRectZero];
+    _historyTitle.label.text = @"历史记录";
+    [_stack addArrangedSubview:_historyTitle];
+
+    _historyStack = [[UIStackView alloc] init];
+    _historyStack.axis = UILayoutConstraintAxisVertical;
+    _historyStack.spacing = 8;
+    [_stack addArrangedSubview:_historyStack];
+
+    _allRow = [[BCChgLinkRow alloc] initWithFrame:CGRectZero];
+    [_allRow addTarget:self action:@selector(openAllHistory) forControlEvents:UIControlEventTouchUpInside];
+    [_stack addArrangedSubview:_allRow];
+
+    _footer = [[UILabel alloc] init];
+    _footer.font = [UIFont systemFontOfSize:11];
+    _footer.textColor = BCChgLabel3();
+    _footer.numberOfLines = 0;
+    _footer.text = @"只记录「插电 → 拔电」的完整过程，最多保留 100 条。"
+                   @"页面上方的数字每秒刷新，曲线每 15 秒落盘一次。";
+    [_stack addArrangedSubview:_footer];
+
+    [self reloadStoreForce:YES];
+    [self refresh];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self startTimer];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [_timer invalidate];
+    _timer = nil;
+}
+
+- (void)startTimer {
+    [_timer invalidate];
+    _timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+                                            selector:@selector(tick) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+    [self tick];
+}
+
+- (void)tick {
+    if (_reading) return;
+    _reading = YES;
+    __weak typeof(self) ws = self;
+    dispatch_async(_queue, ^{
+        NSDictionary *bat = BCReadChargeBattery();
+        NSDictionary *hid = nil;
+        if ([bat[@"external"] boolValue] || [bat[@"charging"] boolValue]) {
+            hid = BCReadHIDSensors();
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(ws) strongSelf = ws;
+            if (!strongSelf) return;
+            strongSelf->_reading = NO;
+            [strongSelf applyRealtimeBat:bat hid:hid];
+        });
+    });
+}
+
+- (void)applyRealtimeBat:(NSDictionary *)bat hid:(NSDictionary *)hid {
+    _rtBat = bat;
+    _rtHid = hid;
+
+    [self reloadStoreForce:NO];
+    [self appendTailPoint];
+    [self refresh];
+}
+
+- (void)reloadStoreForce:(BOOL)force {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (!force && now - _lastStoreRead < 3.0) return;
+    _lastStoreRead = now;
+
+    NSDictionary *store = BCChgStore();
+    NSDictionary *live = BCChgLiveOf(store);
+    NSDate *oldStart = [_live[@"start"] isKindOfClass:[NSDate class]] ? _live[@"start"] : nil;
+    NSDate *newStart = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : nil;
+    if (![oldStart isEqualToDate:newStart]) [_tail removeAllObjects];
+
+    _store = store;
+    _live = live;
+    _history = BCChgHistoryOf(store);
+}
+
+- (void)appendTailPoint {
+    if (!_live || !_rtBat) return;
+    NSDate *start = [_live[@"start"] isKindOfClass:[NSDate class]] ? _live[@"start"] : nil;
+    if (!start) return;
+    double t = [[NSDate date] timeIntervalSinceDate:start];
+    double p = [_rtBat[@"percent"] doubleValue];
+    if (t <= 0 || p < 0) return;
+
+    NSDictionary *rails = BCHIDPowerRails(_rtHid, _rtBat);
+    NSDictionary *thermal = BCHIDThermalSummary(_rtHid);
+    NSDictionary *hottest = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"hottest"] : nil;
+    double hot = [hottest[@"v"] doubleValue];
+    double temp = [_rtBat[@"tempC"] doubleValue];
+    double mah = [_live[@"mah"] doubleValue];
+
+    [_tail addObject:@{@"t": @(t), @"p": @(p),
+                       @"w": rails[@"batW"] ?: @0,
+                       @"hot": @(hot > 0 ? hot : -1),
+                       @"temp": @(temp > 1 ? temp : -1),
+                       @"m": @(mah)}];
+    while (_tail.count > 90) [_tail removeObjectAtIndex:0];
+}
+
+- (NSArray *)chartPointsLive:(NSDictionary *)live {
+    NSMutableArray *pts = [NSMutableArray array];
+    NSArray *saved = [live[@"points"] isKindOfClass:[NSArray class]] ? live[@"points"] : @[];
+    [pts addObjectsFromArray:saved];
+    double lastT = pts.count ? [pts.lastObject[@"t"] doubleValue] : -1;
+    for (NSDictionary *pt in _tail) {
+        if ([pt[@"t"] doubleValue] > lastT + 0.4) [pts addObject:pt];
+    }
+    return pts;
+}
+
+- (void)refresh {
+    NSDictionary *live = _live;
+    NSDictionary *last = _history.count ? _history.firstObject : nil;
+    NSDictionary *rec = live ?: last;
+
+    double percent = [_rtBat[@"percent"] doubleValue];
+    if (percent < 0 && rec) {
+        percent = live ? [live[@"lastPercent"] doubleValue] : [rec[@"endPercent"] doubleValue];
+    }
+
+    // 顶栏
+    if (live) {
+        NSDictionary *rails = BCHIDPowerRails(_rtHid, _rtBat);
+        double power = [rails[@"batW"] doubleValue];
+        NSDate *start = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : nil;
+        double sec = start ? [[NSDate date] timeIntervalSinceDate:start] : 0;
+        double est = [live[@"estFull"] doubleValue];
+        NSString *status = [NSString stringWithFormat:@"充电中 · 已充 %@", BCChgDurationShort(sec)];
+        NSString *detail = (est > 0)
+            ? [NSString stringWithFormat:@"预计 %@ 后充满", BCChgCountdown(est)]
+            : @"正在估算充满时间…";
+        if ([live[@"fullAt"] isKindOfClass:[NSDate class]]) {
+            status = @"已充满";
+            detail = @"涓流阶段不再计时";
+        }
+        [_hero applyPercent:percent power:power status:status detail:detail];
+    } else if (last) {
+        NSDate *start = [last[@"start"] isKindOfClass:[NSDate class]] ? last[@"start"] : nil;
+        NSString *detail = start ? [NSString stringWithFormat:@"最近一次 %@", [BCChgDayFmt() stringFromDate:start]]
+                                 : @"插上充电器开始记录";
+        [_hero applyPercent:percent power:0 status:@"未在充电" detail:detail];
+    } else {
+        [_hero applyPercent:percent power:0 status:@"未在充电" detail:@"插上充电器开始记录"];
+    }
+
+    // 曲线
+    if (live) {
+        NSDate *start = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : nil;
+        double duration = start ? [[NSDate date] timeIntervalSinceDate:start] : 0;
+        [_chartCard applyPoints:[self chartPointsLive:live] duration:duration start:start];
+    } else if (last) {
+        [_chartCard applyPoints:last[@"points"] duration:[last[@"seconds"] doubleValue]
+                          start:[last[@"start"] isKindOfClass:[NSDate class]] ? last[@"start"] : nil];
+    } else {
+        [_chartCard applyPoints:@[] duration:0 start:nil];
+    }
+
+    // 功率
+    if (live) {
+        NSDictionary *rails = BCHIDPowerRails(_rtHid, _rtBat);
+        _powerCard.hidden = (rails == nil);
+        if (rails) {
+            [_powerCard setAverageMode:NO];
+            [_powerCard applyIn:[rails[@"inW"] doubleValue]
+                            inV:[rails[@"inV"] doubleValue]
+                            inA:[rails[@"inA"] doubleValue]
+                            bat:[rails[@"batW"] doubleValue]
+                           batV:[rails[@"batV"] doubleValue]
+                           batA:[rails[@"batA"] doubleValue]
+                           loss:[rails[@"lossW"] doubleValue]
+                            eff:[rails[@"eff"] doubleValue]
+                          hasIn:[rails[@"hasIn"] boolValue]];
+        }
+    } else if (last) {
+        double avgIn = [last[@"avgInW"] doubleValue];
+        double avgBat = [last[@"avgBatW"] doubleValue];
+        if (avgBat <= 0) avgBat = [last[@"avgW"] doubleValue];
+        BOOL hasIn = (avgIn > 0);
+        if (avgBat <= 0 && !hasIn) {
+            _powerCard.hidden = YES;
+        } else {
+            _powerCard.hidden = NO;
+            [_powerCard setAverageMode:YES];
+            NSDictionary *rails = [last[@"lastRails"] isKindOfClass:[NSDictionary class]] ? last[@"lastRails"] : nil;
+            [_powerCard applyIn:avgIn
+                            inV:[rails[@"inV"] doubleValue]
+                            inA:[rails[@"inA"] doubleValue]
+                            bat:avgBat
+                           batV:[rails[@"batV"] doubleValue]
+                           batA:[rails[@"batA"] doubleValue]
+                           loss:[last[@"avgLossW"] doubleValue]
+                            eff:[last[@"avgEff"] doubleValue]
+                          hasIn:hasIn];
+        }
+    } else {
+        _powerCard.hidden = YES;
+    }
+
+    // 温度
+    if (live) {
+        NSDictionary *thermal = BCHIDThermalSummary(_rtHid);
+        NSArray *main = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"main"] : nil;
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *t in main) {
+            [rows addObject:@{@"name": t[@"title"] ?: @"传感器", @"c": t[@"v"]}];
+        }
+        if (!rows.count) {
+            double t = [_rtBat[@"tempC"] doubleValue];
+            if (BCChgTempOK(t)) [rows addObject:@{@"name": @"电池", @"c": @(t)}];
+        }
+        [_thermalCard applyRows:rows];
+        _thermalCard.hidden = (rows.count == 0);
+    } else if (last) {
+        [_thermalCard applyRecord:last];
+        _thermalCard.hidden = NO;
+    } else {
+        double t = [_rtBat[@"tempC"] doubleValue];
+        [_thermalCard applyRows:BCChgTempOK(t) ? @[@{@"name": @"电池", @"c": @(t)}] : @[]];
+        _thermalCard.hidden = NO;
+    }
+
+    // 充电器
+    NSDictionary *adapter = [live[@"adapter"] isKindOfClass:[NSDictionary class]] ? live[@"adapter"] : nil;
+    if (!adapter.count && [last[@"adapter"] isKindOfClass:[NSDictionary class]]) adapter = last[@"adapter"];
+    if (adapter.count) {
+        _adapterCard.hidden = NO;
+        [_adapterCard applyAdapter:adapter realIn:YES];
+    } else {
+        _adapterCard.hidden = YES;
+    }
+
+    [self rebuildHistoryIfNeeded];
+}
+
+- (void)rebuildHistoryIfNeeded {
+    NSUInteger count = _history.count;
+    if (count == _historyBuilt) return;
+    _historyBuilt = count;
+
+    for (UIView *v in _historyStack.arrangedSubviews) {
+        [_historyStack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+
+    NSUInteger show = MIN(count, 5);
+    for (NSUInteger i = 0; i < show; i++) {
+        NSDictionary *rec = _history[i];
+        BCChgHistoryRow *row = [[BCChgHistoryRow alloc] initWithFrame:CGRectZero];
+        [row applyRecord:rec];
+        __weak typeof(self) ws = self;
+        row.onTap = ^{
+            BCChargeDetailController *vc = [BCChargeDetailController new];
+            vc.record = rec;
+            [ws.navigationController pushViewController:vc animated:YES];
+        };
+        [_historyStack addArrangedSubview:row];
+    }
+
+    _historyTitle.hidden = (count == 0);
+    _historyStack.hidden = (count == 0);
+    if (count == 0) {
+        _allRow.hidden = YES;
+        UILabel *empty = [[UILabel alloc] init];
+        empty.font = [UIFont systemFontOfSize:12];
+        empty.textColor = BCChgLabel2();
+        empty.numberOfLines = 0;
+        empty.text = @"还没有记录。插上充电器后会自动开始，拔线保存成一条。";
+        [_historyStack addArrangedSubview:empty];
+        _historyStack.hidden = NO;
+    } else {
+        _allRow.hidden = (count <= 5);
+        _allRow.label.text = [NSString stringWithFormat:@"全部 %lu 条记录", (unsigned long)count];
+    }
+}
+
+- (void)openAllHistory {
+    if (!_history.count) return;
+    BCChargeHistoryController *vc = [BCChargeHistoryController new];
+    vc.history = _history;
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+@end
