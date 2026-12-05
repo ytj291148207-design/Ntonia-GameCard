@@ -1225,11 +1225,16 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 @property(nonatomic,strong) NSMutableArray<UIView *> *statBoxes;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *statNames;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *statVals;
+@property(nonatomic,copy) void (^onOpenCharges)(void);   // 最后一行「充电记录」入口
 - (void)updateRows:(NSArray<NSDictionary *> *)rows;
 - (void)updateStats:(NSArray<NSDictionary *> *)stats;
 @end
 
-@implementation BCHeaderView
+@implementation BCHeaderView {
+    UILabel *_chargesTitle;
+    UILabel *_chargesValue;
+    UIButton *_chargesButton;
+}
 
 // 深浅切换时 CGColor 不会跟着 UIColor 变，得手动重设一次。
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -1305,7 +1310,32 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
         [self addSubview:v];
         [_values addObject:v];
     }
+
+    // 最后一行是充电记录入口：它和「本轮结束」在同一张卡里，
+    // 不再单独占一个分组，省掉一段分组标题和一张孤零零的行。
+    _chargesTitle = [UILabel new];
+    _chargesTitle.font = [UIFont systemFontOfSize:14];
+    _chargesTitle.textColor = [UIColor labelColor];
+    _chargesTitle.text = @"充电记录";
+    [self addSubview:_chargesTitle];
+
+    _chargesValue = [UILabel new];
+    _chargesValue.font = [UIFont systemFontOfSize:13];
+    _chargesValue.textColor = [UIColor systemBlueColor];
+    _chargesValue.textAlignment = NSTextAlignmentRight;
+    _chargesValue.text = @"查看 ›";
+    [self addSubview:_chargesValue];
+
+    _chargesButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_chargesButton addTarget:self action:@selector(handleChargesTap)
+             forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_chargesButton];
+
     return self;
+}
+
+- (void)handleChargesTap {
+    if (self.onOpenCharges) self.onOpenCharges();
 }
 
 - (void)updateStats:(NSArray<NSDictionary *> *)stats {
@@ -1386,16 +1416,22 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
         v.frame = CGRectMake(16 + nameW + 8, y, w - 32 - nameW - 8, BCHeaderRowHeight);
         y += BCHeaderRowHeight;
     }
+
+    // 充电记录：贴着「本轮结束」下方，整行可点
+    _chargesTitle.frame = CGRectMake(16, y, w - 32 - 80, BCHeaderRowHeight);
+    _chargesValue.frame = CGRectMake(w - 32 - 76, y, 76, BCHeaderRowHeight);
+    _chargesButton.frame = CGRectMake(0, y, w, BCHeaderRowHeight);
 }
 
 @end
 
-#pragma mark - 顶部整体（信息卡 + 说明 + 统计卡）
+#pragma mark - 顶部整体（信息卡 + 统计卡）
 
-// tableHeaderView 的内容：置顶图标卡 + 说明文字 + 本轮统计卡，竖着排。
+// tableHeaderView 的内容：置顶图标卡（图标 / 名字 / 版本 / 作者）+ 本轮统计卡。
+// 说明文字不再挂在这里——它跟数字无关，放在整页最底部（tableFooterView），
+// 顶部只留一张信息卡，一进页面就能看到时间。
 @interface BCTopHeaderView : UIView
 @property(nonatomic,strong) BCHeroCard *hero;
-@property(nonatomic,strong) BCDescCard *desc;
 @property(nonatomic,strong) BCHeaderView *stat;
 @property(nonatomic) CGFloat insetX;
 - (void)setIconImage:(UIImage *)img;
@@ -1404,7 +1440,6 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 
 @implementation BCTopHeaderView {
     CGFloat _heroH;
-    CGFloat _descH;
     CGFloat _statH;
 }
 
@@ -1414,16 +1449,11 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     self.backgroundColor = [UIColor clearColor];
 
     _heroH = 144.0;
-    _statH = 8 + 3 * BCHeaderStatRowHeight + BCHeaderRingHeight + 2 + 0.5 + 6 + 6 * BCHeaderRowHeight + 8;
-    _descH = 90.0;
+    // 6 行状态 + 最后一行「充电记录」入口
+    _statH = 8 + 3 * BCHeaderStatRowHeight + BCHeaderRingHeight + 2 + 0.5 + 6 + 7 * BCHeaderRowHeight + 8;
 
     _hero = [[BCHeroCard alloc] initWithFrame:CGRectZero];
     [self addSubview:_hero];
-
-    _desc = [[BCDescCard alloc] initWithFrame:CGRectZero];
-    _desc.body.text = @"此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航是否有问题，可查的 app 的耗电量是否正常。";
-    _desc.sign.text = @"Ntonia —— 如其无用，卸之可也";
-    [self addSubview:_desc];
 
     _stat = [[BCHeaderView alloc] initWithFrame:CGRectZero];
     [self addSubview:_stat];
@@ -1439,13 +1469,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 }
 
 - (CGFloat)contentHeight {
-    CGFloat w = self.bounds.size.width;
-    if (w <= 0) w = [UIScreen mainScreen].bounds.size.width;
-    CGFloat cw = w - self.insetX * 2;
-    if (cw <= 0) cw = w - 32;
-    CGSize bodySize = [self.desc.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
-    _descH = 14 + bodySize.height + 8 + 18 + 14;
-    return _heroH + 8 + _descH + 8 + _statH;
+    return _heroH + 8 + _statH;
 }
 
 - (void)layoutSubviews {
@@ -1453,12 +1477,9 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     CGFloat w = self.bounds.size.width;
     CGFloat x = self.insetX;
     CGFloat cw = w - x * 2;
-    CGSize bodySize = [self.desc.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
-    _descH = 14 + bodySize.height + 8 + 18 + 14;
 
     self.hero.frame = CGRectMake(x, 0, cw, _heroH);
-    self.desc.frame = CGRectMake(x, _heroH + 8, cw, _descH);
-    self.stat.frame = CGRectMake(x, _heroH + 8 + _descH + 8, cw, _statH);
+    self.stat.frame = CGRectMake(x, _heroH + 8, cw, _statH);
 }
 
 @end
@@ -2611,6 +2632,8 @@ static const NSInteger BCTagDot   = 9104;
 @property(nonatomic,strong) NSDictionary<NSString *, NSDictionary *> *values;
 @property(nonatomic,strong) BCTopHeaderView *topHeader;
 @property(nonatomic,strong) BCHeaderView *headerView;
+@property(nonatomic,strong) BCDescCard *descCard;      // 页面最底部的说明卡
+@property(nonatomic,strong) UIView *descFooter;
 @property(nonatomic,strong) NSArray<NSDictionary *> *appRows;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *powerMap;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *powerMahMap;
@@ -2634,16 +2657,8 @@ static const NSInteger BCTagDot   = 9104;
 
     // 亮屏 / 息屏 / 合计三行已经挪到顶部统计卡里（tableHeaderView），
     // 这里不再作为 specifier 重复出现。
-    // 充电记录是独立页，入口放最上面，新功能不用往下翻。
-    [items addObject:[PSSpecifier groupSpecifierWithName:@"充电"]];
-    PSSpecifier *charge = [PSSpecifier preferenceSpecifierNamed:@"充电记录"
-                                                         target:self
-                                                            set:NULL
-                                                            get:NULL
-                                                         detail:[BCChargeController class]
-                                                           cell:PSLinkCell
-                                                           edit:Nil];
-    [items addObject:charge];
+    // 充电记录入口也并进了那张统计卡的最后一行（「本轮结束」下方），
+    // 不再单独占一个「充电」分组。
 
     [self buildAppRows];
     PSSpecifier *appGroup = [PSSpecifier groupSpecifierWithName:@"应用使用"];
@@ -2737,6 +2752,7 @@ static const NSInteger BCTagDot   = 9104;
                                                  name:BCSortChangedNotification
                                                object:nil];
     [self buildHeader];
+    [self buildTableFooter];
     [self refreshValues];
 }
 
@@ -2793,12 +2809,67 @@ static const NSInteger BCTagDot   = 9104;
     BCTopHeaderView *top = [[BCTopHeaderView alloc] initWithFrame:CGRectZero];
     top.insetX = group.origin.x;
     [top setIconImage:[self bcSettingsIcon]];
+    __weak typeof(self) weakSelf = self;
+    top.stat.onOpenCharges = ^{ [weakSelf openChargeHistory]; };
     self.topHeader = top;
     self.headerView = top.stat;
 
     CGFloat headerH = top.contentHeight + 6;
     top.frame = CGRectMake(0, 0, width, headerH);
     self.table.tableHeaderView = top;
+}
+
+// 统计卡里的「充电记录」没有 specifier，直接 push 独立页。
+- (void)openChargeHistory {
+    BCChargeController *vc = [[BCChargeController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+// 说明卡放在整页最底部：它跟上面的数字无关，挂在顶部会挡着「亮屏 / 息屏」，
+// 也让第一次打开的人得先读一段话才看到数据。
+- (void)buildTableFooter {
+    CGFloat width = self.table.bounds.size.width;
+    if (width <= 0) width = [UIScreen mainScreen].bounds.size.width;
+    CGRect group = [self bcGroupCardFrame];
+
+    BCDescCard *card = [[BCDescCard alloc] initWithFrame:CGRectZero];
+    card.body.text = @"此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航是否有问题，可查的 app 的耗电量是否正常。";
+    card.sign.text = @"Ntonia —— 如其无用，卸之可也";
+
+    CGFloat cw = group.size.width > 0 ? group.size.width : width - 32;
+    CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
+    CGFloat h = 14 + bodySize.height + 8 + 18 + 14;
+    card.frame = CGRectMake(group.origin.x, 10, cw, h);
+
+    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, h + 30)];
+    wrap.backgroundColor = [UIColor clearColor];
+    [wrap addSubview:card];
+
+    self.descCard = card;
+    self.descFooter = wrap;
+    self.table.tableFooterView = wrap;
+}
+
+// 宽度变化（旋转、分屏、第一次布局）后重算，尺寸没变就不重设，
+// 免得设置 tableFooterView 反过来又触发一次布局。
+- (void)layoutTableFooter {
+    if (!self.descCard || !self.descFooter) return;
+    CGFloat width = self.table.bounds.size.width;
+    if (width <= 0) return;
+    CGRect group = [self bcGroupCardFrame];
+    CGFloat cw = group.size.width > 120 ? group.size.width : width - 32;
+    BCDescCard *card = self.descCard;
+    CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
+    CGFloat h = 14 + bodySize.height + 8 + 18 + 14;
+
+    if (fabs(card.frame.size.width - cw) < 0.5 &&
+        fabs(card.frame.size.height - h) < 0.5 &&
+        fabs(card.frame.origin.x - group.origin.x) < 0.5) {
+        return;
+    }
+    card.frame = CGRectMake(group.origin.x, 10, cw, h);
+    self.descFooter.frame = CGRectMake(0, 0, width, h + 30);
+    self.table.tableFooterView = self.descFooter;
 }
 
 // grouped 样式里，分组标题自己占 30pt 上下，再加一段空 footer，两张卡之间就空出
@@ -2816,6 +2887,7 @@ static const NSInteger BCTagDot   = 9104;
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self layoutTableFooter];
     BCTopHeaderView *top = self.topHeader;
     CGFloat width = self.table.bounds.size.width;
     if (!top || width <= 0) return;
