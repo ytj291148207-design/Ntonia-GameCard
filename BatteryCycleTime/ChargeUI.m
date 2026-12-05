@@ -23,8 +23,7 @@ static NSString * const BCChgClearFlag =
 #pragma mark - 颜色与格式化
 
 // 颜色统一由 BCTheme 提供：浅色 / 深色两套，跟随系统外观自动切换。
-// 这里保留原来的函数名，调用点不用动。
-static UIColor *BCChgCardBG(void)  { return BCThemeGlass(); }
+// 卡片底色改由 BCGlassApply / BCThemeGlassDeep 处理，不再有单独的包装函数。
 static UIColor *BCChgLabel(void)   { return BCThemeLabel(); }
 static UIColor *BCChgLabel2(void)  { return BCThemeLabel2(); }
 static UIColor *BCChgLabel3(void)  { return BCThemeLabel3(); }
@@ -206,15 +205,8 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        self.backgroundColor = BCChgCardBG();
-        self.layer.cornerRadius = 12;
-        if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = 1.0;
-        self.layer.borderColor = BCThemeBorder().CGColor;
-        self.layer.shadowColor = BCThemeShadow().CGColor;
-        self.layer.shadowOpacity = 1.0;
-        self.layer.shadowRadius = 12;
-        self.layer.shadowOffset = CGSizeMake(0, 5);
+        BCGlassApply(self, BCRadiusCard);
+        BCGlassBlurAdd(self);
         self.translatesAutoresizingMaskIntoConstraints = NO;
     }
     return self;
@@ -222,17 +214,15 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 // 显式给 shadowPath，省掉 Core Animation 每帧推算阴影轮廓的离屏渲染。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    self.layer.shadowPath =
-        [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:20].CGPath;
+    BCGlassBlurLayout(self);
+    BCGlassShadowPath(self);
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCChgCardBG();
-    self.layer.borderColor = BCThemeBorder().CGColor;
-    self.layer.shadowColor = BCThemeShadow().CGColor;
+    BCGlassRefresh(self, BCRadiusCard);
 }
 @end
 
@@ -666,13 +656,13 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 
     _effTrack = [[UIView alloc] init];
     _effTrack.backgroundColor = [BCChgSep() colorWithAlphaComponent:0.5];
-    _effTrack.layer.cornerRadius = 2.5;
+    _effTrack.layer.cornerRadius = BCSpace4;
     _effTrack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:_effTrack];
 
     _effFill = [[UIView alloc] init];
     _effFill.backgroundColor = BCChgGreen();
-    _effFill.layer.cornerRadius = 2.5;
+    _effFill.layer.cornerRadius = BCSpace4;
     _effFill.translatesAutoresizingMaskIntoConstraints = YES;
     [_effTrack addSubview:_effFill];
 
@@ -1267,16 +1257,16 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCChgCardBG();
+    self.backgroundColor = BCThemeGlassDeep();
     self.layer.borderColor = BCThemeBorder().CGColor;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 12;
+    self.backgroundColor = BCThemeGlassDeep();
+    self.layer.cornerRadius = BCRadiusInner;   // = 外圆角 20 - 内边距 8
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
+    self.layer.borderWidth = 0.5;
     self.layer.borderColor = BCThemeBorder().CGColor;
     self.translatesAutoresizingMaskIntoConstraints = NO;
     [self addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
@@ -1386,16 +1376,16 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCChgCardBG();
+    self.backgroundColor = BCThemeGlassDeep();
     self.layer.borderColor = BCThemeBorder().CGColor;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 12;
+    self.backgroundColor = BCThemeGlassDeep();
+    self.layer.cornerRadius = BCRadiusInner;
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
+    self.layer.borderWidth = 0.5;
     self.layer.borderColor = BCThemeBorder().CGColor;
     _label = [[UILabel alloc] init];
     _label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];

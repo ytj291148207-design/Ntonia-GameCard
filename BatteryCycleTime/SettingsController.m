@@ -1041,21 +1041,17 @@ static NSString *BCPluginVersion(void) {
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCThemeGlass();
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassRefresh(self, BCRadiusCard);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 12;
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassApply(self, BCRadiusCard);
+    BCGlassBlurAdd(self);
 
     _icon = [UIImageView new];
-    _icon.layer.cornerRadius = 15;
+    _icon.layer.cornerRadius = BCSize16;
     _icon.layer.cornerCurve = kCACornerCurveContinuous;
     _icon.clipsToBounds = YES;
     _icon.contentMode = UIViewContentModeScaleAspectFill;
@@ -1079,10 +1075,14 @@ static NSString *BCPluginVersion(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BCGlassBlurLayout(self);
+    BCGlassShadowPath(self);
     CGFloat w = self.bounds.size.width;
-    self.icon.frame = CGRectMake((w - 64.0) / 2.0, 16, 64, 64);
-    self.name.frame = CGRectMake(16, 92, w - 32, 24);
-    self.meta.frame = CGRectMake(16, 120, w - 32, 17);
+    self.icon.frame = CGRectMake((w - BCHeroIcon) / 2.0, BCSpace16, BCHeroIcon, BCHeroIcon);
+    self.name.frame = CGRectMake(BCInset, BCSpace16 + BCHeroIcon + BCSpace8,
+                                 w - 2 * BCInset, BCSize24);
+    self.meta.frame = CGRectMake(BCInset, BCSpace16 + BCHeroIcon + BCSpace8 + BCSize24 + BCSpace4,
+                                 w - 2 * BCInset, BCSize16);
 }
 
 @end
@@ -1104,18 +1104,14 @@ static NSString *BCPluginVersion(void) {
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCThemeGlass();
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassRefresh(self, BCRadiusCard);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 12;
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassApply(self, BCRadiusCard);
+    BCGlassBlurAdd(self);
 
     _body = [UILabel new];
     _body.numberOfLines = 0;
@@ -1152,12 +1148,17 @@ static NSString *BCPluginVersion(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BCGlassBlurLayout(self);
+    BCGlassShadowPath(self);
     CGFloat w = self.bounds.size.width;
-    CGFloat textW = w - 32;
+    CGFloat textW = w - 2 * BCInset;
     CGSize bodySize = [self.body sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
-    self.body.frame = CGRectMake(16, 14, textW, bodySize.height);
-    self.sign.frame = CGRectMake(16, 14 + bodySize.height + 8, textW, 18);
-    self.detail.frame = CGRectMake(16, 14 + bodySize.height + 8 + 18 + 4, textW, 18);
+    self.body.frame = CGRectMake(BCInset, BCSpace16, textW, bodySize.height);
+    self.sign.frame = CGRectMake(BCInset, BCSpace16 + bodySize.height + BCSpace8,
+                                 textW, BCSpace24);
+    self.detail.frame = CGRectMake(BCInset,
+                                   BCSpace16 + bodySize.height + BCSpace8 + BCSpace24 + BCSpace4,
+                                   textW, BCSpace24);
 }
 
 @end
@@ -1217,8 +1218,8 @@ static NSString *BCPluginVersion(void) {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
     CGFloat h = self.bounds.size.height;
-    CGFloat icon = 20.0;
-    CGFloat gap = 8.0;
+    CGFloat icon = BCSize24;
+    CGFloat gap = BCSpace8;
     CGFloat barH = 10.0;
     self.leftIcon.frame = CGRectMake(0, (h - icon) / 2.0, icon, icon);
     self.rightIcon.frame = CGRectMake(w - icon, (h - icon) / 2.0, icon, icon);
@@ -1248,9 +1249,9 @@ static NSString *BCPluginVersion(void) {
 #pragma mark - 顶部统计卡（亮屏/息屏/合计 + 短进度条 + 状态行）
 
 // 三行（亮屏 / 息屏 / 合计）与短进度条、状态信息并进同一张卡片。
-static const CGFloat BCHeaderStatRowHeight = 46.0;
-static const CGFloat BCHeaderRingHeight   = 28.0;
-static const CGFloat BCHeaderRowHeight    = 34.0;
+static const CGFloat BCHeaderStatRowHeight = 48.0;   // 46 → 48（4 的倍数）
+static const CGFloat BCHeaderRingHeight   = 28.0;   // 28 合规
+static const CGFloat BCHeaderRowHeight    = 36.0;   // 34 → 36（4 的倍数）
 
 @interface BCHeaderView : UIView
 @property(nonatomic,strong) BCRingsView *rings;
@@ -1278,25 +1279,21 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
     if (@available(iOS 13.0, *)) {
         if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
     }
-    self.backgroundColor = BCThemeGlass();
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassRefresh(self, BCRadiusCard);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 12;
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = BCThemeBorder().CGColor;
+    BCGlassApply(self, BCRadiusCard);
+    BCGlassBlurAdd(self);
 
     _statBoxes = [NSMutableArray array];
     _statNames = [NSMutableArray array];
     _statVals  = [NSMutableArray array];
     for (NSInteger i = 0; i < 3; i++) {
         UIView *box = [UIView new];
-        box.layer.cornerRadius = 7;
+        box.layer.cornerRadius = BCRadiusChip;
         box.layer.cornerCurve = kCACornerCurveContinuous;
         UIImageView *iv = [UIImageView new];
         iv.tag = 7701;
@@ -1386,7 +1383,7 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
     }
     UIView *s = _rowSeps[idx];
     s.hidden = NO;
-    s.frame = CGRectMake(16, y - 0.5, w - 32, 0.5);
+    s.frame = CGRectMake(BCInset, y - 0.5, w - 2 * BCInset, 0.5);
 }
 
 - (void)updateStats:(NSArray<NSDictionary *> *)stats {
@@ -1431,8 +1428,10 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BCGlassBlurLayout(self);
+    BCGlassShadowPath(self);
     CGFloat w = self.bounds.size.width;
-    CGFloat y = 8;
+    CGFloat y = BCSpace8;
 
     // 三行统计
     for (NSInteger i = 0; i < (NSInteger)self.statBoxes.count; i++) {
@@ -1440,22 +1439,25 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
         UILabel *n = self.statNames[i];
         UILabel *v = self.statVals[i];
         if (box.hidden) continue;
-        box.frame = CGRectMake(16, y + 9, 28, 28);
+        // 图标容器统一 24，垂直居中于 48 高行；文字左对齐线固定 BCTextLeft=48。
+        box.frame = CGRectMake(BCInset, y + (BCHeaderStatRowHeight - BCSize24) / 2,
+                               BCSize24, BCSize24);
         UIImageView *iv = [box viewWithTag:7701];
-        iv.frame = CGRectInset(box.bounds, 6, 6);
+        iv.frame = CGRectInset(box.bounds, BCSpace4, BCSpace4);
         CGSize vs = [v sizeThatFits:CGSizeMake(w * 0.5, BCHeaderStatRowHeight)];
         CGFloat vw = MIN(vs.width, w * 0.5);
-        n.frame = CGRectMake(56, y, w - 32 - 56 - vw - 8, BCHeaderStatRowHeight);
-        v.frame = CGRectMake(w - 32 - vw, y, vw, BCHeaderStatRowHeight);
+        CGFloat vLeft = w - BCInset - vw;
+        n.frame = CGRectMake(BCTextLeft, y, vLeft - BCTextLeft - BCSpace8, BCHeaderStatRowHeight);
+        v.frame = CGRectMake(vLeft, y, vw, BCHeaderStatRowHeight);
         y += BCHeaderStatRowHeight;
     }
 
     // 短进度条
-    self.rings.frame = CGRectMake(16, y, w - 32, BCHeaderRingHeight);
-    y += BCHeaderRingHeight + 2;
+    self.rings.frame = CGRectMake(BCInset, y, w - 2 * BCInset, BCHeaderRingHeight);
+    y += BCHeaderRingHeight + BCSpace4;
 
-    self.separator.frame = CGRectMake(16, y, w - 32, 0.5);
-    y += 6.5;
+    self.separator.frame = CGRectMake(BCInset, y, w - 2 * BCInset, 0.5);
+    y += BCSpace8;
 
     // 状态行
     CGFloat nameW = MIN(132.0, w * 0.44);
@@ -1464,16 +1466,18 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
         UILabel *t = self.titles[i];
         UILabel *v = self.values[i];
         if (t.hidden) continue;
-        t.frame = CGRectMake(16, y, nameW, BCHeaderRowHeight);
-        v.frame = CGRectMake(16 + nameW + 8, y, w - 32 - nameW - 8, BCHeaderRowHeight);
+        t.frame = CGRectMake(BCInset, y, nameW, BCHeaderRowHeight);
+        v.frame = CGRectMake(BCInset + nameW + BCSpace8, y,
+                             w - 2 * BCInset - nameW - BCSpace8, BCHeaderRowHeight);
         y += BCHeaderRowHeight;
         [self placeRowSep:sepIdx++ top:y width:w];
     }
     for (NSInteger i = sepIdx; i < (NSInteger)_rowSeps.count; i++) _rowSeps[i].hidden = YES;
 
     // 充电记录：贴着「本轮结束」下方，整行可点
-    _chargesTitle.frame = CGRectMake(16, y, w - 32 - 124, BCHeaderRowHeight);
-    _chargesValue.frame = CGRectMake(w - 32 - 118, y, 118, BCHeaderRowHeight);
+    CGFloat linkW = 120.0;   // 118 → 120（8 的倍数）
+    _chargesTitle.frame = CGRectMake(BCInset, y, w - 2 * BCInset - linkW - BCSpace8, BCHeaderRowHeight);
+    _chargesValue.frame = CGRectMake(w - BCInset - linkW, y, linkW, BCHeaderRowHeight);
     _chargesButton.frame = CGRectMake(0, y, w, BCHeaderRowHeight);
 }
 
@@ -1502,9 +1506,10 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
     if (!self) return nil;
     self.backgroundColor = [UIColor clearColor];
 
-    _heroH = 153.0;
+    _heroH = 152.0;   // 16 + 64 + 8 + 24 + 4 + 16 + 20，全是 4/8 档位
     // 6 行状态 + 最后一行「充电记录」入口
-    _statH = 8 + 3 * BCHeaderStatRowHeight + BCHeaderRingHeight + 2 + 0.5 + 6 + 7 * BCHeaderRowHeight + 8;
+    _statH = BCSpace8 + 3 * BCHeaderStatRowHeight + BCHeaderRingHeight + BCSpace4
+             + 0.5 + BCSpace8 + 7 * BCHeaderRowHeight + BCSpace8;
 
     _hero = [[BCHeroCard alloc] initWithFrame:CGRectZero];
     [self addSubview:_hero];
@@ -1523,7 +1528,7 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
 }
 
 - (CGFloat)contentHeight {
-    return _heroH + 8 + _statH;
+    return _heroH + BCSpace8 + _statH;
 }
 
 - (void)layoutSubviews {
@@ -1533,7 +1538,7 @@ static const CGFloat BCHeaderRowHeight    = 34.0;
     CGFloat cw = w - x * 2;
 
     self.hero.frame = CGRectMake(x, 0, cw, _heroH);
-    self.stat.frame = CGRectMake(x, _heroH + 8, cw, _statH);
+    self.stat.frame = CGRectMake(x, _heroH + BCSpace8, cw, _statH);
 }
 
 @end
@@ -1587,7 +1592,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
-            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源和金额：屏幕共多少、系统已直接记到各 App 名下多少、桌面锁屏多少、还剩多少待摊。系统已经记到 App 名下的那部分不重复摊，行尾照样标「含屏」；剩下没归属的，按你前台亮屏使用各应用的时间摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
+            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源，并按「屏幕占系统记录总能耗的比例 × 本轮实际放电量」折算后列出：屏幕约多少、系统已直接记到各 App 名下多少、桌面锁屏多少、还剩多少待摊。PowerLog 的原始能量值量纲不固定、窗口还可能是最近 24 小时，所以不直接写成 mAh。系统已经记到 App 名下的那部分不重复摊，行尾照样标「含屏」；剩下没归属的，按你前台亮屏使用各应用的时间摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -1737,7 +1742,7 @@ static NSString *BCClock(double value) {
     if ([self respondsToSelector:@selector(detailTextLabel)]) self.detailTextLabel.hidden = YES;
 
     _appIcon = [UIImageView new];
-    _appIcon.layer.cornerRadius = 7;
+    _appIcon.layer.cornerRadius = BCRadiusChip;
     _appIcon.layer.cornerCurve = kCACornerCurveContinuous;
     _appIcon.clipsToBounds = YES;
     _appIcon.userInteractionEnabled = NO;
@@ -1766,24 +1771,24 @@ static NSString *BCClock(double value) {
     [self.contentView addSubview:_offLabel];
 
     _barTrack = [UIView new];
-    _barTrack.layer.cornerRadius = 2;
+    _barTrack.layer.cornerRadius = BCSpace4;
     _barTrack.backgroundColor = [UIColor tertiarySystemFillColor];
     _barTrack.userInteractionEnabled = NO;
     [self.contentView addSubview:_barTrack];
 
     _barFill = [UIView new];
-    _barFill.layer.cornerRadius = 2;
+    _barFill.layer.cornerRadius = BCSpace4;
     _barFill.userInteractionEnabled = NO;
     [self.contentView addSubview:_barFill];
 
     _barTrackOff = [UIView new];
-    _barTrackOff.layer.cornerRadius = 2;
+    _barTrackOff.layer.cornerRadius = BCSpace4;
     _barTrackOff.backgroundColor = [UIColor tertiarySystemFillColor];
     _barTrackOff.userInteractionEnabled = NO;
     [self.contentView addSubview:_barTrackOff];
 
     _barFillOff = [UIView new];
-    _barFillOff.layer.cornerRadius = 2;
+    _barFillOff.layer.cornerRadius = BCSpace4;
     _barFillOff.userInteractionEnabled = NO;
     [self.contentView addSubview:_barFillOff];
 
@@ -1922,36 +1927,37 @@ static NSString *BCClock(double value) {
     BOOL dual = !self.barTrackOff.hidden;
     if (dual) {
         // 方案 C：第一行「图标 + 名字 + 总时长」，下面两行「☀️ 亮屏」「🌙 暗屏」各一条满宽条。
-        self.appIcon.frame = CGRectMake(32, 9, 30, 30);
-        self.appName.frame = CGRectMake(74, 12,
-                                        MAX(40, self.appValue.frame.origin.x - 74 - 8), 18);
-        self.appValue.frame = CGRectMake(valueRight - vw, 12, vw, 18);
+        // 图标统一 24 容器，垂直中心与文字首行对齐（都落在 8~32）。
+        self.appIcon.frame = CGRectMake(BCSpace16, BCSpace8, BCSize24, BCSize24);
+        self.appName.frame = CGRectMake(BCTextLeft, BCSpace8,
+                                        MAX(40, self.appValue.frame.origin.x - BCTextLeft - BCSpace8), BCSize24);
+        self.appValue.frame = CGRectMake(valueRight - vw, BCSpace8, vw, BCSize24);
 
-        CGFloat trackX = 74 + 82;   // 时长标签占 74~150，右侧留 6pt 到轨道
+        CGFloat trackX = BCTextLeft + 80;   // 时长标签占 48~128，右侧留 4pt 到轨道
         CGFloat barWidth = MAX(0, right - trackX);
         CGFloat fracOn = (CGFloat)self.barFill.tag / 10000.0;
         CGFloat fracOff = (CGFloat)self.barFillOff.tag / 10000.0;
         CGFloat onW = (fracOn > 0) ? MAX(3, barWidth * fracOn) : 0;
         CGFloat offW = (fracOff > 0) ? MAX(3, barWidth * fracOff) : 0;
 
-        self.onLabel.frame = CGRectMake(74, 44, 76, 13);
-        self.offLabel.frame = CGRectMake(74, 62, 76, 13);
-        self.barTrack.frame = CGRectMake(trackX, 48, barWidth, 4);
-        self.barFill.frame = CGRectMake(trackX, 48, onW, 4);
-        self.barTrackOff.frame = CGRectMake(trackX, 66, barWidth, 4);
-        self.barFillOff.frame = CGRectMake(trackX, 66, offW, 4);
+        self.onLabel.frame = CGRectMake(BCTextLeft, 44, 76, BCSpace12);
+        self.offLabel.frame = CGRectMake(BCTextLeft, 64, 76, BCSpace12);
+        self.barTrack.frame = CGRectMake(trackX, 48, barWidth, BCSpace4);
+        self.barFill.frame = CGRectMake(trackX, 48, onW, BCSpace4);
+        self.barTrackOff.frame = CGRectMake(trackX, 64, barWidth, BCSpace4);
+        self.barFillOff.frame = CGRectMake(trackX, 64, offW, BCSpace4);
     } else {
         // 单条（耗电占比），「其他进程」无条时 barTrack 已 hidden，这里统一兜底。
-        self.appIcon.frame = CGRectMake(32, (H - 30) / 2.0 - 3, 30, 30);
-        self.appName.frame = CGRectMake(74, (H - 18) / 2.0 - 3,
-                                        MAX(40, self.appValue.frame.origin.x - 74 - 8), 18);
-        self.appValue.frame = CGRectMake(valueRight - vw, (H - 18) / 2.0 - 3, vw, 18);
+        self.appIcon.frame = CGRectMake(BCSpace16, (H - BCSize24) / 2.0, BCSize24, BCSize24);
+        self.appName.frame = CGRectMake(BCTextLeft, (H - BCSize24) / 2.0,
+                                        MAX(40, self.appValue.frame.origin.x - BCTextLeft - BCSpace8), BCSize24);
+        self.appValue.frame = CGRectMake(valueRight - vw, (H - BCSize24) / 2.0, vw, BCSize24);
 
-        CGFloat barWidth = MAX(0, right - 74);
-        self.barTrack.frame = CGRectMake(74, H - 12, barWidth, 3);
+        CGFloat barWidth = MAX(0, right - BCTextLeft);
+        self.barTrack.frame = CGRectMake(BCTextLeft, H - BCSpace12, barWidth, BCSpace4);
         CGFloat fracOn = (CGFloat)self.barFill.tag / 10000.0;
-        CGFloat onW = (fracOn > 0) ? MAX(4, barWidth * fracOn) : 0;
-        self.barFill.frame = CGRectMake(74, H - 12, onW, 3);
+        CGFloat onW = (fracOn > 0) ? MAX(BCSpace4, barWidth * fracOn) : 0;
+        self.barFill.frame = CGRectMake(BCTextLeft, H - BCSpace12, onW, BCSpace4);
     }
 }
 
@@ -2874,7 +2880,7 @@ static const NSInteger BCTagDot   = 9104;
     self.topHeader = top;
     self.headerView = top.stat;
 
-    CGFloat headerH = top.contentHeight + 6;
+    CGFloat headerH = top.contentHeight + BCSpace16;   // 卡片投影余量
     top.frame = CGRectMake(0, 0, width, headerH);
     self.table.tableHeaderView = top;
 }
@@ -2905,11 +2911,11 @@ static const NSInteger BCTagDot   = 9104;
     card.onTapDetail = ^{ [weakSelf openInfoPage]; };
 
     CGFloat cw = group.size.width > 0 ? group.size.width : width - 32;
-    CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
-    CGFloat h = 14 + bodySize.height + 8 + 18 + 4 + 18 + 14;
-    card.frame = CGRectMake(group.origin.x, 10, cw, h);
+    CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 2 * BCInset, CGFLOAT_MAX)];
+    CGFloat h = BCSpace16 + bodySize.height + BCSpace8 + BCSpace24 + BCSpace4 + BCSpace24 + BCSpace16;
+    card.frame = CGRectMake(group.origin.x, BCSpace8, cw, h);
 
-    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, h + 30)];
+    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, h + BCSpace32)];
     wrap.backgroundColor = [UIColor clearColor];
     [wrap addSubview:card];
 
@@ -2927,16 +2933,16 @@ static const NSInteger BCTagDot   = 9104;
     CGRect group = [self bcGroupCardFrame];
     CGFloat cw = group.size.width > 120 ? group.size.width : width - 32;
     BCDescCard *card = self.descCard;
-    CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
-    CGFloat h = 14 + bodySize.height + 8 + 18 + 4 + 18 + 14;
+    CGSize bodySize = [card.body sizeThatFits:CGSizeMake(cw - 2 * BCInset, CGFLOAT_MAX)];
+    CGFloat h = BCSpace16 + bodySize.height + BCSpace8 + BCSpace24 + BCSpace4 + BCSpace24 + BCSpace16;
 
     if (fabs(card.frame.size.width - cw) < 0.5 &&
         fabs(card.frame.size.height - h) < 0.5 &&
         fabs(card.frame.origin.x - group.origin.x) < 0.5) {
         return;
     }
-    card.frame = CGRectMake(group.origin.x, 10, cw, h);
-    self.descFooter.frame = CGRectMake(0, 0, width, h + 30);
+    card.frame = CGRectMake(group.origin.x, BCSpace8, cw, h);
+    self.descFooter.frame = CGRectMake(0, 0, width, h + BCSpace32);
     self.table.tableFooterView = self.descFooter;
 }
 
@@ -2962,7 +2968,7 @@ static const NSInteger BCTagDot   = 9104;
 
     CGRect group = [self bcGroupCardFrame];
     top.insetX = group.origin.x;
-    CGFloat headerH = top.contentHeight + 6;
+    CGFloat headerH = top.contentHeight + BCSpace16;   // 卡片投影余量
     if (fabs(top.frame.size.height - headerH) > 0.5 ||
         fabs(top.frame.size.width - width) > 0.5) {
         top.frame = CGRectMake(0, 0, width, headerH);
@@ -3358,20 +3364,31 @@ static const NSInteger BCTagDot   = 9104;
         if ([self.powerInfo[@"displayKnown"] boolValue]) {
             NSString *src = [self.powerInfo[@"displaySource"] isKindOfClass:NSString.class]
                 ? self.powerInfo[@"displaySource"] : @"";
-            // 把账摊开写：屏幕总共多少、系统已经记到 App 名下多少、桌面锁屏多少、
-            // 还剩多少要按亮屏时长二次摊。用户看到「未归类」很大时，能一眼判断
-            // 屏幕电到底去哪了，而不是以为没分摊。
-            double dm = [self.powerInfo[@"display"] doubleValue];
-            double adm = [self.powerInfo[@"appDisplay"] doubleValue];
-            double hdm = [self.powerInfo[@"homeDisplay"] doubleValue];
+            // PowerLog 的能量值量纲不固定（1/1000 mAh 或其他），而且查询窗口在本轮
+            // 没数据时回落到「最近 24 小时」。直接把原始值写成 mAh 会得到一个远大于
+            // 电池容量的数（有人看到过 22927 mAh）。这里用「屏幕占该窗口总能耗的比例
+            // × 本轮实际放电量」折算：比例与量纲无关，结果天然被本轮放电量夹住。
+            double cycleMah = [self totalDischargeMah:d];
+            double logTotal = self.powerLogTotalMah;
+            double scale = 1.0;
+            if (cycleMah > 0 && logTotal > 0) {
+                double s = cycleMah / logTotal;
+                if (s > 0.0001 && s < 100.0) scale = s;
+            }
+            double dm = [self.powerInfo[@"display"] doubleValue] * scale;
+            double adm = [self.powerInfo[@"appDisplay"] doubleValue] * scale;
+            double hdm = [self.powerInfo[@"homeDisplay"] doubleValue] * scale;
+            if (cycleMah > 0) dm = MIN(dm, cycleMah);
+            adm = MIN(adm, dm);
+            hdm = MIN(hdm, MAX(0.0, dm - adm));
             double restm = MAX(0.0, dm - adm - hdm);
             NSString *account;
             if (restm < 1.0 && adm > 0.5) {
                 account = [NSString stringWithFormat:
-                           @"屏幕 %.0f mAh 已全部由系统记到各 App 名下", dm];
+                           @"屏幕约 %.0f mAh 全部记到各 App 名下（按本轮折算）", dm];
             } else {
                 account = [NSString stringWithFormat:
-                           @"屏幕 %.0f mAh：系统记给 App %.0f · 桌面锁屏 %.0f · 待摊 %.0f",
+                           @"屏幕约 %.0f mAh：系统记给 App %.0f · 桌面锁屏 %.0f · 待摊 %.0f（按本轮折算）",
                            dm, adm, hdm, restm];
             }
             NSString *head = src.length ? [NSString stringWithFormat:@"已接入 · %@", src]
@@ -3715,7 +3732,7 @@ static const NSInteger BCTagDot   = 9104;
         if (!iconBox) {
             iconBox = [UIView new];
             iconBox.tag = BCTagIcon;
-            iconBox.layer.cornerRadius = 7;
+            iconBox.layer.cornerRadius = BCRadiusChip;
             iconBox.layer.cornerCurve = kCACornerCurveContinuous;
             UIImageView *iv = [UIImageView new];
             iv.tag = BCTagIcon + 1;
