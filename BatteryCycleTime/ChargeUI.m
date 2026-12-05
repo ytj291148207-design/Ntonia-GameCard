@@ -2091,6 +2091,13 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         for (NSArray *d in defs) {
             NSDictionary *t = [zones[d[0]] isKindOfClass:[NSDictionary class]] ? zones[d[0]] : nil;
             double c = [t[@"v"] doubleValue];
+            // 电池这一行统一走 IOPMPowerSource 的 Temperature：这颗读数同样来自电池
+            // 保护板上的库仑计，和 BatteryInfo 这类工具是同一个数，不会再差 1~2°C。
+            // HID 温度页那颗 gas gauge 只在 IOKit 读不到时兜底。
+            if ([d[0] isEqualToString:@"battery"]) {
+                double io = [_rtBat[@"tempC"] doubleValue];
+                if (BCChgTempOK(io)) c = io;
+            }
             if (!BCChgTempOK(c)) continue;
             [rows addObject:@{@"name": d[1], @"c": @(c), @"src": t[@"name"] ?: @""}];
         }

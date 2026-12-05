@@ -1,10 +1,14 @@
-# 电池周期（3.1）
+# 电池周期（3.2）
 
 > 拔掉充电器之后，手机到底亮屏了多久、息屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 3.2 更新
+
+- **电池温度改用 IOPMPowerSource 同源**：温度卡里「电池」这一行不再取 HID 温度页的 `gas gauge` 传感器，改成直接读 `AppleSmartBattery` 的 `Temperature`——和 BatteryInfo 这类工具显示的是同一个数，两边不会再差 1~2°C。充电 IC、闪存、其他三行仍走 HID，不受影响；IOKit 读不到时自动退回原传感器。
 
 ## 3.1 更新
 
