@@ -123,10 +123,20 @@ static double BCCapacityFromState(NSDictionary *d) {
     return cap >= 100 ? cap : 0;
 }
 
-// 本轮放电量（mAh）=（拔线电量 − 当前电量）/100 × 容量。
+// 本轮放电量（mAh）：
+//   ① 库仑计差值 = 拔线时的残量 − 当前残量。库仑计给的是 mAh，拔线几分钟就有数字，
+//      不用等电量掉到下一个整 1%；
+//   ② 读不到库仑计时退回「电量差 × 容量」，这是上一版唯一的口径。
 // 主页面、进程页、诊断行都用这一个式子，避免三处数字互相打架。
 static double BCTotalDischargeMah(NSDictionary *d) {
     double cap = BCCapacityFromState(d);
+    double startMah = [d[@"cycleStartMah"] doubleValue];
+    double lastMah = [d[@"lastRemainingMah"] doubleValue];
+    if (startMah > 100 && lastMah > 100 && startMah > lastMah) {
+        double diff = startMah - lastMah;
+        // 一轮最多放掉一块多一点电池，超过说明库仑计跳变，交给百分比口径
+        if (cap < 100 || diff < cap * 1.25) return diff;
+    }
     double start = [d[@"cycleStartPercent"] doubleValue];
     double current = [d[@"lastBatteryPercent"] doubleValue];
     // 起点或当前值越界（老版本留下的脏数据）就整条作废，别拿它乘容量
@@ -1260,7 +1270,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始新的一轮。",
             @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新，并把最近几秒补上，所以秒数连续跳动。",
             @"⑤ 应用时长按进程存活累计，每秒刷新；只要进程还在跑就算，不看前台后台 —— 锁屏听歌、后台下载、分屏双开都照常累计。这段时长独立于亮屏与息屏，不从屏幕时间里扣。",
-            @"⑥ 耗电按「拔线时电量 − 当前电量」的百分比差乘电池容量换算，不做估算。",
+            @"⑥ 本轮放电量优先取库仑计残量差（拔线时的剩余 mAh − 现在），精度 1mAh，刚拔线也能算；读不到库仑计才退回「电量差 × 电池容量」。",
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
         @{@"h": @"充电记录", @"b": @[
@@ -1275,8 +1285,8 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         @{@"h": @"应用耗电怎么来的", @"b": @[
             @"每个应用的耗电百分比，和苹果「设置-电池」里看到的是同一份数据，都来自系统自带的耗电数据库。",
             @"这份数据把屏幕、CPU、网络等耗电都记到「当时正在用的那个应用」头上。所以微信刷得久，屏幕那部分耗电也算微信的，和苹果显示的口径一致，不是只算 CPU。",
-            @"本插件只多算一步：把百分比换成 mAh，用「该应用百分比 × 本轮实际放电量」。实际放电量是拔线后掉的电量 × 电池容量，实测得来。",
-            @"刚拔线不到一小时，系统还没写新数据，会先用最近 24 小时的比例；实在读不到才退回按 CPU 时间估算。",
+            @"本插件多算一步：把系统给的「比例」换成 mAh，用「该应用占比 × 本轮实际放电量」。占比与 mAh 同源，加起来正好等于本轮放电，不会一边写百分比一边写另一个口径的 mAh。",
+            @"系统这张表按小时落行，刚拔线还不到一小时时没有本轮数据，会先按「最近 24 小时的使用结构」分摊本轮电量 —— 所以刚拔线时各应用的 mAh 偏小，占比也只是近似，等系统写进第一行才完全属于本轮；这段期间一行都还没有时直接显示「—」，不拿 24 小时的占比冒充本轮。",
             @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换。"
         ]},
         @{@"h": @"应用列表怎么操作", @"b": @[
@@ -1549,15 +1559,15 @@ static NSString *BCClock(double value) {
 
     NSString *text;
     if (powerMode) {
-        if (pct >= 0 && mah >= 0) {
-            text = mah < 10 ? [NSString stringWithFormat:@"%.0f%% · %.1fmAh", pct * 100.0, mah]
-                            : [NSString stringWithFormat:@"%.0f%% · %.0fmAh", pct * 100.0, mah];
-        } else if (pct >= 0) {
-            text = [NSString stringWithFormat:@"%.0f%%", pct * 100.0];
-        } else if (mah >= 0) {
-            // 「其他进程」这种合计行没有百分比，只给 mAh
-            text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
-                            : [NSString stringWithFormat:@"%.0fmAh", mah];
+        // 本轮耗电一律以 mAh 为主、占比在后：占比是 mAh ÷ 本轮放电量算的，
+        // 两个数同源，不会出现「系统记录是 24 小时、页面写着本轮」的错位。
+        // 没掉电就没有分母，宁可显示「—」也不拿 24 小时占比冒充本轮。
+        NSString *m = (mah >= 0 && mah < 10) ? [NSString stringWithFormat:@"%.1fmAh", mah]
+                    : (mah >= 0) ? [NSString stringWithFormat:@"%.0fmAh", mah] : nil;
+        if (m && pct >= 0) {
+            text = [NSString stringWithFormat:@"%@ · %.0f%%", m, pct * 100.0];
+        } else if (m) {
+            text = m;
         } else {
             text = @"—";
         }
@@ -2329,8 +2339,8 @@ static NSInteger gProcSortMode = 1;
                 double share = self.totalMah > 0 ? MIN(100.0, mah / self.totalMah * 100.0) : 0;
                 sub.text = [NSString stringWithFormat:@"%@ · 占比 %.0f%% · %@", cpuText, share, sourceText];
             } else {
-                // 本轮还没掉电时没有分母，不拿 PowerLog 的原始能耗硬凑一个 mAh
-                sub.text = [NSString stringWithFormat:@"%@ · 耗电待统计", cpuText];
+                // 本轮放电量还是 0（刚拔线、库仑计还没动），没有分母可分
+                sub.text = [NSString stringWithFormat:@"%@ · 本轮还没掉电", cpuText];
             }
             if (mah >= 0) {
                 value.text = mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
@@ -2670,9 +2680,8 @@ static const NSInteger BCTagDot   = 9104;
 // 不再用 MobileGestalt 的 BatteryCurrentCapacity —— 它给的是百分比，
 // 当 mAh 差值用会算出「剩余 49mAh」「放电 3139mAh」这种错数。
 - (double)totalDischargeMah:(NSDictionary *)d {
-    // 只认「百分比差 × 容量」。PowerLog 的 totalMah 是整个查询窗口（最长 24 小时）
-    // 的能耗总和，不是本轮——刚拔线还没掉电时拿它兜底，会算出 159110mAh 这种
-    // 比电池容量大 35 倍的数字，再把每个应用的 mAh 一起放大。
+    // 本轮的放电量：库仑计残量差值优先（1mAh 精度），读不到才退回百分比差 × 容量。
+    // PowerLog 的 totalMah 是整个查询窗口（最长 24 小时）的能耗总和，绝不拿来当本轮总量。
     return MAX(0, BCTotalDischargeMah(d));
 }
 
@@ -2744,13 +2753,10 @@ static const NSInteger BCTagDot   = 9104;
         double onSec = [item[@"onSec"] doubleValue];
         double offSec = [item[@"offSec"] doubleValue];
         double pct = -1;
+        // PowerLog 的 shares 可能来自「本轮窗口」，也可能是 24 小时兜底窗口——
+        // 后者放进「本轮」页面里会变成「我明明只用了 3 小时，它按一天算占比」。
+        // 所以这里只用它推 mAh，占比统一由 mAh ÷ 本轮放电量算，两个数永远自洽。
         NSNumber *fromLog = [power[bid] isKindOfClass:NSNumber.class] ? power[bid] : nil;
-        if (fromLog) {
-            pct = fromLog.doubleValue;
-        } else if (cpuTotal > 0.001) {
-            // PowerLog 读不到时按累计 CPU 时间折算；cpuTotal 现在是整轮累计，不再是单次采样。
-            pct = [cpus[bid] doubleValue] / cpuTotal;
-        }
 
         // 绝对 mAh 只在「本轮确实掉了电」时才算。还没掉电（totalMah=0）时
         // PowerLog 的原始能耗值没有分母可校准，直接显示会变成几万 mAh。
@@ -2759,10 +2765,14 @@ static const NSInteger BCTagDot   = 9104;
         if (totalMah > 0) {
             if (logMah && logMah.doubleValue >= 0) {
                 mah = MIN(totalMah, logMah.doubleValue * logScale);
-            } else if (pct >= 0) {
-                mah = MIN(totalMah, pct * totalMah);
+            } else if (fromLog) {
+                mah = MIN(totalMah, fromLog.doubleValue * totalMah);
+            } else if (cpuTotal > 0.001) {
+                // PowerLog 读不到时按累计 CPU 时间折算；cpuTotal 是整轮累计。
+                mah = MIN(totalMah, [cpus[bid] doubleValue] / cpuTotal * totalMah);
             }
         }
+        if (mah >= 0 && totalMah > 0) pct = MIN(1.0, mah / totalMah);
         NSString *name = [names[bid] isKindOfClass:NSString.class] ? names[bid] : nil;
         [rows addObject:@{@"bid": bid,
                           @"name": name.length ? name : bid,

@@ -117,7 +117,8 @@ static NSDate *gLastSampleDate = nil;      // 上一次采样时刻，用于电�
 static NSDate *gLastAppSample = nil;       // 上一次应用采样时刻，用于运行时长累加
 static NSMutableDictionary *gProcBase = nil; // pid -> 该进程上次采到的 CPU 秒数
 static NSString *gCPUSource = @"none";       // rusage4 / rusage2 / taskinfo / denied / none
-static NSString *gMAhSource = @"none";       // mobilegestalt / percent / none
+static NSString *gMAhSource = @"none";       // gauge / percent / none
+static NSTimeInterval gLastMahRead = 0;      // 上一次读库仑计残量的时刻（每 5 秒一次）
 static NSDictionary *gBundlePathMap = nil;   // bundle 路径 -> bundle id
 static NSDictionary *gBundleNames = nil;     // bundle id -> 显示名
 static NSDate *gBundleMapDate = nil;
@@ -375,8 +376,11 @@ static void BCStartCycle(NSDate *now) {
     // 返回的是电量百分比（49 就是 49%），做成差值会得到「剩余 49mAh」
     // 「本轮放电 3139mAh」这种明显错的数字。这里只记百分比，放电量统一由
     // 设置页按「百分比差 × 电池容量」换算，口径可解释、不会跑飞。
+    // 3.5 起另外记库仑计残量（AppleRawCurrentCapacity，单位确实是 mAh），
+    // 拔线后几秒就能拿到起止差值，不必等电量掉到下一个整 1%。
     gState[@"cycleStartMah"] = @(-1);
     gState[@"lastRemainingMah"] = @(-1);
+    gLastMahRead = 0;                 // 下一拍立刻读一次，别等满 5 秒
     gState[@"firstPercentAfterStart"] = @(-1);
     gMAhSource = @"percent";
     gState[@"mAhSource"] = gMAhSource;
@@ -805,9 +809,10 @@ static void BCSample(void) {
     // 3) 剩余屏幕时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
-    // 4) 本轮放电量：SpringBoard 侧只记电量百分比，mAh 由设置页换算
-    //    （百分比差 × 电池容量）。不碰 AppleSmartBattery，也不再用
-    //    MobileGestalt — 它给的是百分比，当 mAh 用会算出离谱的数。
+    // 4) 本轮放电量：记库仑计残量（AppleRawCurrentCapacity），设置页用
+    //    「拔线残量 − 当前残量」得到本轮放电。这是 mAh 精度的差值，拔线几分钟
+    //    就有数，不用等电量掉到下一个整 1%。读不到库仑计时设置页会自动退回
+    //    「电量差 × 电池容量」。
     if (percent >= 0) {
         if (BCFlag(@"active") && !charging) {
             if (BCNumber(@"cycleStartPercent") <= 0) {
@@ -817,8 +822,22 @@ static void BCSample(void) {
                 gState[@"firstPercentAfterStart"] = @(percent);
             }
         }
-        gState[@"lastRemainingMah"] = @(-1);
-        gMAhSource = @"percent";
+    }
+    // IOKit 每秒匹配一次不划算，5 秒读一次足够：gas gauge 本身也是秒级、
+    // 且残量一步只有几 mAh。
+    if (now.timeIntervalSince1970 - gLastMahRead >= 5) {
+        gLastMahRead = now.timeIntervalSince1970;
+        NSDictionary *b = BCReadChargeBattery();
+        double remaining = [b[@"currentMah"] doubleValue];
+        if (remaining > 100) {
+            gState[@"lastRemainingMah"] = @(remaining);
+            if (BCFlag(@"active") && !charging && BCNumber(@"cycleStartMah") <= 0) {
+                gState[@"cycleStartMah"] = @(remaining);
+            }
+            gMAhSource = @"gauge";
+        } else {
+            gMAhSource = @"percent";
+        }
     }
     gState[@"mAhSource"] = gMAhSource;
     gLastSampleDate = now;
