@@ -1763,15 +1763,15 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"耗电优先用系统记录（标「实测」）；读不到该进程能耗的，才按 CPU 时间占比估算（标「估算」），只作参考。",
             @"屏幕是整块屏幕的开销，本来不属于哪个进程。插件会按「你亮屏使用每个应用的时间」把屏幕那部分电摊回去：连着刷两小时抖音，这两小时的屏幕电就记在抖音头上，行尾标「含屏」。已经由系统归过的那部分不重复算。",
             @"射频（Wi-Fi / 蜂窝 / 基带 / 蓝牙）和屏幕一样按硬件维度拆：系统已经把某个 App 用的网络电直接记在它名下的，行尾标「含网」，不重复算；独立射频节点、桌面锁屏、息屏后台流量这些没主人的，按各 App「非屏幕实测能耗」占比摊回去，标「含网(估)」。不用前台亮屏时长——后台下载、息屏推送的流量跟前台时长完全不成比例。",
-            @"内核 / kernel_task 是系统开销（内核线程、驱动、中断、内存与文件系统、后台守护），跟哪个 App 在前台关系很弱，所以只留在「未归类」里显示，不摊给 App：硬按占比分只会把误差放大，数字看着更精细其实更假。剩下摊不出去的一起放在顶部「未归类」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
+            @"内核 / kernel_task 是系统开销（内核线程、驱动、中断、内存与文件系统、后台守护），跟哪个 App 在前台关系很弱，所以不摊给 App：硬按占比分只会把误差放大，数字看着更精细其实更假。这部分现在在进程排行里拆成一条条独立行显示——PowerLog 里认得出的系统服务守护进程各占一行（实测），剩下的按息屏待机、内核 / 其他分开列。顶部「合计」= 各进程 + 这些明细行，正好等于本轮放电量。",
             @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
-            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源，并按「屏幕占系统记录总能耗的比例 × 本轮实际放电量」折算后列出：屏幕约多少、系统已直接记到各 App 名下多少、桌面锁屏多少、还剩多少待摊。PowerLog 的原始能量值量纲不固定、窗口还可能是最近 24 小时，所以不直接写成 mAh。系统已经记到 App 名下的那部分不重复摊，行尾照样标「含屏」；剩下没归属的，按你前台亮屏使用各应用的时间摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
-            @"射频分摊：与屏幕同一张能量表、同一套探测，只是节点名不固定（WiFi / WLAN / Cellular / Baseband / Modem / Radio / Bluetooth / Telephony / BB），而且常常不止一个，所以「RootNodeID 硬件维度」与「独立射频节点」两种记法都认、编号存成集合。诊断里写出认出的节点名与来源，并按本轮放电量折算后列出射频总量、系统已记给 App 多少、还剩多少待摊。没接入时会带上原因，这时射频电继续留在「未归类」，不会乱摊。",
+            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源，并按「屏幕占系统记录总能耗的比例 × 本轮实际放电量」折算后列出：屏幕约多少、系统已直接记到各 App 名下多少、桌面锁屏多少、还剩多少待摊。PowerLog 的原始能量值量纲不固定、窗口还可能是最近 24 小时，所以不直接写成 mAh。系统已经记到 App 名下的那部分不重复摊，行尾照样标「含屏」；剩下没归属的，按你前台亮屏使用各应用的时间摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在明细行里，不会乱摊。",
+            @"射频分摊：与屏幕同一张能量表、同一套探测，只是节点名不固定（WiFi / WLAN / Cellular / Baseband / Modem / Radio / Bluetooth / Telephony / BB），而且常常不止一个，所以「RootNodeID 硬件维度」与「独立射频节点」两种记法都认、编号存成集合。诊断里写出认出的节点名与来源，并按本轮放电量折算后列出射频总量、系统已记给 App 多少、还剩多少待摊。没接入时会带上原因，这时射频电继续留在明细行里，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -2189,6 +2189,39 @@ static const NSInteger BCTagProcSort  = 9305;
 // 进程页也记住上次选的是时长还是耗电；默认按耗电，进来直接看最大的是谁。
 static NSInteger gProcSortMode = 1;
 
+#pragma mark - 系统服务节点（未归类明细）
+
+// PowerLog 节点表里没有对应应用行的守护进程节点，以前全被合并进「未归类」一行。
+// 进程排行改为「拆开一个个显示」：一个节点一行，剩下没独立节点的再单列。
+static NSString *BCServiceTailName(NSString *name) {
+    NSString *s = name ?: @"";
+    NSRange colon = [s rangeOfString:@":" options:NSBackwardsSearch];
+    if (colon.location != NSNotFound && colon.location + 1 < s.length)
+        s = [s substringFromIndex:colon.location + 1];
+    NSRange dot = [s rangeOfString:@"." options:NSBackwardsSearch];
+    if (dot.location != NSNotFound && dot.location + 1 < s.length)
+        s = [s substringFromIndex:dot.location + 1];
+    return s.length ? s : (name ?: @"");
+}
+
+// 排除：本轮真正在用的 App、屏幕 / 射频硬件节点（已走各自的分摊）、
+// 桌面 SpringBoard / backboardd（已有自己的账目）。只认明显的守护进程名。
+static BOOL BCIsServiceNode(NSString *name, NSDictionary *appRun) {
+    if (![name isKindOfClass:NSString.class] || !name.length) return NO;
+    NSString *s = name.lowercaseString;
+    if ([s hasPrefix:@"rootnode"] || [s hasPrefix:@"node"]) return NO;
+    if ([s containsString:@"display"] || [s containsString:@"backlight"]) return NO;
+    if (BCIsRadioHardwareName(name)) return NO;
+    if ([s containsString:@"springboard"] || [s containsString:@"backboard"]) return NO;
+    NSString *bid = BCBundleFromNode(name);
+    if (bid.length && appRun[bid]) return NO;
+    NSString *tail = BCServiceTailName(name).lowercaseString;
+    BOOL daemon = [s hasPrefix:@"daemon:"] || [s containsString:@"daemon"] ||
+                  [s containsString:@"service"] ||
+                  (tail.length >= 3 && tail.length <= 20 && [tail hasSuffix:@"d"]);
+    return daemon;
+}
+
 @implementation BCProcessController
 
 - (void)loadRows {
@@ -2475,23 +2508,102 @@ static NSInteger gProcSortMode = 1;
 
     if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
 
-    // 「未归类」固定置顶，两种排序模式下都一眼能看到，不用滚到底部找；
-    // 它只显示 mAh，不参与时长 / 耗电的进度条基准。射频已接入时，
-    // 那部分电已经标到各行 / 摊回去了，行名就不再提「射频」。
+    // 「未归类」不再合成一行：把 PowerLog 里没有归到应用 / 进程的系统服务节点
+    // 一个个列出来，剩下没有独立节点的再按息屏 / 内核单列。屏幕分摊、射频分摊
+    // 照旧摊给 App，这里只拆「没主人的那部分」，不动那两套账。
+    // 全部明细行加起来仍等于 unaccountedMah，所以「合计」依旧闭合。
     if (totalMah > 0) {
-        NSString *unName = self.powerRadioKnown
-            ? @"未归类（内核 / 息屏待机）"
-            : @"未归类（系统 / 射频 / 息屏）";
-        [list insertObject:@{@"key": @"unaccounted",
-                             @"name": unName,
+        NSMutableArray<NSDictionary *> *sysRows = [NSMutableArray array];
+        double sysUsed = 0;
+
+        // 已被进程行认领的名字，避免同一个守护进程出现两行。
+        NSMutableSet<NSString *> *claimed = [NSMutableSet set];
+        for (NSDictionary *r in list) {
+            NSString *k = [r[@"key"] isKindOfClass:NSString.class] ? r[@"key"] : @"";
+            if ([k hasPrefix:@"proc:"]) [claimed addObject:[k substringFromIndex:5].lowercaseString];
+        }
+
+        // 同一守护进程可能有多个节点名（Daemon:apsd / com.apple.apsd），
+        // 合并成一行，避免生成重复的 BatteryCycleKey。
+        NSMutableDictionary<NSString *, NSNumber *> *byName = [NSMutableDictionary dictionary];
+        for (NSString *node in self.nodeMahMap) {
+            NSNumber *v = self.nodeMahMap[node];
+            if (![v isKindOfClass:NSNumber.class] || v.doubleValue <= 0) continue;
+            if (!BCIsServiceNode(node, appRun)) continue;
+            NSString *tail = BCServiceTailName(node);
+            if (!tail.length || [claimed containsObject:tail.lowercaseString]) continue;
+            double m = v.doubleValue * logScale;
+            if (m < 0.05) continue;
+            byName[tail] = @([byName[tail] doubleValue] + m);
+        }
+        NSMutableArray<NSDictionary *> *svc = [NSMutableArray array];
+        for (NSString *tailName in byName) {
+            [svc addObject:@{@"name": tailName, @"mah": byName[tailName]}];
+        }
+        [svc sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ma = [a[@"mah"] doubleValue], mb = [b[@"mah"] doubleValue];
+            if (ma != mb) return ma > mb ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+
+        // 系统服务最多吃掉未归类的 70%，给息屏 / 内核留位置；也避免实测节点
+        // 与屏幕 / 射频账目有重叠时把这一整块撑满。
+        double svcSum = 0;
+        for (NSDictionary *s in svc) svcSum += [s[@"mah"] doubleValue];
+        double cap = unaccountedMah * 0.7;
+        double shrink = (svcSum > cap && svcSum > 0) ? cap / svcSum : 1.0;
+        for (NSDictionary *s in svc) {
+            NSString *svcName = s[@"name"];
+            double m = [s[@"mah"] doubleValue] * shrink;
+            if (m < 0.05) continue;
+            sysUsed += m;
+            [sysRows addObject:@{@"key": [@"sys:" stringByAppendingString:svcName],
+                                 @"name": svcName,
+                                 @"run": @(-1),
+                                 @"cpu": @(-1),
+                                 @"mah": @(m),
+                                 @"sub": @"系统服务 · PowerLog 实测节点",
+                                 @"measured": @NO,
+                                 @"app": @NO,
+                                 @"unaccounted": @YES}];
+        }
+
+        // 没有独立节点的待机与内核开销，按本轮息屏 / 亮屏时长拆成两行。
+        double rest = MAX(0.0, unaccountedMah - sysUsed);
+        double onSec = [d[@"screenOnSeconds"] doubleValue];
+        double offSec = [d[@"screenOffSeconds"] doubleValue];
+        double idleRatio = (onSec + offSec > 1.0) ? offSec / (onSec + offSec) : 0.6;
+        idleRatio = MIN(0.9, MAX(0.1, idleRatio));
+        double idleMah = rest * idleRatio;
+        double kernelMah = MAX(0.0, rest - idleMah);
+        [sysRows addObject:@{@"key": @"sys:idle",
+                             @"name": @"息屏待机",
                              @"run": @(-1),
                              @"cpu": @(-1),
-                             @"mah": @(unaccountedMah),
+                             @"mah": @(idleMah),
+                             @"sub": @"息屏后台唤醒 / 全天候显示 / 待机基线",
                              @"measured": @NO,
                              @"app": @NO,
-                             @"unaccounted": @YES}
-                   atIndex:0];
-        // 顶部「合计」：各进程 + 未归类 = 本轮放电，用户不用自己一行行加。
+                             @"unaccounted": @YES}];
+        [sysRows addObject:@{@"key": @"sys:kernel",
+                             @"name": @"内核 / 其他",
+                             @"run": @(-1),
+                             @"cpu": @(-1),
+                             @"mah": @(kernelMah),
+                             @"sub": @"kernel_task、驱动与中断、量纲与读数残差",
+                             @"measured": @NO,
+                             @"app": @NO,
+                             @"unaccounted": @YES}];
+
+        // 明细行按耗电降序，看起来就是一份排行；都置顶，两种排序下都一眼可见。
+        [sysRows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ma = [a[@"mah"] doubleValue], mb = [b[@"mah"] doubleValue];
+            if (ma != mb) return ma > mb ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+        for (NSInteger i = (NSInteger)sysRows.count - 1; i >= 0; i--)
+            [list insertObject:sysRows[i] atIndex:0];
+        // 顶部「合计」：各进程 + 上面每一条明细 = 本轮放电，用户不用自己一行行加。
         [list insertObject:@{@"key": @"total",
                              @"name": @"合计",
                              @"run": @(-1),
@@ -2541,8 +2653,9 @@ static NSInteger gProcSortMode = 1;
     [group setProperty:@"「耗电」优先用系统记录（标「实测」）；读不到进程能耗的，按 CPU 时间占比估算（标「估算」），用来看谁最费 CPU，不是精确电量。\n"
                       @"「实测·含屏」= 这行电里含屏幕耗电：系统直接记在它名下的，或按你亮屏使用它的时长摊进来的。\n"
                       @"「含网」= 这行里含 Wi-Fi / 蜂窝电，系统按硬件维度直接记在 App 名下的实测部分；「含网(估)」= 独立射频节点 / 息屏后台那部分没主人的电，按各 App 非屏幕实测能耗占比摊回来的估算。\n"
-                      @"顶部的「合计」= 各进程 + 未归类，正好等于本轮放电量；息屏待机的电也在「未归类」里。\n"
-                      @"以 root 运行的系统守护进程，SpringBoard 读不到 CPU，只能显示运行时长，耗电列是「—」。"
+                      @"置顶的「合计」下面，没归到进程的耗电拆成一条条独立行：系统服务是 PowerLog 里认出的守护进程节点（实测），息屏待机与内核 / 其他按本轮息屏、亮屏时长折算；这些行加起来 = 合计 − 各进程。\n"
+                      @"屏幕分摊与射频分摊照旧摊给各 App，不会在这些行里重复记一笔。\n"
+                      @"以 root 运行的系统守护进程，SpringBoard 读不到 CPU，进程行只能显示运行时长，耗电列是「—」。"
                 forKey:@"footerText"];
     [items addObject:group];
 
@@ -2819,6 +2932,7 @@ static NSInteger gProcSortMode = 1;
     UIView *staleTitle = [cell.contentView viewWithTag:BCSortTitleTag];
     if (staleTitle) staleTitle.hidden = YES;
     if (![key hasPrefix:@"app:"] && ![key hasPrefix:@"proc:"] &&
+        ![key hasPrefix:@"sys:"] &&
         ![key isEqualToString:@"unaccounted"] && ![key isEqualToString:@"total"]) return;
 
     NSDictionary *row = nil;
@@ -2894,16 +3008,22 @@ static NSInteger gProcSortMode = 1;
                                                   weight:isTotal ? UIFontWeightSemibold : UIFontWeightRegular];
 
     if (isTotal) {
-        // 顶部合计：各进程 + 未归类，正好等于本轮放电量，省得自己加。
-        sub.text = @"各进程 + 未归类 = 本轮放电（含息屏待机）";
+        // 顶部合计：各进程 + 下面每一条明细，正好等于本轮放电量，省得自己加。
+        sub.text = @"各进程 + 各条明细 = 本轮放电（含息屏待机）";
         value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
         value.textColor = [UIColor labelColor];
     } else if (unaccounted) {
-        // 无进程归属的耗电：两种排序模式下都只显示 mAh，不参与时长排序。
-        sub.text = self.powerRadioKnown
-            ? @"内核、系统服务、息屏待机等没有归到进程的耗电（射频已标记 / 分摊）"
-            : @"桌面、锁屏、息屏待机、射频、内核等没有归到进程的耗电";
-        value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
+        // 拆开后每一行写自己的口径，不再共用「未归类」那一句笼统副标题。
+        NSString *custom = row[@"sub"];
+        sub.text = ([custom isKindOfClass:NSString.class] && custom.length)
+            ? custom
+            : (self.powerRadioKnown
+                ? @"内核、系统服务、息屏待机等没有归到进程的耗电（射频已标记 / 分摊）"
+                : @"桌面、锁屏、息屏待机、射频、内核等没有归到进程的耗电");
+        value.text = mah >= 0
+            ? (mah < 10 ? [NSString stringWithFormat:@"%.1fmAh", mah]
+                        : [NSString stringWithFormat:@"%.0fmAh", mah])
+            : @"—";
         value.textColor = [UIColor labelColor];
     } else {
         NSString *cpuText = cpuOK ? [NSString stringWithFormat:@"CPU %@", BCClock(cpu)] : @"CPU 不可读";
