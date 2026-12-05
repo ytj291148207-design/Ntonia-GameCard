@@ -59,10 +59,15 @@ static NSString *BCChgDurationShort(double sec) {
     return [NSString stringWithFormat:@"%ldh%02ldm", (long)(m / 60), (long)(m % 60)];
 }
 
-// 预计充满用的短格式：38 分钟 → 00:38
-static NSString *BCChgCountdown(double sec) {
-    NSInteger s = (NSInteger)MAX(0, sec);
-    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(s / 3600), (long)((s % 3600) / 60)];
+// PD 只有 5/9/15/20V 四档。AdapterDetails 在部分机型恒报 5V 基础档，
+// 这时用实测电压向上取到最近的档位，才能算出 9V×3A=27W 这样的真实上限；
+// 直接拿 8.25V×3A 会得到 25W，和充电器标的 27W 对不上。
+static double BCChgNearestPDVoltage(double v) {
+    static const double levels[] = {5.0, 9.0, 15.0, 20.0};
+    for (int i = 0; i < 4; i++) {
+        if (v <= levels[i] + 0.01) return levels[i];
+    }
+    return v;
 }
 
 static NSDateFormatter *BCChgTimeFmt(BOOL withSeconds) {
@@ -1082,13 +1087,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 
     // 档位电压以「实测输入轨」为准。iOS 15+ 的 AdapterDetails 在部分机型上
     // 一直报基础档 5V，而 VQ0u 已经是 9V 了——照 AdapterDetails 写会显示成
-    // 5V/15W，和上方的实测 9V 自相矛盾。实测高于 5.5V 就说明协议已经升压。
-    if (inV > 5.5 && inV * 1000.0 > mv) mv = inV * 1000.0;
+    // 5V/15W，和上方的实测 9V 自相矛盾。实测高于 5.5V 就说明协议已经升压，
+    // 再向上取到最近的 PD 档（5/9/15/20V），别把线损后的 8.25V 当成档位。
+    if (inV > 5.5 && inV * 1000.0 > mv) mv = BCChgNearestPDVoltage(inV) * 1000.0;
     // 「档位」和「最大」都是充电器能给的上限，不是此刻实际给了多少；
     // 实测功率在上面那张卡的「输入」里，两个数不一样是正常的（控温会压电流）。
     if (mv > 0) {
         NSString *volt = [NSString stringWithFormat:@"%.1fV", mv / 1000.0];
-        if (ma > 0) [bits addObject:[NSString stringWithFormat:@"%@/%.2fA", volt, ma / 1000.0]];
+        if (ma > 0) [bits addObject:[NSString stringWithFormat:@"%@/%.2fA 档", volt, ma / 1000.0]];
         else [bits addObject:[NSString stringWithFormat:@"%@", volt]];
     }
     // 上限 = 档位电压 × 该档电流，别用 AdapterDetails 里按 5V 算出来的 15W
@@ -1124,8 +1130,8 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
     double mv = [adapter[@"mv"] doubleValue] / 1000.0;
     double ma = [adapter[@"ma"] doubleValue] / 1000.0;
     double rated = [adapter[@"watts"] doubleValue];
-    // AdapterDetails 在部分机型恒报 5V 基础档，实测已经升压就以实测为准。
-    if (inV > 5.5 && inV > mv) mv = inV;
+    // AdapterDetails 在部分机型恒报 5V 基础档，实测已经升压就取最近的 PD 档。
+    if (inV > 5.5 && inV > mv) mv = BCChgNearestPDVoltage(inV);
 
     // 1) 只停在 5V：根本没进 PD 高压档
     if (inV < 6.0 && (mv >= 9.0 || rated >= 18.0)) {
@@ -2106,10 +2112,9 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     __weak typeof(self) ws = self;
     dispatch_async(_queue, ^{
         NSDictionary *bat = BCReadChargeBattery();
-        NSDictionary *hid = nil;
-        if ([bat[@"external"] boolValue] || [bat[@"charging"] boolValue]) {
-            hid = BCReadHIDSensors();
-        }
+        // 温度卡里的充电 IC、闪存、其他都来自 HID 温度页，和插不插电无关。
+        // 以前只在充电时读 HID，未充电就只剩电池保护板那一路，卡片只有一行。
+        NSDictionary *hid = BCReadHIDSensors();
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(ws) strongSelf = ws;
             if (!strongSelf) return;
@@ -2178,6 +2183,40 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     return pts;
 }
 
+// 温度行：电池优先 IOKit（与 BatteryInfo 同源），充电 IC / 闪存 / 其他来自
+// HID 温度页。插不插电都走这一套；HID 读不到时才退回只有电池一行。
+- (NSArray *)thermalRows {
+    NSDictionary *thermal = BCHIDThermalSummary(_rtHid);
+    NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
+    NSMutableArray *rows = [NSMutableArray array];
+    NSArray *defs = @[@[@"battery", @"电池"], @[@"charger", @"充电 IC"], @[@"storage", @"闪存"]];
+    for (NSArray *d in defs) {
+        NSDictionary *t = [zones[d[0]] isKindOfClass:[NSDictionary class]] ? zones[d[0]] : nil;
+        double c = [t[@"v"] doubleValue];
+        // 电池这一行统一走 IOPMPowerSource 的 Temperature：这颗读数同样来自电池
+        // 保护板上的库仑计，和 BatteryInfo 这类工具是同一个数，不会再差 1~2°C。
+        if ([d[0] isEqualToString:@"battery"]) {
+            double io = [_rtBat[@"tempC"] doubleValue];
+            if (BCChgTempOK(io)) c = io;
+        }
+        if (!BCChgTempOK(c)) continue;
+        [rows addObject:@{@"name": d[1], @"c": @(c), @"src": t[@"name"] ?: @""}];
+    }
+    // 「其他」把未命名和关键词没命中的算在一起，取更热的那颗
+    NSDictionary *best = nil;
+    for (NSString *key in @[@"unnamed", @"other"]) {
+        NSDictionary *t = [zones[key] isKindOfClass:[NSDictionary class]] ? zones[key] : nil;
+        if (!t) continue;
+        if (!best || [t[@"v"] doubleValue] > [best[@"v"] doubleValue]) best = t;
+    }
+    if (best) [rows addObject:@{@"name": @"其他", @"c": best[@"v"], @"src": best[@"name"] ?: @""}];
+    if (!rows.count) {
+        double b = [_rtBat[@"tempC"] doubleValue];
+        if (BCChgTempOK(b)) [rows addObject:@{@"name": @"电池", @"c": @(b)}];
+    }
+    return rows;
+}
+
 - (void)refresh {
     NSDictionary *live = _live;
     NSDictionary *last = _history.count ? _history.firstObject : nil;
@@ -2194,13 +2233,17 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         double power = [rails[@"batW"] doubleValue];
         NSDate *start = [live[@"start"] isKindOfClass:[NSDate class]] ? live[@"start"] : nil;
         double sec = start ? [[NSDate date] timeIntervalSinceDate:start] : 0;
-        double est = [live[@"estFull"] doubleValue];
+        // 不再预测「还有多久充满」：电流随温度、电量、亮屏状态一直在变，
+        // 按最近一分钟的增量外推，充到一半以后只会越来越离谱。
+        // 只报已经发生的事：这次充进去多少。
+        double startPct = [live[@"startPercent"] doubleValue];
+        double capMah = [_rtBat[@"maxMah"] doubleValue];
+        double added = (capMah > 100 && startPct > 0 && startPct <= 100 && percent > startPct)
+            ? (percent - startPct) / 100.0 * capMah : -1;
         NSString *status = [NSString stringWithFormat:@"充电中 · 已充 %@", BCChgDurationShort(sec)];
-        NSString *detail = (est > 0)
-            ? [NSString stringWithFormat:@"预计 %@ 后充满", BCChgCountdown(est)]
-            : @"正在估算充满时间…";
-        // 12 小时以上基本是温控把电流压到几十 mA 了，写具体时分反而像算错
-        if (est > 12 * 3600) detail = @"充电极慢 · 电池或充电 IC 温度偏高";
+        NSString *detail = (added >= 1)
+            ? [NSString stringWithFormat:@"本次已充入 %@ mAh", BCChgGrouped(added)]
+            : @"";
         if ([live[@"fullAt"] isKindOfClass:[NSDate class]]) {
             status = @"已充满";
             detail = @"涓流阶段不再计时";
@@ -2289,53 +2332,12 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         _powerCard.hidden = YES;
     }
 
-    // 温度：电池 / 充电 IC / 闪存 / 其他（未命名与没归类的合并）。
-    // SoC、无线线圈、屏幕这些不列，免得卡片越堆越长。
-    if (live) {
-        NSDictionary *thermal = BCHIDThermalSummary(_rtHid);
-        NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
-        NSMutableArray *rows = [NSMutableArray array];
-        NSArray *defs = @[@[@"battery", @"电池"], @[@"charger", @"充电 IC"], @[@"storage", @"闪存"]];
-        for (NSArray *d in defs) {
-            NSDictionary *t = [zones[d[0]] isKindOfClass:[NSDictionary class]] ? zones[d[0]] : nil;
-            double c = [t[@"v"] doubleValue];
-            // 电池这一行统一走 IOPMPowerSource 的 Temperature：这颗读数同样来自电池
-            // 保护板上的库仑计，和 BatteryInfo 这类工具是同一个数，不会再差 1~2°C。
-            // HID 温度页那颗 gas gauge 只在 IOKit 读不到时兜底。
-            if ([d[0] isEqualToString:@"battery"]) {
-                double io = [_rtBat[@"tempC"] doubleValue];
-                if (BCChgTempOK(io)) c = io;
-            }
-            if (!BCChgTempOK(c)) continue;
-            [rows addObject:@{@"name": d[1], @"c": @(c), @"src": t[@"name"] ?: @""}];
-        }
-        // 「其他」把未命名和关键词没命中的算在一起，取更热的那颗
-        NSDictionary *best = nil;
-        for (NSString *key in @[@"unnamed", @"other"]) {
-            NSDictionary *t = [zones[key] isKindOfClass:[NSDictionary class]] ? zones[key] : nil;
-            if (!t) continue;
-            if (!best || [t[@"v"] doubleValue] > [best[@"v"] doubleValue]) best = t;
-        }
-        if (best) [rows addObject:@{@"name": @"其他", @"c": best[@"v"], @"src": best[@"name"] ?: @""}];
-        if (!rows.count) {
-            double b = [_rtBat[@"tempC"] doubleValue];
-            if (BCChgTempOK(b)) [rows addObject:@{@"name": @"电池", @"c": @(b)}];
-        }
-        _thermalCard.live = YES;
-        _thermalCard.canShowDetail = (_rtHid != nil);
-        [_thermalCard applyRows:rows];
-        _thermalCard.hidden = NO;
-    } else {
-        // 未充电也显示此刻的温度，不再回放「上一次充电的峰值」。
-        // 上次充电最高多少度已经写在历史记录行和记录详情里，这里再放一张
-        // 长得一模一样、标题却不带「实时」的卡，很容易被当成当前读数。
-        // 没插电时 HID 温度页通常没数据，只有电池保护板这一路，正好是单行。
-        double t = [_rtBat[@"tempC"] doubleValue];
-        _thermalCard.live = YES;
-        _thermalCard.canShowDetail = NO;
-        [_thermalCard applyRows:BCChgTempOK(t) ? @[@{@"name": @"电池", @"c": @(t)}] : @[]];
-        _thermalCard.hidden = NO;
-    }
+    // 温度：电池 / 充电 IC / 闪存 / 其他。插不插电都显示同一组——
+    // 没插电时这几路传感器照样有读数，之前只读电池保护板才只剩一行。
+    _thermalCard.live = YES;
+    _thermalCard.canShowDetail = (_rtHid != nil);
+    [_thermalCard applyRows:[self thermalRows]];
+    _thermalCard.hidden = NO;
 
     // 充电器：只在「正在充电」时显示。未充电时页面顶端已经写着「未在充电」，
     // 下面再挂一张上次的充电器卡，很容易被读成「现在还插着、还在供电」——

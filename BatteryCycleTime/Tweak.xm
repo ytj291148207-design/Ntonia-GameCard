@@ -1065,7 +1065,6 @@ static void BCChargeBegin(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
     live[@"lastW"] = rails[@"batW"] ?: @0;
     live[@"lastAmp"] = @(cur > 0 ? [bat[@"amperageMa"] doubleValue] : -1);
     live[@"lastRails"] = rails ?: @{};
-    live[@"estFull"] = @(-1);
     NSMutableArray *pts = [NSMutableArray array];
     [pts addObject:@{@"t": @0, @"p": @(p), @"temp": @(t),
                      @"hot": hotInfo[@"c"] ?: @(-1), @"w": rails[@"batW"] ?: @0, @"m": @0}];
@@ -1091,7 +1090,6 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
     if (p < 0) p = BCBatteryPercent();
     if (p < 0) p = [live[@"lastPercent"] doubleValue];   // 这一帧读不到就沿用上一帧，别把曲线打到 0
     double cur = [bat[@"currentMah"] doubleValue];
-    double cap = [bat[@"maxMah"] doubleValue];
     double volt = [bat[@"voltageMv"] doubleValue];
     double amp = [bat[@"amperageMa"] doubleValue];
     double temp = [bat[@"tempC"] doubleValue];
@@ -1166,29 +1164,6 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
             double c = [zones[pair[0]][@"v"] doubleValue];
             if (!BCTempPlausible(c)) continue;
             if (c > [live[pair[1]] doubleValue]) live[pair[1]] = @(c);
-        }
-    }
-
-    // 预计充满：最近 60 秒的实际增量；后半段掉速时这个估计会自动跟着变大
-    if (!reachedFull && p > 1 && p < 99.5 && cap > 100) {
-        NSMutableArray *pts = live[@"points"];
-        NSDictionary *base = nil;
-        for (NSDictionary *pt in [pts reverseObjectEnumerator]) {
-            if (elapsed - [pt[@"t"] doubleValue] >= 60) { base = pt; break; }
-        }
-        double baseM = [base[@"m"] doubleValue];
-        double baseT = [base[@"t"] doubleValue];
-        if (base && elapsed > baseT + 20 && mah - baseM > 0.5) {
-            double need = (100.0 - p) / 100.0 * cap;
-            double est = need / ((mah - baseM) / (elapsed - baseT));
-            // 再用当前充电电流算一遍。库仑计报的剩余容量会跳变（一跳几十 mAh），
-            // 按增量算出来的时间会被带得特别短；温控压电流时（只剩几十 mA）
-            // 真实时间可能几十小时。取两者里大的那个，宁可保守也不报个假快。
-            if (hasCurrent && amp > 10) {
-                double byAmp = need / amp * 3600.0;   // mAh ÷ mA = 小时
-                if (byAmp > est) est = byAmp;
-            }
-            live[@"estFull"] = @(MAX(0, MIN(est, 24 * 3600.0)));
         }
     }
 

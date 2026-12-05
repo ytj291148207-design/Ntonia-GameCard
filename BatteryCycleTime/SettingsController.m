@@ -524,43 +524,74 @@ static BOOL gPLSchemaValid = NO;
 static NSTimeInterval gPLSchemaStamp = 0;
 static NSString *gPLEnergyTable = nil, *gPLEnergyCol = nil, *gPLTimeCol = nil, *gPLNodeFK = nil;
 static NSString *gPLNodeTable = nil, *gPLNodePK = nil, *gPLNameCol = nil;
-// 能量表里按硬件拆分的列（RootNodeID：10=Display、37=基带、11=WiFi…）。
+// 能量表里按硬件拆分的列（RootNodeID：屏幕、CPU、GPU、基带…）。
 // iOS 12 之后的 PLAccountingOperator_Aggregate_RootNodeEnergy 每行是
 // 「某个节点 × 某个硬件」的能耗，有了它才能把屏幕那部分单独拎出来。
 static NSString *gPLRootCol = nil;
-// 屏幕在 PowerLog 里的 RootNodeID 是固定的 10，不是 Nodes 表的行号。
-// 这张对照表来自苹果 Sysdiagnose 里 PLAccountingOperator_Aggregate_RootNodeEnergy
-// 的实际数据（也是各种 PowerLog 解析工具共用的枚举）：
-//   2=CPU 4=VENC 5=VDEC 6=ISP 7=RestOfSOC 8=GPU 9=DRAM
-//   10=Display 11=WiFi-Data 14=AudioHeadset 15=AudioSpeaker 37=Baseband
-// 之前去 PLAccountingOperator_EventNone_Nodes 里按名字找 display 是错的：
-// 那张表只存 App / 守护进程节点，RootNode 是另一套 ID 空间，永远对不上，
-// 所以界面长期显示「未找到屏幕节点」，屏幕电全堆在「未归类」。
-static const long long BCPLRootNodeDisplay = 10;
-static long long gPLDisplayNodeID = -1;
+// 屏幕能耗在库里有两种记法，机型/系统版本不一样：
+//   A. 硬件维度：每行是「App × 硬件」，屏幕那几行 RootNodeID = 屏幕节点编号；
+//   B. 独立节点：屏幕就是 Nodes 表里一行（Name=Display），电全记在它自己名下。
+// 编号（10 是常见值）并不通用，所以先按名字找到 Display 节点，再拿它的
+// ID / NodeID 分别去试，哪一列能查出能量就用哪一列。两个都记下来：
+static long long gPLDisplayRootValue = -1;  // A：energy.RootNodeID 里代表屏幕的值
+static long long gPLDisplayOwnNode = -1;    // B：energy.NodeID 里屏幕自己那一行
+static NSString *gPLDisplaySource = nil;    // 诊断用：最终认的是哪一种
+static NSString *gPLNodeNumCol = nil;       // Nodes.NodeID（语义编号，和 ID 不是一回事）
 static NSString *gPLSchemaError = nil;
-static NSString *gPLDisplayReason = nil;   // 诊断页用：为什么没接入
+static NSString *gPLDisplayReason = nil;    // 诊断页用：为什么没接入
+// 老系统 / 部分机型把屏幕固定成 10 号，名字查不到时用它兜底。
+static const long long BCPLRootNodeDisplay = 10;
 // App 前台亮屏时长的系统记录表。PowerLog 自己就按 App 记了 ScreenOnTime，
 // 比 SpringBoard 每 5 秒轮询 isFrontmost 更准，也不受私有属性改名影响。
 static NSString *gPLAppTimeTable = nil, *gPLAppTimeBundle = nil;
 static NSString *gPLAppTimeScreenOn = nil, *gPLAppTimeStamp = nil;
 
-// 确认这台机器的能量表里真的有硬件维度，而且屏幕这一项有非零数据。
-// 只看列名不够：某些系统版本保留了 RootNodeID 列，但行里全是 0。
-static BOOL BCPowerLogHasDisplayNode(sqlite3 *db, NSString *table,
-                                     NSString *rootCol, NSString *energyCol) {
-    if (!table.length || !rootCol.length || !energyCol.length) return NO;
-    NSString *sql = [NSString stringWithFormat:@"SELECT 1 FROM %@ WHERE %@ = ? AND %@ > 0 LIMIT 1",
-                     BCQuotedIdentifier(table), BCQuotedIdentifier(rootCol),
-                     BCQuotedIdentifier(energyCol)];
+// 某一列等于某个值的能量合计，用来试探屏幕到底记在哪个编号下。
+// 只要表里有过非零行就说明这个编号认对了，不看当前时间窗口。
+static double BCPowerLogSumEnergy(sqlite3 *db, NSString *table, NSString *energyCol,
+                                  NSString *whereCol, long long value) {
+    if (!table.length || !energyCol.length || !whereCol.length) return 0;
+    // CAST 是为了兼容把编号存成 TEXT 的库版本：'10' = 10 在 TEXT 亲和性下为假。
+    NSString *sql = [NSString stringWithFormat:
+                     @"SELECT SUM(%@) FROM %@ WHERE CAST(%@ AS INTEGER) = ? AND %@ > 0",
+                     BCQuotedIdentifier(energyCol), BCQuotedIdentifier(table),
+                     BCQuotedIdentifier(whereCol), BCQuotedIdentifier(energyCol)];
     sqlite3_stmt *stmt = NULL;
-    BOOL found = NO;
+    double sum = 0;
     if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, BCPLRootNodeDisplay);
-        found = (sqlite3_step(stmt) == SQLITE_ROW);
+        sqlite3_bind_int64(stmt, 1, value);
+        if (sqlite3_step(stmt) == SQLITE_ROW) sum = sqlite3_column_double(stmt, 0);
         sqlite3_finalize(stmt);
     }
-    return found;
+    return sum;
+}
+
+// 节点表里名字像屏幕的行。硬件节点历史上叫 Display / Backlight / MainDisplay，
+// 用 LIKE 兜住；返回每行的主键 ID、语义 NodeID 和名字。
+static NSArray<NSDictionary *> *BCPowerLogDisplayNodes(sqlite3 *db, NSString *table,
+                                                       NSString *pkCol, NSString *numCol,
+                                                       NSString *nameCol) {
+    if (!table.length || !pkCol.length || !nameCol.length) return @[];
+    NSString *numSel = numCol.length ? BCQuotedIdentifier(numCol) : @"NULL";
+    NSString *sql = [NSString stringWithFormat:
+        @"SELECT %@, %@, %@ FROM %@ WHERE lower(%@) LIKE '%%display%%' "
+         "OR lower(%@) LIKE '%%backlight%%' LIMIT 12",
+        BCQuotedIdentifier(pkCol), numSel, BCQuotedIdentifier(nameCol),
+        BCQuotedIdentifier(table), BCQuotedIdentifier(nameCol), BCQuotedIdentifier(nameCol)];
+    NSMutableArray *out = [NSMutableArray array];
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            long long pk = sqlite3_column_int64(stmt, 0);
+            long long num = (sqlite3_column_type(stmt, 1) == SQLITE_NULL)
+                ? -1 : sqlite3_column_int64(stmt, 1);
+            const unsigned char *n = sqlite3_column_text(stmt, 2);
+            NSString *name = n ? [NSString stringWithUTF8String:(const char *)n] : @"";
+            if (pk > 0) [out addObject:@{@"pk": @(pk), @"num": @(num), @"name": name ?: @""}];
+        }
+        sqlite3_finalize(stmt);
+    }
+    return out;
 }
 
 static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
@@ -575,6 +606,7 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
 
     NSString *bestEnergyTable = nil, *bestEnergyCol = nil, *bestTimeCol = nil, *bestNodeFK = nil;
     NSString *bestNodeTable = nil, *bestNodePK = nil, *bestNameCol = nil, *bestRootCol = nil;
+    NSString *bestNodeNumCol = nil;
     int bestEnergyScore = -1, bestNodeScore = -1;
 
     for (NSString *t in BCAllTables(db)) {
@@ -612,6 +644,10 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
         NSString *pk = BCColumnExact(cols, @"ID");
         if (!pk) pk = BCColumnExact(cols, @"Z_PK");
         if (!pk) pk = BCColumnContaining(cols, @"_pk", nil);
+        // 语义编号。老代码把 RootNodeID 当成它，实际两者可能一个是主键、
+        // 一个是编号，探测屏幕时两个都要试。
+        NSString *num = BCColumnExact(cols, @"NodeID");
+        if (!num) num = BCColumnContaining(cols, @"nodeid", nil);
         if (name && pk) {
             int score = 0;
             if ([t isEqualToString:@"PLAccountingOperator_EventNone_Nodes"]) score += 200;
@@ -623,6 +659,7 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
                 bestNodeTable = t;
                 bestNodePK = pk;
                 bestNameCol = name;
+                bestNodeNumCol = num;
             }
         }
 
@@ -653,15 +690,64 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
         gPLNodePK = bestNodePK;
         gPLNameCol = bestNameCol;
         gPLRootCol = bestRootCol;
+        gPLNodeNumCol = bestNodeNumCol;
         gPLDisplayReason = nil;
-        if (!bestRootCol.length) {
-            gPLDisplayNodeID = -1;
-            gPLDisplayReason = @"能量表没有 RootNodeID 列，这台机器不按硬件拆分";
-        } else if (BCPowerLogHasDisplayNode(db, bestEnergyTable, bestRootCol, bestEnergyCol)) {
-            gPLDisplayNodeID = BCPLRootNodeDisplay;
-        } else {
-            gPLDisplayNodeID = -1;
-            gPLDisplayReason = @"能量表里没有屏幕（RootNodeID 10）的数据";
+        gPLDisplayRootValue = -1;
+        gPLDisplayOwnNode = -1;
+        gPLDisplaySource = nil;
+
+        // 先按名字找屏幕节点：RootNodeID 的编号各机型不一致，名字才是稳的。
+        // 拿到节点后，分别用它的主键 ID 和语义 NodeID 去试 RootNodeID 列；
+        // 都查不到能量，再看它自己是不是能量表里独立的一行。
+        long long bestRoot = -1, bestOwn = -1;
+        double bestRootSum = 0, bestOwnSum = 0;
+        NSArray *displayNodes = BCPowerLogDisplayNodes(db, bestNodeTable, bestNodePK,
+                                                       bestNodeNumCol, bestNameCol);
+        for (NSDictionary *c in displayNodes) {
+            long long pk = [c[@"pk"] longLongValue];
+            long long num = [c[@"num"] longLongValue];
+            if (bestRootCol.length) {
+                double s = BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                               bestRootCol, pk);
+                if (s > bestRootSum) { bestRootSum = s; bestRoot = pk; }
+                if (num > 0 && num != pk) {
+                    double s2 = BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                                    bestRootCol, num);
+                    if (s2 > bestRootSum) { bestRootSum = s2; bestRoot = num; }
+                }
+            }
+            double so = BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                            bestNodeFK, pk);
+            long long soVal = pk;
+            // 独立节点这一路，能量表的 NodeID 也可能存的是语义编号而不是主键。
+            if (num > 0 && num != pk) {
+                double so2 = BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                                 bestNodeFK, num);
+                if (so2 > so) { so = so2; soVal = num; }
+            }
+            if (so > bestOwnSum) { bestOwnSum = so; bestOwn = soVal; }
+        }
+        if (bestRootSum > 0) {
+            gPLDisplayRootValue = bestRoot;
+            gPLDisplaySource = @"硬件维度";
+        } else if (bestOwnSum > 0) {
+            gPLDisplayOwnNode = bestOwn;
+            gPLDisplaySource = @"Display 节点";
+        } else if (bestRootCol.length &&
+                   BCPowerLogSumEnergy(db, bestEnergyTable, bestEnergyCol,
+                                       bestRootCol, BCPLRootNodeDisplay) > 0) {
+            gPLDisplayRootValue = BCPLRootNodeDisplay;
+            gPLDisplaySource = @"RootNodeID 10";
+        }
+        if (gPLDisplayRootValue < 0 && gPLDisplayOwnNode < 0) {
+            if (displayNodes.count == 0) {
+                gPLDisplayReason = bestRootCol.length
+                    ? @"节点表里没有 Display 节点，RootNodeID 10 也没有数据"
+                    : @"节点表里没有 Display 节点，也没有 RootNodeID 列";
+            } else {
+                // 名字找到了但能量为 0：系统还没往这一项写数，或这台机器根本不拆屏幕电。
+                gPLDisplayReason = @"找到了 Display 节点，但能量表里没有它的记录";
+            }
         }
         gPLSchemaValid = YES;
     } else {
@@ -773,30 +859,26 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
         }
     }
 
-    // 有 RootNodeID 且找到了屏幕硬件节点时，多查一列硬件维度，
-    // 这样除了总量，还能单独拿到「屏幕」这一项，用于后面的按使用时间分摊。
-    BOOL hasRoot = (gPLRootCol.length > 0 && gPLDisplayNodeID > 0);
-    NSString *sql = hasRoot
-        ? [NSString stringWithFormat:
-            @"SELECT n.%@, e.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
-             "WHERE e.%@ >= ? GROUP BY n.%@, e.%@",
-            BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLRootCol),
-            BCQuotedIdentifier(gPLEnergyCol),
-            BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
-            BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
-            BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol),
-            BCQuotedIdentifier(gPLRootCol)]
-        : [NSString stringWithFormat:
-            @"SELECT n.%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
-             "WHERE e.%@ >= ? GROUP BY n.%@",
-            BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLEnergyCol),
-            BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
-            BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
-            BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol)];
+    // 屏幕能耗可能是「App × 硬件」的一列（RootNodeID），也可能是独立的一个
+    // Display 节点（NodeID）。两种都查：多带一列 NodeID，RootNodeID 有就再带一列。
+    BOOL hasRoot = (gPLRootCol.length > 0);
+    NSString *rootSelect = hasRoot
+        ? [NSString stringWithFormat:@", e.%@", BCQuotedIdentifier(gPLRootCol)] : @"";
+    NSString *rootGroup = hasRoot
+        ? [NSString stringWithFormat:@", e.%@", BCQuotedIdentifier(gPLRootCol)] : @"";
+    NSString *sql = [NSString stringWithFormat:
+        @"SELECT n.%@, e.%@%@, SUM(e.%@) FROM %@ e LEFT JOIN %@ n ON n.%@ = e.%@ "
+         "WHERE e.%@ >= ? GROUP BY n.%@, e.%@%@",
+        BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLNodeFK), rootSelect,
+        BCQuotedIdentifier(gPLEnergyCol),
+        BCQuotedIdentifier(gPLEnergyTable), BCQuotedIdentifier(gPLNodeTable),
+        BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeFK),
+        BCQuotedIdentifier(gPLTimeCol), BCQuotedIdentifier(gPLNameCol),
+        BCQuotedIdentifier(gPLNodeFK), rootGroup];
 
     double total = 0;
     NSInteger rows = 0;
-    double displayEnergy = 0;      // 屏幕硬件节点的总能耗
+    double displayEnergy = 0;      // 屏幕的总能耗（含已归到 App 的部分）
     double appDisplayEnergy = 0;   // 其中已经被系统归到具体 App 的部分
     double homeDisplayEnergy = 0;  // 归到 SpringBoard / backboardd 的部分（桌面、锁屏）
     NSMutableDictionary<NSString *, NSNumber *> *sums = [NSMutableDictionary dictionary];
@@ -822,17 +904,26 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
             sqlite3_bind_double(stmt, 1, ws.doubleValue);
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 rows++;
-                double energy = sqlite3_column_double(stmt, hasRoot ? 2 : 1);
+                double energy = sqlite3_column_double(stmt, hasRoot ? 3 : 2);
                 if (energy <= 0) continue;
                 total += energy;
                 const unsigned char *text = sqlite3_column_text(stmt, 0);
                 NSString *nodeName = text ? [NSString stringWithUTF8String:(const char *)text] : nil;
-                if (nodeName.length) {
-                    nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
-                }
                 NSString *bid = BCBundleFromNode(nodeName);
-                if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
-                if (hasRoot && sqlite3_column_int64(stmt, 1) == gPLDisplayNodeID) {
+
+                // 这一行是不是屏幕电：
+                //   A. RootNodeID 等于探测到的屏幕编号 —— 行本身属于某个 App；
+                //   B. 没有硬件维度时，NodeID 就是屏幕自己那一行。
+                BOOL isDisplay = NO;
+                if (hasRoot && gPLDisplayRootValue > 0 &&
+                    sqlite3_column_int64(stmt, 2) == gPLDisplayRootValue) {
+                    isDisplay = YES;
+                }
+                if (!isDisplay && gPLDisplayRootValue <= 0 && gPLDisplayOwnNode > 0 &&
+                    sqlite3_column_int64(stmt, 1) == gPLDisplayOwnNode) {
+                    isDisplay = YES;
+                }
+                if (isDisplay) {
                     displayEnergy += energy;
                     if (bid.length) {
                         appDisplayEnergy += energy;
@@ -840,9 +931,17 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
                         NSString *lower = nodeName.lowercaseString;
                         if ([lower containsString:@"springboard"] || [lower containsString:@"backboard"]) {
                             homeDisplayEnergy += energy;
+                        } else {
+                            // 独立屏幕节点既没有 bundle id，也不是 SpringBoard：
+                            // 它不是进程，别写进 nodes，否则进程页会多出一行 Display。
+                            continue;
                         }
                     }
                 }
+                if (nodeName.length) {
+                    nodes[nodeName] = @([nodes[nodeName] doubleValue] + energy / 1000.0);
+                }
+                if (bid.length) sums[bid] = @([sums[bid] doubleValue] + energy);
             }
             sqlite3_finalize(stmt);
         } else {
@@ -855,6 +954,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     result[@"appDisplay"] = @(appDisplayEnergy / 1000.0);
     result[@"homeDisplay"] = @(homeDisplayEnergy / 1000.0);
     result[@"displayKnown"] = @(displayEnergy > 0);
+    result[@"displaySource"] = gPLDisplaySource ?: @"";
     // 系统按 App 记的前台亮屏时长（秒）。SpringBoard 那边拿不到 isFrontmost
     // 时（系统改过私有属性），屏幕分摊还能靠这份数据继续工作。
     result[@"appScreenOn"] = BCReadAppScreenOnTime(db, start, dayAgo);
@@ -1374,7 +1474,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"曲线里橙色实线是电量，红色虚线是电池温度，两者各用各的比例尺；红点标的是这次充电电池温度的最高点。",
             @"「充入」按电流每秒积分（和功率同一来源）；电池原始容量刷新慢，只在明显更大时用来校正，避免数值偏小。",
             @"「平均」= 充入电量 ÷ 用时。手机在充电时会边充边耗，实际进入电池的能量会比充电器输出略低，属正常。",
-            @"功率有三种口径，别混着比：「输入」是充电口实测（电压×电流），代表充电器此刻给了多少；「电池」是充电 IC 真正加到电芯上的；两者之差既含转换损耗，也含亮屏时整机直接从充电器取走的电，所以底部那条叫「充入」不叫效率；「充电器最大」是这档 PD 的上限（9V×3A=27W），实际跑多少由温度和电量决定，通常到不了那个数。",
+            @"功率有三种口径，别混着比：「输入」是充电口实测（电压×电流），代表充电器此刻给了多少；「电池」是充电 IC 真正加到电芯上的；两者之差既含转换损耗，也含亮屏时整机直接从充电器取走的电，所以底部那条叫「充入」不叫效率。两组电流都是传感器实测，只是量的位置不同：输入 1.8A 是从充电口进来的，电池 3.0A 是往电芯里灌的（电芯只有 4.2V，功率反而更小）；充电器卡上的「3.00A 档」是这一档 PD 的额定电流，不是此刻的流量。",
             @"电池温度高时系统会把充电电流压到几十 mA，这时「输入」只有一两瓦、「电池」接近 0，是正常的保护行为，不是测错了。电池电压前出现「≈」表示这一帧两条读数都掉到了保护板输出侧，电压是按电量估的（误差约 2%）。",
             @"充到 100% 后停表，之后插着的涓流时间不计入；只统计「插电 → 拔电」的完整过程，中途重启也不会丢（每 15 秒落一次盘，内存里保留完整曲线，落盘时抽稀成 600 点）。"
         ]},
@@ -1394,14 +1494,14 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"「其他进程」点进去是本轮所有进程的排行（含应用），可切「按时长 / 按耗电」。",
             @"耗电优先用系统记录（标「实测」）；读不到该进程能耗的，才按 CPU 时间占比估算（标「估算」），只作参考。",
             @"屏幕是整块屏幕的开销，本来不属于哪个进程。插件会按「你亮屏使用每个应用的时间」把屏幕那部分电摊回去：连着刷两小时抖音，这两小时的屏幕电就记在抖音头上，行尾标「含屏」。已经由系统归过的那部分不重复算。",
-            @"剩下摊不出去的（桌面、锁屏、息屏待机、射频、内核）放在顶部「屏幕 / 射频 / 系统（未归类）」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
+            @"剩下摊不出去的（桌面、锁屏、息屏待机、射频、内核）放在顶部「未归类（系统 / 射频 / 息屏）」。顶部「合计」= 各进程 + 未归类，正好等于本轮放电量。",
             @"以 root 运行的系统守护进程读不到 CPU，只显示运行时长，耗电列显示「—」。"
         ]},
         @{@"h": @"诊断说明", @"b": @[
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
-            @"屏幕分摊：显示「已接入」说明读到了系统按硬件拆分的屏幕能耗（PowerLog 里 RootNodeID=10），会按你前台亮屏使用各应用的时间，把还没归属的那部分摊回去。显示「未接入」时会带上原因：没有 RootNodeID 列（老系统不按硬件拆分）或 10 号节点没有数据，这时屏幕电继续留在「未归类」，不会乱摊。",
+            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源，并按你前台亮屏使用各应用的时间，把还没归属的那部分摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -2022,11 +2122,11 @@ static NSInteger gProcSortMode = 1;
 
     if (list.count > 300) [list removeObjectsInRange:NSMakeRange(300, list.count - 300)];
 
-    // 「屏幕 / 射频 / 系统（未归类）」固定置顶，两种排序模式下都一眼能看到，
+    // 「未归类（系统 / 射频 / 息屏）」固定置顶，两种排序模式下都一眼能看到，
     // 不用滚到底部找；它只显示 mAh，不参与时长 / 耗电的进度条基准。
     if (totalMah > 0) {
         [list insertObject:@{@"key": @"unaccounted",
-                             @"name": @"屏幕 / 射频 / 系统（未归类）",
+                             @"name": @"未归类（系统 / 射频 / 息屏）",
                              @"run": @(-1),
                              @"cpu": @(-1),
                              @"mah": @(unaccountedMah),
@@ -2434,7 +2534,7 @@ static NSInteger gProcSortMode = 1;
         value.textColor = [UIColor labelColor];
     } else if (unaccounted) {
         // 无进程归属的耗电：两种排序模式下都只显示 mAh，不参与时长排序。
-        sub.text = @"屏幕 / 射频 / 内核 / 息屏待机等无进程归属的耗电";
+        sub.text = @"桌面、锁屏、息屏待机、射频、内核等没有归到进程的耗电";
         value.text = mah >= 0 ? [NSString stringWithFormat:@"%.0fmAh", mah] : @"—";
         value.textColor = [UIColor labelColor];
     } else {
@@ -3104,11 +3204,17 @@ static const NSInteger BCTagDot   = 9104;
     // 不再只给一句「未找到屏幕节点」让人无从下手。
     NSString *screenText = @"—";
     if (self.powerInfo) {
-        screenText = [self.powerInfo[@"displayKnown"] boolValue]
-            ? @"已接入 · 按前台亮屏时长摊给 App"
-            : (gPLDisplayReason.length
+        if ([self.powerInfo[@"displayKnown"] boolValue]) {
+            NSString *src = [self.powerInfo[@"displaySource"] isKindOfClass:NSString.class]
+                ? self.powerInfo[@"displaySource"] : @"";
+            screenText = src.length
+                ? [NSString stringWithFormat:@"已接入 · %@ · 按前台亮屏时长摊给 App", src]
+                : @"已接入 · 按前台亮屏时长摊给 App";
+        } else {
+            screenText = gPLDisplayReason.length
                 ? [NSString stringWithFormat:@"未接入 · %@", gPLDisplayReason]
-                : @"未接入");
+                : @"未接入";
+        }
     }
 
     self.values = @{
