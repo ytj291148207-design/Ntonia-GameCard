@@ -528,24 +528,36 @@ static NSString *gPLNodeTable = nil, *gPLNodePK = nil, *gPLNameCol = nil;
 // iOS 12 之后的 PLAccountingOperator_Aggregate_RootNodeEnergy 每行是
 // 「某个节点 × 某个硬件」的能耗，有了它才能把屏幕那部分单独拎出来。
 static NSString *gPLRootCol = nil;
-// Nodes 表里代表屏幕的硬件节点 ID（查不到就是 -1，这时不做屏幕分摊，宁可不做也不乱算）。
+// 屏幕在 PowerLog 里的 RootNodeID 是固定的 10，不是 Nodes 表的行号。
+// 这张对照表来自苹果 Sysdiagnose 里 PLAccountingOperator_Aggregate_RootNodeEnergy
+// 的实际数据（也是各种 PowerLog 解析工具共用的枚举）：
+//   2=CPU 4=VENC 5=VDEC 6=ISP 7=RestOfSOC 8=GPU 9=DRAM
+//   10=Display 11=WiFi-Data 14=AudioHeadset 15=AudioSpeaker 37=Baseband
+// 之前去 PLAccountingOperator_EventNone_Nodes 里按名字找 display 是错的：
+// 那张表只存 App / 守护进程节点，RootNode 是另一套 ID 空间，永远对不上，
+// 所以界面长期显示「未找到屏幕节点」，屏幕电全堆在「未归类」。
+static const long long BCPLRootNodeDisplay = 10;
 static long long gPLDisplayNodeID = -1;
 static NSString *gPLSchemaError = nil;
+static NSString *gPLDisplayReason = nil;   // 诊断页用：为什么没接入
+// App 前台亮屏时长的系统记录表。PowerLog 自己就按 App 记了 ScreenOnTime，
+// 比 SpringBoard 每 5 秒轮询 isFrontmost 更准，也不受私有属性改名影响。
+static NSString *gPLAppTimeTable = nil, *gPLAppTimeBundle = nil;
+static NSString *gPLAppTimeScreenOn = nil, *gPLAppTimeStamp = nil;
 
-// 在节点表里找屏幕硬件节点。硬件节点名历史上叫 Display / Backlight，
-// 大小写与后缀各版本略有差异，用 LIKE 兜住。
-static long long BCFindDisplayNodeID(sqlite3 *db) {
-    if (!gPLNodeTable || !gPLNodePK || !gPLNameCol) return -1;
-    NSString *sql = [NSString stringWithFormat:
-        @"SELECT %@ FROM %@ WHERE lower(%@) LIKE '%%display%%' "
-         "OR lower(%@) LIKE '%%backlight%%' OR lower(%@) LIKE '%%screen%%' LIMIT 1",
-        BCQuotedIdentifier(gPLNodePK), BCQuotedIdentifier(gPLNodeTable),
-        BCQuotedIdentifier(gPLNameCol), BCQuotedIdentifier(gPLNameCol),
-        BCQuotedIdentifier(gPLNameCol)];
+// 确认这台机器的能量表里真的有硬件维度，而且屏幕这一项有非零数据。
+// 只看列名不够：某些系统版本保留了 RootNodeID 列，但行里全是 0。
+static BOOL BCPowerLogHasDisplayNode(sqlite3 *db, NSString *table,
+                                     NSString *rootCol, NSString *energyCol) {
+    if (!table.length || !rootCol.length || !energyCol.length) return NO;
+    NSString *sql = [NSString stringWithFormat:@"SELECT 1 FROM %@ WHERE %@ = ? AND %@ > 0 LIMIT 1",
+                     BCQuotedIdentifier(table), BCQuotedIdentifier(rootCol),
+                     BCQuotedIdentifier(energyCol)];
     sqlite3_stmt *stmt = NULL;
-    long long found = -1;
+    BOOL found = NO;
     if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) found = sqlite3_column_int64(stmt, 0);
+        sqlite3_bind_int64(stmt, 1, BCPLRootNodeDisplay);
+        found = (sqlite3_step(stmt) == SQLITE_ROW);
         sqlite3_finalize(stmt);
     }
     return found;
@@ -558,6 +570,8 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
     gPLSchemaStamp = now;
     gPLSchemaValid = NO;
     gPLSchemaError = nil;
+    gPLAppTimeTable = nil; gPLAppTimeBundle = nil;
+    gPLAppTimeScreenOn = nil; gPLAppTimeStamp = nil;
 
     NSString *bestEnergyTable = nil, *bestEnergyCol = nil, *bestTimeCol = nil, *bestNodeFK = nil;
     NSString *bestNodeTable = nil, *bestNodePK = nil, *bestNameCol = nil, *bestRootCol = nil;
@@ -611,6 +625,22 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
                 bestNameCol = name;
             }
         }
+
+        // App 前台亮屏时长：表名历史上是 PLAppTimeService_Aggregate_AppRunTime，
+        // 列是 BundleID / ScreenOnTime / timestamp。这是系统自己按 App 记的，
+        // 比 SpringBoard 每 5 秒轮询 isFrontmost 更稳，用作分摊权重的兜底。
+        if ([lower containsString:@"appruntime"] || [lower containsString:@"apptime"]) {
+            NSString *bid = BCColumnExact(cols, @"BundleID");
+            if (!bid) bid = BCColumnContaining(cols, @"bundleid", nil);
+            NSString *son = BCColumnContaining(cols, @"screenon", nil);
+            NSString *ats = BCColumnExact(cols, @"timestamp");
+            if (bid && son && ats) {
+                gPLAppTimeTable = t;
+                gPLAppTimeBundle = bid;
+                gPLAppTimeScreenOn = son;
+                gPLAppTimeStamp = ats;
+            }
+        }
     }
 
     if (bestEnergyTable && bestNodeTable && bestEnergyCol && bestTimeCol &&
@@ -623,10 +653,20 @@ static BOOL BCDetectPowerLogSchema(sqlite3 *db) {
         gPLNodePK = bestNodePK;
         gPLNameCol = bestNameCol;
         gPLRootCol = bestRootCol;
-        gPLDisplayNodeID = BCFindDisplayNodeID(db);
+        gPLDisplayReason = nil;
+        if (!bestRootCol.length) {
+            gPLDisplayNodeID = -1;
+            gPLDisplayReason = @"能量表没有 RootNodeID 列，这台机器不按硬件拆分";
+        } else if (BCPowerLogHasDisplayNode(db, bestEnergyTable, bestRootCol, bestEnergyCol)) {
+            gPLDisplayNodeID = BCPLRootNodeDisplay;
+        } else {
+            gPLDisplayNodeID = -1;
+            gPLDisplayReason = @"能量表里没有屏幕（RootNodeID 10）的数据";
+        }
         gPLSchemaValid = YES;
     } else {
         gPLSchemaError = @"未找到能量表/节点表";
+        gPLDisplayReason = gPLSchemaError;
     }
     return gPLSchemaValid;
 }
@@ -649,6 +689,36 @@ static NSString *BCPowerLogEpoch(sqlite3 *db, double *nowValue) {
     }
     *nowValue = nowRef;
     return @"2001ref";
+}
+
+// 读 PowerLog 里按 App 记的前台亮屏时长（秒）。窗口与本轮一致；
+// 表是小时级聚合，本轮还没有行时退回最近 24 小时，再退回全表。
+// 返回 bundle id -> 秒数。这张表读不到就返回空，调用方继续用 SpringBoard 的轮询值。
+static NSDictionary<NSString *, NSNumber *> *BCReadAppScreenOnTime(sqlite3 *db,
+                                                                  double start, double dayAgo) {
+    if (!gPLAppTimeTable || !gPLAppTimeBundle || !gPLAppTimeScreenOn || !gPLAppTimeStamp) return @{};
+    NSString *sql = [NSString stringWithFormat:
+        @"SELECT %@, SUM(%@) FROM %@ WHERE %@ >= ? GROUP BY %@",
+        BCQuotedIdentifier(gPLAppTimeBundle), BCQuotedIdentifier(gPLAppTimeScreenOn),
+        BCQuotedIdentifier(gPLAppTimeTable), BCQuotedIdentifier(gPLAppTimeStamp),
+        BCQuotedIdentifier(gPLAppTimeBundle)];
+    NSMutableDictionary<NSString *, NSNumber *> *out = [NSMutableDictionary dictionary];
+    for (NSNumber *ws in @[@(start), @(dayAgo), @(-1.0)]) {
+        [out removeAllObjects];
+        sqlite3_stmt *stmt = NULL;
+        if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) return @{};
+        sqlite3_bind_double(stmt, 1, ws.doubleValue);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const unsigned char *text = sqlite3_column_text(stmt, 0);
+            double sec = sqlite3_column_double(stmt, 1);
+            if (!text || sec <= 0) continue;
+            NSString *bid = [NSString stringWithUTF8String:(const char *)text];
+            if (bid.length) out[bid] = @([out[bid] doubleValue] + sec);
+        }
+        sqlite3_finalize(stmt);
+        if (out.count) break;
+    }
+    return out;
 }
 
 // 返回：
@@ -785,6 +855,9 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     result[@"appDisplay"] = @(appDisplayEnergy / 1000.0);
     result[@"homeDisplay"] = @(homeDisplayEnergy / 1000.0);
     result[@"displayKnown"] = @(displayEnergy > 0);
+    // 系统按 App 记的前台亮屏时长（秒）。SpringBoard 那边拿不到 isFrontmost
+    // 时（系统改过私有属性），屏幕分摊还能靠这份数据继续工作。
+    result[@"appScreenOn"] = BCReadAppScreenOnTime(db, start, dayAgo);
 
     result[@"rows"] = @(rows);
     result[@"nodes"] = nodes;
@@ -1307,7 +1380,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
         ]},
         @{@"h": @"应用耗电怎么来的", @"b": @[
             @"每个应用的耗电百分比，和苹果「设置-电池」里看到的是同一份数据，都来自系统自带的耗电数据库。",
-            @"这份数据把屏幕、CPU、网络等耗电都记到「当时正在用的那个应用」头上。所以微信刷得久，屏幕那部分耗电也算微信的，和苹果显示的口径一致，不是只算 CPU。",
+            @"这份数据把屏幕、CPU、网络等耗电都记到「当时正在用的那个应用」头上。屏幕是其中最大的一块：亮着屏刷两小时微信，这两小时的屏幕电就记在微信名下，和苹果「设置-电池」的口径一致，不是只算 CPU。",
             @"本插件多算一步：把系统给的「比例」换成 mAh，用「该应用占比 × 本轮实际放电量」。占比与 mAh 同源，加起来正好等于本轮放电，不会一边写百分比一边写另一个口径的 mAh。",
             @"系统这张表按小时落行，刚拔线还不到一小时时没有本轮数据，会先按「最近 24 小时的使用结构」分摊本轮电量 —— 所以刚拔线时各应用的 mAh 偏小，占比也只是近似，等系统写进第一行才完全属于本轮；这段期间一行都还没有时直接显示「—」，不拿 24 小时的占比冒充本轮。",
             @"点任意应用行，可在「使用时间」与「耗电 % / mAh」之间切换。"
@@ -1328,7 +1401,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
-            @"屏幕分摊：显示「已接入」说明读到了系统记录的屏幕能耗，会按你亮屏使用各应用的时间摊回去；显示「未找到屏幕节点」说明这台机器的库结构对不上，屏幕电继续留在「未归类」，不会乱摊。",
+            @"屏幕分摊：显示「已接入」说明读到了系统按硬件拆分的屏幕能耗（PowerLog 里 RootNodeID=10），会按你前台亮屏使用各应用的时间，把还没归属的那部分摊回去。显示「未接入」时会带上原因：没有 RootNodeID 列（老系统不按硬件拆分）或 10 号节点没有数据，这时屏幕电继续留在「未归类」，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -1720,6 +1793,8 @@ static NSString *BCClock(double value) {
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appMahMap;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *nodeMahMap;
+// PowerLog 按 App 记的前台亮屏秒数，屏幕分摊在 SpringBoard 采不到时用它兜底。
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appScreenOnMap;
 // 搜索：导航栏放大镜展开搜索框，按进程名过滤
 @property(nonatomic,strong) UISearchBar *searchBar;
 @property(nonatomic,copy) NSString *searchText;
@@ -1864,6 +1939,16 @@ static NSInteger gProcSortMode = 1;
 
         NSDictionary *front = [d[@"appFront"] isKindOfClass:NSDictionary.class] ? d[@"appFront"] : @{};
         NSDictionary *onMap = [d[@"appRunOn"] isKindOfClass:NSDictionary.class] ? d[@"appRunOn"] : @{};
+        // PowerLog 自己按 App 记的前台亮屏时长。只有 SpringBoard 这一路
+        // 完全采不到（isFrontmost 改名 / 拿不到应用列表）时才整份启用，
+        // 避免一部分 App 用本轮秒数、另一部分用 24 小时秒数，比例失真。
+        NSDictionary *plFront = [self.appScreenOnMap isKindOfClass:NSDictionary.class]
+            ? self.appScreenOnMap : @{};
+        double frontTotal = 0;
+        for (NSNumber *v in front.allValues) {
+            if ([v isKindOfClass:NSNumber.class]) frontTotal += v.doubleValue;
+        }
+        BOOL usePLFront = (frontTotal < 5.0 && plFront.count > 0);
         NSMutableDictionary<NSString *, NSNumber *> *weights = [NSMutableDictionary dictionary];
         double weightSum = 0;
         for (NSDictionary *row in list) {
@@ -1871,7 +1956,7 @@ static NSInteger gProcSortMode = 1;
             NSString *bid = [row[@"key"] hasPrefix:@"app:"] ? [row[@"key"] substringFromIndex:4] : nil;
             if (!bid.length) continue;
             // 优先用前台亮屏时长（真正的「在用」），没有这项数据再退回亮屏运行时长。
-            double w = [front[bid] doubleValue];
+            double w = usePLFront ? [plFront[bid] doubleValue] : [front[bid] doubleValue];
             if (w <= 0) w = [onMap[bid] doubleValue];
             if (w <= 0) continue;
             weights[bid] = @(w);
@@ -1880,8 +1965,10 @@ static NSInteger gProcSortMode = 1;
         if (rest > 0.5 && weightSum > 0) {
             // 只摊「亮屏时间里确实在用 App」的那一段：桌面、锁屏上滑来滑去的时间
             // 没有对应 App，那部分屏幕电仍然留在「未归类」。
+            // 用 PowerLog 的 24 小时结构兜底时，分子分母不是同一个时间窗，
+            // 不能再按本轮亮屏秒数缩放，直接归一化分摊。
             double screenOnSec = [d[@"screenOnSeconds"] doubleValue];
-            if (screenOnSec > 1.0) rest *= MIN(1.0, weightSum / screenOnSec);
+            if (!usePLFront && screenOnSec > 1.0) rest *= MIN(1.0, weightSum / screenOnSec);
         }
         if (rest > 0.5 && weightSum > 0) {
             NSMutableArray *adjusted = [NSMutableArray arrayWithCapacity:list.count];
@@ -3013,11 +3100,15 @@ static const NSInteger BCTagDot   = 9104;
     double total = on + off;
 
     // 屏幕分摊状态：有没有从 PowerLog 里认出屏幕这个硬件节点。
+    // 没接入时把具体原因写出来（没有 RootNodeID 列 / 10 号没数据），
+    // 不再只给一句「未找到屏幕节点」让人无从下手。
     NSString *screenText = @"—";
     if (self.powerInfo) {
         screenText = [self.powerInfo[@"displayKnown"] boolValue]
-            ? @"已接入 · 按使用时长摊给 App"
-            : @"未找到屏幕节点（不摊）";
+            ? @"已接入 · 按前台亮屏时长摊给 App"
+            : (gPLDisplayReason.length
+                ? [NSString stringWithFormat:@"未接入 · %@", gPLDisplayReason]
+                : @"未接入");
     }
 
     self.values = @{
@@ -3142,6 +3233,8 @@ static const NSInteger BCTagDot   = 9104;
         vc.powerAppDisplayMah = [self.powerInfo[@"appDisplay"] doubleValue];
         vc.powerHomeDisplayMah = [self.powerInfo[@"homeDisplay"] doubleValue];
         vc.powerDisplayKnown = [self.powerInfo[@"displayKnown"] boolValue];
+        vc.appScreenOnMap = [self.powerInfo[@"appScreenOn"] isKindOfClass:NSDictionary.class]
+                            ? self.powerInfo[@"appScreenOn"] : @{};
         [self.navigationController pushViewController:vc animated:YES];
         return;
     }

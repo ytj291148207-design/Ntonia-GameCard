@@ -840,6 +840,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic, strong) UIStackView *listStack;
 @property (nonatomic, copy) void (^onTap)(void);
 @property (nonatomic) BOOL live;   // YES：此刻的读数；NO：某次充电记录的峰值
+@property (nonatomic) BOOL canShowDetail;   // 没有 HID 句柄时点进去也是空的，不露入口
 - (void)applyRows:(NSArray<NSDictionary *> *)rows;   // [{name, c, src}]
 - (void)applyRecord:(NSDictionary *)rec;
 - (void)applySource:(BCChgTempRow *)row src:(NSString *)src;
@@ -852,7 +853,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     if (!self) return nil;
 
     _title = [[UILabel alloc] init];
-    _title.text = @"电池温度";
+    _title.text = @"温度";
     _title.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     _title.textColor = BCChgLabel();
 
@@ -918,7 +919,8 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 - (void)applyRows:(NSArray<NSDictionary *> *)rows {
     // 有明细可看时才露入口。历史记录模式也不露：那时候没有实时 HID 句柄，
     // 点进去只能看到一颗电池温度，反而像是页面坏了。
-    _detail.hidden = (self.onTap == nil || !self.live);
+    // 未插电时同样没有 HID 句柄，只显示这句话，不显示「明细 ›」。
+    _detail.hidden = (self.onTap == nil || !self.live || !self.canShowDetail);
 
     // 每秒刷新时行数一般不变，直接改文本，避免布局抖动
     if (rows.count > 0 && rows.count == self.rows.count) {
@@ -953,7 +955,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         empty.numberOfLines = 0;
         empty.text = @"暂时读不到温度传感器";
         [self.listStack addArrangedSubview:empty];
-        self.title.text = @"温度";
+        self.title.text = self.live ? @"温度 · 实时" : @"温度";
         self.peak.text = @"";
         return;
     }
@@ -980,15 +982,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 }
 
 - (void)updateHeaderForRows:(NSArray<NSDictionary *> *)rows peak:(double)peak {
-    // 只有电池一行时标题写「电池温度」；有多行就统称「温度」。
+    // 实时页统一叫「温度」：未插电时 HID 温度页通常读不到，只剩电池保护板
+    // 这一路，但用户要的是「现在多少度」，写「电池温度」反而像换了一张卡。
     // 不写「机身温度」——最高那一行往往是 SoC 或没名字的传感器，
     // 叫机身温度会让人以为整机都这么烫。
-    // 记录页只拿得到电池数据，会自动落到单行分支。
-    BOOL onlyBattery = (rows.count == 1 && [rows.firstObject[@"name"] isEqualToString:@"电池"]);
-    NSString *base = onlyBattery ? @"电池温度" : @"温度";
-    // 实时页标「实时」，免得和系统、其它插件里的历史平均 / 历史最高混在一起
-    self.title.text = self.live ? [base stringByAppendingString:@" · 实时"] : base;
-    self.peak.text = (!onlyBattery && peak > 0) ? [NSString stringWithFormat:@"峰值 %.1f°C", peak] : @"";
+    // 记录详情页仍是单行「电池」，那是那次充电存下来的峰值。
+    self.title.text = self.live ? @"温度 · 实时" : @"温度";
+    self.peak.text = (!self.live && peak > 0 && rows.count > 1)
+        ? [NSString stringWithFormat:@"峰值 %.1f°C", peak] : @"";
 }
 
 - (void)applyRecord:(NSDictionary *)rec {
@@ -1087,20 +1088,114 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     // 实测功率在上面那张卡的「输入」里，两个数不一样是正常的（控温会压电流）。
     if (mv > 0) {
         NSString *volt = [NSString stringWithFormat:@"%.1fV", mv / 1000.0];
-        if (ma > 0) [bits addObject:[NSString stringWithFormat:@"%@ / %.2fA 档", volt, ma / 1000.0]];
-        else [bits addObject:[NSString stringWithFormat:@"%@ 档", volt]];
+        if (ma > 0) [bits addObject:[NSString stringWithFormat:@"%@/%.2fA", volt, ma / 1000.0]];
+        else [bits addObject:[NSString stringWithFormat:@"%@", volt]];
     }
     // 上限 = 档位电压 × 该档电流，别用 AdapterDetails 里按 5V 算出来的 15W
     if (mv > 0 && ma > 0) {
         double va = mv * ma / 1000000.0;
         if (va > watts) watts = va;
     }
-    if (watts > 0) [bits addObject:[NSString stringWithFormat:@"充电器最大 %.0fW", watts]];
+    if (watts > 0) [bits addObject:[NSString stringWithFormat:@"上限 %.0fW", watts]];
+    // 本次已经到过的峰值。iPhone 的峰值只维持几分钟，之后必然降流；
+    // 只写「最大 27W」会让人以为一直该跑 27W，补一个实测峰值才知道到底跑到过多少。
+    if (peakInW > 0 && peakInW > inV * inA + 1.5) {
+        [bits addObject:[NSString stringWithFormat:@"峰值 %.0fW", peakInW]];
+    }
     if ([adapter[@"wireless"] boolValue]) [bits addObject:@"无线"];
     self.name.text = name;
     self.name.textColor = BCChgLabel();
     self.detail.text = bits.count ? [bits componentsJoinedByString:@" · "] : @"未读到协商信息";
     self.alpha = 1.0;
+}
+@end
+
+#pragma mark - 充电瓶颈提示
+
+// 输入功率不是「充电器多少瓦就该跑多少瓦」，它取三者的最小值：
+//   手机自己要多少（电量、电池温度、屏幕亮不亮）、充电器这一档能给多少、
+//   线材能过多大电流。这里按「最可能卡住的那一个」排序，只输出一句结论，
+//   不堆参数——参数上面两张卡已经写全了。
+static NSString *BCChgBottleneckText(double percent, double tempC,
+                                     double inV, double inA, double batW,
+                                     NSDictionary *adapter) {
+    if (inV <= 0.1 || inA <= 0.01) return nil;
+
+    double mv = [adapter[@"mv"] doubleValue] / 1000.0;
+    double ma = [adapter[@"ma"] doubleValue] / 1000.0;
+    double rated = [adapter[@"watts"] doubleValue];
+    // AdapterDetails 在部分机型恒报 5V 基础档，实测已经升压就以实测为准。
+    if (inV > 5.5 && inV > mv) mv = inV;
+
+    // 1) 只停在 5V：根本没进 PD 高压档
+    if (inV < 6.0 && (mv >= 9.0 || rated >= 18.0)) {
+        return @"只协商到 5V：线材可能不支持 PD，或这个充电口被分给了别的设备。";
+    }
+    // 2) 温度是最硬的限制，优先于电量和档位
+    if (tempC >= 40.0) {
+        return [NSString stringWithFormat:
+                @"电池 %.1f°C，系统在压电流保护电芯；降到 35°C 以下才会恢复。", tempC];
+    }
+    if (tempC >= 37.5) {
+        return [NSString stringWithFormat:
+                @"电池 %.1f°C 偏高，已经接近降流线；摘掉厚壳、别放床上会快一些。", tempC];
+    }
+    // 3) 80% 以后进恒压段，电流本来就会一路掉到几百 mA
+    if (percent >= 80.0) {
+        return [NSString stringWithFormat:
+                @"电量 %.0f%%，已进入恒压段：电流会一路降到几百 mA，这是正常的。", percent];
+    }
+
+    double cap = mv * ma;   // 这一档的理论上限
+    double watt = inV * inA;
+    // 4) 明显低于档位上限：先看是不是整机在吃，再看充电器/线材
+    if (cap > 1.0 && watt < cap * 0.65) {
+        double load = MAX(0.0, watt - batW);
+        if (load >= 1.5) {
+            return [NSString stringWithFormat:
+                    @"屏幕和整机正在用掉约 %.1fW，进电池的功率自然比输入少。", load];
+        }
+        if (percent >= 60.0) {
+            return [NSString stringWithFormat:
+                    @"电量 %.0f%%，功率会随电量逐步下降；峰值通常只在 50%% 以下出现。", percent];
+        }
+        return [NSString stringWithFormat:
+                @"充电器只给了 %.1fW（这档上限 %.0fW）：可能多口分配，或线材在压流。", watt, cap];
+    }
+    // 5) 已经贴着档位上限
+    if (cap > 1.0 && watt >= cap * 0.85) {
+        return [NSString stringWithFormat:
+                @"已跑到 %.0fW，接近这档的 %.0fW 上限；想再快只能换支持更高档位的充电器。",
+                watt, cap];
+    }
+    return nil;
+}
+
+@interface BCChgHintCard : BCChgCard
+@property (nonatomic, strong) UILabel *label;
+@end
+
+@implementation BCChgHintCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _label = [[UILabel alloc] init];
+    _label.font = [UIFont systemFontOfSize:11.5];
+    _label.textColor = BCChgLabel2();
+    _label.numberOfLines = 0;
+    _label.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_label];
+    [NSLayoutConstraint activateConstraints:@[
+        [_label.topAnchor constraintEqualToAnchor:self.topAnchor constant:9],
+        [_label.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-9],
+        [_label.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
+        [_label.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+    ]];
+    return self;
+}
+- (void)applyText:(NSString *)text {
+    self.label.text = text ?: @"";
+    self.hidden = (text.length == 0);
 }
 @end
 
@@ -1396,6 +1491,11 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.alwaysBounceVertical = YES;
     scroll.showsVerticalScrollIndicator = YES;
+    // 默认 delaysContentTouches=YES：第一次点按会先被滚动视图扣住 150ms，
+    // 手指稍有一点位移就被判成滚动，行本身的 TouchUpInside 收不到，
+    // 用户体感就是「要点两下才进得去」。这里关掉延迟，单击立刻交给行。
+    scroll.delaysContentTouches = NO;
+    scroll.canCancelContentTouches = YES;
     [vc.view addSubview:scroll];
 
     UIStackView *stack = [[UIStackView alloc] init];
@@ -1863,6 +1963,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     BCChgPowerCard *_powerCard;
     BCChgThermalCard *_thermalCard;
     BCChgAdapterCard *_adapterCard;
+    BCChgHintCard *_hintCard;      // 「为什么现在只有 xxW」的一句话结论
     BCChgSectionTitle *_historyTitle;
     UIStackView *_historyStack;
     BCChgLinkRow *_allRow;
@@ -1932,6 +2033,10 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
     _adapterCard = [[BCChgAdapterCard alloc] initWithFrame:CGRectZero];
     [_stack addArrangedSubview:_adapterCard];
+
+    _hintCard = [[BCChgHintCard alloc] initWithFrame:CGRectZero];
+    _hintCard.hidden = YES;
+    [_stack addArrangedSubview:_hintCard];
 
     _historyTitle = [[BCChgSectionTitle alloc] initWithFrame:CGRectZero];
     _historyTitle.label.text = @"历史记录";
@@ -2217,14 +2322,17 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
             if (BCChgTempOK(b)) [rows addObject:@{@"name": @"电池", @"c": @(b)}];
         }
         _thermalCard.live = YES;
+        _thermalCard.canShowDetail = (_rtHid != nil);
         [_thermalCard applyRows:rows];
         _thermalCard.hidden = NO;
-    } else if (last) {
-        [_thermalCard applyRecord:last];
-        _thermalCard.hidden = NO;
     } else {
+        // 未充电也显示此刻的温度，不再回放「上一次充电的峰值」。
+        // 上次充电最高多少度已经写在历史记录行和记录详情里，这里再放一张
+        // 长得一模一样、标题却不带「实时」的卡，很容易被当成当前读数。
+        // 没插电时 HID 温度页通常没数据，只有电池保护板这一路，正好是单行。
         double t = [_rtBat[@"tempC"] doubleValue];
         _thermalCard.live = YES;
+        _thermalCard.canShowDetail = NO;
         [_thermalCard applyRows:BCChgTempOK(t) ? @[@{@"name": @"电池", @"c": @(t)}] : @[]];
         _thermalCard.hidden = NO;
     }
@@ -2241,9 +2349,17 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
                                inV:[rail[@"inV"] doubleValue]
                                inA:[rail[@"inA"] doubleValue]
                           archived:NO
-                            peakIn:0];
+                            peakIn:[live[@"peakInW"] doubleValue]];
+        // 只给一句最相关的结论：电量、温度、档位、整机取电，谁卡住就说谁。
+        double tempC = [_rtBat[@"tempC"] doubleValue];
+        [_hintCard applyText:BCChgBottleneckText(percent, tempC,
+                                                 [rail[@"inV"] doubleValue],
+                                                 [rail[@"inA"] doubleValue],
+                                                 [rail[@"batW"] doubleValue],
+                                                 adapter)];
     } else {
         _adapterCard.hidden = YES;
+        [_hintCard applyText:nil];
     }
 
     [self rebuildHistoryIfNeeded];
