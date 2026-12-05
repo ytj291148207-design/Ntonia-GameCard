@@ -372,15 +372,14 @@ static void BCStartCycle(NSDate *now) {
     gState[@"screenOffSeconds"] = @0;
     gState[@"cycleMah"] = @0;
     gState[@"cycleStartPercent"] = @(BCBatteryPercent());
-    // 不再用 MobileGestalt 的 BatteryCurrentCapacity 当 mAh：iOS 16 上这个值
-    // 返回的是电量百分比（49 就是 49%），做成差值会得到「剩余 49mAh」
-    // 「本轮放电 3139mAh」这种明显错的数字。这里只记百分比，放电量统一由
-    // 设置页按「百分比差 × 电池容量」换算，口径可解释、不会跑飞。
-    // 3.5 起另外记库仑计残量（AppleRawCurrentCapacity，单位确实是 mAh），
-    // 拔线后几秒就能拿到起止差值，不必等电量掉到下一个整 1%。
-    gState[@"cycleStartMah"] = @(-1);
-    gState[@"lastRemainingMah"] = @(-1);
-    gLastMahRead = 0;                 // 下一拍立刻读一次，别等满 5 秒
+    // 起点残量：拔线这一刻读一次库仑计，作为本轮放电的基准（mAh 精度）。
+    // 只在这里记，绝不在 tick 里补——SpringBoard 重启后补记会把「重启那一刻
+    // 的残量」当成起点，本轮放电就会从 300mAh 突然掉到个位数，来回跳。
+    NSDictionary *startBat = BCReadChargeBattery();
+    double startRemaining = [startBat[@"currentMah"] doubleValue];
+    gState[@"cycleStartMah"] = @(startRemaining > 100 ? startRemaining : -1);
+    gState[@"lastRemainingMah"] = @(startRemaining > 100 ? startRemaining : -1);
+    gLastMahRead = 0;                 // 下一拍再读一次，跟上最新残量
     gState[@"firstPercentAfterStart"] = @(-1);
     gMAhSource = @"percent";
     gState[@"mAhSource"] = gMAhSource;
@@ -831,10 +830,9 @@ static void BCSample(void) {
         double remaining = [b[@"currentMah"] doubleValue];
         if (remaining > 100) {
             gState[@"lastRemainingMah"] = @(remaining);
-            if (BCFlag(@"active") && !charging && BCNumber(@"cycleStartMah") <= 0) {
-                gState[@"cycleStartMah"] = @(remaining);
-            }
-            gMAhSource = @"gauge";
+            // 起点只在 BCStartCycle 里写。这里绝不补：补的话，每次 SpringBoard
+            // 重启都会把当时的残量当成新起点，本轮放电瞬间归零再慢慢涨。
+            gMAhSource = (BCNumber(@"cycleStartMah") > 0) ? @"gauge" : @"percent";
         } else {
             gMAhSource = @"percent";
         }

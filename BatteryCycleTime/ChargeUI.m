@@ -639,6 +639,10 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic, strong) UILabel *effLabel;
 @property (nonatomic) double effRatio;
 - (void)setAverageMode:(BOOL)avg;
+- (void)applyIn:(double)inW inV:(double)inV inA:(double)inA
+            bat:(double)batW batV:(double)batV batA:(double)batA
+           loss:(double)lossW eff:(double)eff hasIn:(BOOL)hasIn
+        batVEst:(BOOL)batVEst archived:(BOOL)archived;
 @end
 
 @implementation BCChgPowerCard
@@ -707,17 +711,22 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 - (void)applyIn:(double)inW inV:(double)inV inA:(double)inA
             bat:(double)batW batV:(double)batV batA:(double)batA
            loss:(double)lossW eff:(double)eff hasIn:(BOOL)hasIn
-        batVEst:(BOOL)batVEst {
+        batVEst:(BOOL)batVEst archived:(BOOL)archived {
     self.c1.value.text = hasIn ? BCChgWatts(inW) : @"—";
     self.c1.unit.text = hasIn ? @"W" : @"";
     self.c1.sub.text = (inV > 0) ? [NSString stringWithFormat:@"%.2fV %.2fA", inV, inA] : @"—";
 
     self.c2.value.text = BCChgWatts(batW);
     self.c2.unit.text = @"W";
-    // 电压是按电量估的（两条读数都掉到保护板侧的低压），标个 ≈ 别让人当成实测
-    self.c2.sub.text = (batV > 0)
-        ? [NSString stringWithFormat:@"%@%.2fV %.2fA", batVEst ? @"≈" : @"", batV, batA]
-        : @"—";
+    // 电压是按电量估的（两条读数都掉到保护板侧的低压），标个 ≈ 别让人当成实测。
+    // 归档模式下这组电压电流是那次会话结束前的最后一帧，不写「收尾时」会被
+    // 当成此刻的读数——页面顶上可是写着「未在充电」。
+    if (batV > 0) {
+        NSString *tail = [NSString stringWithFormat:@"%@%.2fV %.2fA", batVEst ? @"≈" : @"", batV, batA];
+        self.c2.sub.text = archived ? [NSString stringWithFormat:@"收尾时 %@", tail] : tail;
+    } else {
+        self.c2.sub.text = @"—";
+    }
 
     self.c3.value.text = (lossW > 0.05) ? BCChgWatts(lossW) : @"—";
     self.c3.unit.text = (lossW > 0.05) ? @"W" : @"";
@@ -728,9 +737,10 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     BOOL showEff = (hasIn && eff > 0);
     self.effTrack.hidden = !showEff;
     self.effLabel.hidden = !showEff;
-    // 叫「充入」不叫「效率」：分母是充电口功率，分子是进电池的功率，
-    // 两者之差主要是整机在用电，按效率理解会以为充电器白干了。
-    self.effLabel.text = showEff ? [NSString stringWithFormat:@"充入 %.0f%%", eff] : @"";
+    // 叫「进电池」不叫「效率」也不叫「充入」：
+    //   · 分母是充电口功率、分子是进电池的功率，差值主要是整机在用电，按「效率」理解会以为充电器白干；
+    //   · 「充入 70%」又容易被读成「电量充进去了 70 个点」，而记录里明明是 53%→92%（39 个点）。
+    self.effLabel.text = showEff ? [NSString stringWithFormat:@"进电池 %.0f%%", eff] : @"";
     self.effRatio = MAX(0.02, MIN(1.0, eff / 100.0));
     [self setNeedsLayout];
 }
@@ -906,8 +916,9 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 }
 
 - (void)applyRows:(NSArray<NSDictionary *> *)rows {
-    // 有明细可看时才露入口（历史记录没有原始名，就不显示）
-    _detail.hidden = (self.onTap == nil);
+    // 有明细可看时才露入口。历史记录模式也不露：那时候没有实时 HID 句柄，
+    // 点进去只能看到一颗电池温度，反而像是页面坏了。
+    _detail.hidden = (self.onTap == nil || !self.live);
 
     // 每秒刷新时行数一般不变，直接改文本，避免布局抖动
     if (rows.count > 0 && rows.count == self.rows.count) {
@@ -977,7 +988,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     NSString *base = onlyBattery ? @"电池温度" : @"温度";
     // 实时页标「实时」，免得和系统、其它插件里的历史平均 / 历史最高混在一起
     self.title.text = self.live ? [base stringByAppendingString:@" · 实时"] : base;
-    self.peak.text = (!onlyBattery && peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
+    self.peak.text = (!onlyBattery && peak > 0) ? [NSString stringWithFormat:@"峰值 %.1f°C", peak] : @"";
 }
 
 - (void)applyRecord:(NSDictionary *)rec {
@@ -1001,6 +1012,8 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic, strong) UILabel *icon;
 @property (nonatomic, strong) UILabel *name;
 @property (nonatomic, strong) UILabel *detail;
+- (void)applyAdapter:(NSDictionary *)adapter inV:(double)inV inA:(double)inA
+           archived:(BOOL)archived peakIn:(double)peakInW;
 @end
 
 @implementation BCChgAdapterCard
@@ -1040,11 +1053,32 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     return self;
 }
 
-- (void)applyAdapter:(NSDictionary *)adapter inV:(double)inV inA:(double)inA {
+// archived = YES 表示「某一次已完成记录用过的充电器」，不是此刻插着的。
+// 这种情况下不能写「5.0V / 3.00A 档」：那两个数来自 AdapterDetails 的基础档，
+// 在那次充电里也未必成立，而且没有实测输入轨可以纠正。只写能核实的部分：
+// 是否无线、那次记录里的峰值输入功率。
+- (void)applyAdapter:(NSDictionary *)adapter inV:(double)inV inA:(double)inA
+           archived:(BOOL)archived peakIn:(double)peakInW {
     NSMutableArray *bits = [NSMutableArray array];
     double mv = [adapter[@"mv"] doubleValue];
     double ma = [adapter[@"ma"] doubleValue];
     double watts = [adapter[@"watts"] doubleValue];
+    NSString *name = adapter[@"name"] ?: @"充电器";
+
+    if (archived) {
+        if ([adapter[@"wireless"] boolValue]) [bits addObject:@"无线"];
+        if (peakInW > 0) {
+            [bits addObject:[NSString stringWithFormat:@"峰值输入 %@ W", BCChgWatts(peakInW)]];
+        } else {
+            [bits addObject:@"未记录输入功率"];
+        }
+        self.name.text = [NSString stringWithFormat:@"本次使用 · %@", name];
+        self.name.textColor = BCChgLabel2();
+        self.detail.text = [bits componentsJoinedByString:@" · "];
+        self.alpha = 0.72;
+        return;
+    }
+
     // 档位电压以「实测输入轨」为准。iOS 15+ 的 AdapterDetails 在部分机型上
     // 一直报基础档 5V，而 VQ0u 已经是 9V 了——照 AdapterDetails 写会显示成
     // 5V/15W，和上方的实测 9V 自相矛盾。实测高于 5.5V 就说明协议已经升压。
@@ -1063,8 +1097,10 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     }
     if (watts > 0) [bits addObject:[NSString stringWithFormat:@"充电器最大 %.0fW", watts]];
     if ([adapter[@"wireless"] boolValue]) [bits addObject:@"无线"];
-    self.name.text = adapter[@"name"] ?: @"充电器";
+    self.name.text = name;
+    self.name.textColor = BCChgLabel();
     self.detail.text = bits.count ? [bits componentsJoinedByString:@" · "] : @"未读到协商信息";
+    self.alpha = 1.0;
 }
 @end
 
@@ -1445,7 +1481,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
              batV:[lastRails[@"batV"] doubleValue]
              batA:[lastRails[@"batA"] doubleValue]
              loss:loss eff:eff hasIn:(avgIn > 0)
-          batVEst:[lastRails[@"batVEst"] boolValue]];
+          batVEst:[lastRails[@"batVEst"] boolValue] archived:NO];
     [stack addArrangedSubview:power];
 
     // 温度
@@ -1453,13 +1489,16 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     [thermal applyRecord:rec];
     [stack addArrangedSubview:thermal];
 
-    // 充电器
+    // 充电器（这条记录用过的那只）
     NSDictionary *adapter = [rec[@"adapter"] isKindOfClass:[NSDictionary class]] ? rec[@"adapter"] : nil;
     if (adapter.count) {
         BCChgAdapterCard *ad = [[BCChgAdapterCard alloc] initWithFrame:CGRectZero];
+        // 整页都是那次记录，标题写「本次使用」，只写能核实的信息
         [ad applyAdapter:adapter
                      inV:[lastRails[@"inV"] doubleValue]
-                     inA:[lastRails[@"inA"] doubleValue]];
+                     inA:[lastRails[@"inA"] doubleValue]
+                archived:YES
+                  peakIn:[rec[@"peakInW"] doubleValue]];
         [stack addArrangedSubview:ad];
     }
 
@@ -1820,6 +1859,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     UIStackView *_stack;
     BCChgHeroCard *_hero;
     BCChgChartCard *_chartCard;
+    UILabel *_replayBar;      // 未充电时的「这是上一次记录」说明条
     BCChgPowerCard *_powerCard;
     BCChgThermalCard *_thermalCard;
     BCChgAdapterCard *_adapterCard;
@@ -1833,6 +1873,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     dispatch_queue_t _queue;
     BOOL _reading;
     NSTimeInterval _lastStoreRead;
+    NSTimeInterval _lastIdleRead;   // 未在充电时上一次读 IOKit 的时刻
 
     NSDictionary *_store;
     NSDictionary *_live;
@@ -1865,6 +1906,16 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         if (strongSelf) strongSelf->_chartMode = mode;
     };
     [_stack addArrangedSubview:_chartCard];
+
+    // 未在充电时，下面几张卡（曲线、平均功率、温度、充电器）都属于「上一次」。
+    // 之前只有圆环下面一行小字提到时间，卡片本身没有上下文，容易被当成此刻的读数，
+    // 于是出现「明明写着未在充电，下面却有 6.7W 输入、53.8°C、pd charger」的矛盾。
+    _replayBar = [[UILabel alloc] init];
+    _replayBar.font = [UIFont systemFontOfSize:12];
+    _replayBar.textColor = BCChgLabel2();
+    _replayBar.numberOfLines = 0;
+    _replayBar.hidden = YES;
+    [_stack addArrangedSubview:_replayBar];
 
     _powerCard = [[BCChgPowerCard alloc] initWithFrame:CGRectZero];
     [_stack addArrangedSubview:_powerCard];
@@ -1938,6 +1989,14 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
 - (void)tick {
     if (_reading) return;
+    // 没在充电时页面全是对上一次记录的回放，没有秒级数据要跟。
+    // 每秒去匹配一次 AppleSmartBattery 只是白耗电，改成 3 秒一次，
+    // 充电开始最多晚 3 秒切到实时态，看不出来。
+    if (!_live) {
+        NSTimeInterval nowTs = [NSDate date].timeIntervalSince1970;
+        if (nowTs - _lastIdleRead < 3.0) return;
+        _lastIdleRead = nowTs;
+    }
     _reading = YES;
     __weak typeof(self) ws = self;
     dispatch_async(_queue, ^{
@@ -2063,6 +2122,25 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         [_chartCard applyPoints:@[] duration:0 start:nil];
     }
 
+    // 回放条：未充电时明确告诉用户「下面这些都是上一次的」
+    if (!live && last) {
+        NSDate *s = [last[@"start"] isKindOfClass:[NSDate class]] ? last[@"start"] : nil;
+        double sp = [last[@"startPercent"] doubleValue];
+        double ep = [last[@"endPercent"] doubleValue];
+        double sec = [last[@"seconds"] doubleValue];
+        NSMutableArray *parts = [NSMutableArray array];
+        if (s) [parts addObject:[BCChgDayFmt() stringFromDate:s]];
+        if (sp > 0 || ep > 0) [parts addObject:[NSString stringWithFormat:@"%.0f%% → %.0f%%", sp, ep]];
+        if (sec > 0) [parts addObject:BCChgDurationShort(sec)];
+        NSString *tail = parts.count ? [parts componentsJoinedByString:@" · "] : @"";
+        _replayBar.text = tail.length
+            ? [NSString stringWithFormat:@"以下为最近一次充电（%@），不是此刻读数", tail]
+            : @"以下为最近一次充电的数据，不是此刻读数";
+        _replayBar.hidden = NO;
+    } else {
+        _replayBar.hidden = YES;
+    }
+
     // 功率
     if (live) {
         NSDictionary *rails = BCHIDPowerRails(_rtHid, _rtBat);
@@ -2078,7 +2156,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
                            loss:[rails[@"lossW"] doubleValue]
                             eff:[rails[@"eff"] doubleValue]
                           hasIn:[rails[@"hasIn"] boolValue]
-                        batVEst:[rails[@"batVEst"] boolValue]];
+                        batVEst:[rails[@"batVEst"] boolValue] archived:NO];
         }
     } else if (last) {
         double avgIn = [last[@"avgInW"] doubleValue];
@@ -2100,7 +2178,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
                            loss:[last[@"avgLossW"] doubleValue]
                             eff:[last[@"avgEff"] doubleValue]
                           hasIn:hasIn
-                        batVEst:[rails[@"batVEst"] boolValue]];
+                        batVEst:[rails[@"batVEst"] boolValue] archived:YES];
         }
     } else {
         _powerCard.hidden = YES;
@@ -2151,16 +2229,19 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         _thermalCard.hidden = NO;
     }
 
-    // 充电器
+    // 充电器：只在「正在充电」时显示。未充电时页面顶端已经写着「未在充电」，
+    // 下面再挂一张上次的充电器卡，很容易被读成「现在还插着、还在供电」——
+    // 这就是「没充电也显示充电功率」的来源。上次用的充电器放在记录详情页里看。
     NSDictionary *adapter = [live[@"adapter"] isKindOfClass:[NSDictionary class]] ? live[@"adapter"] : nil;
-    if (!adapter.count && [last[@"adapter"] isKindOfClass:[NSDictionary class]]) adapter = last[@"adapter"];
-    if (adapter.count) {
+    if (live && adapter.count) {
         // 档位以上方实测的输入轨为准，AdapterDetails 里的 5V 基础档不可信
-        NSDictionary *rail = live ? BCHIDPowerRails(_rtHid, _rtBat) : nil;
+        NSDictionary *rail = BCHIDPowerRails(_rtHid, _rtBat);
         _adapterCard.hidden = NO;
         [_adapterCard applyAdapter:adapter
                                inV:[rail[@"inV"] doubleValue]
-                               inA:[rail[@"inA"] doubleValue]];
+                               inA:[rail[@"inA"] doubleValue]
+                          archived:NO
+                            peakIn:0];
     } else {
         _adapterCard.hidden = YES;
     }

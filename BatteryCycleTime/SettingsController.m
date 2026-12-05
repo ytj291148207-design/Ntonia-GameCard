@@ -123,29 +123,52 @@ static double BCCapacityFromState(NSDictionary *d) {
     return cap >= 100 ? cap : 0;
 }
 
+// 本轮放电量的来源。诊断行要按来源写括号，不能再出现「数字 2mAh、
+// 括号里写掉电 7% × 4393mAh」这种自相矛盾的句子。
+typedef NS_ENUM(NSInteger, BCDischargeSource) {
+    BCDischargeNone = 0,
+    BCDischargePercent,     // 电量差 × 容量
+    BCDischargeGauge,       // 库仑计残量差（只用于还没掉到 1% 的那一段）
+};
+
 // 本轮放电量（mAh）：
-//   ① 库仑计差值 = 拔线时的残量 − 当前残量。库仑计给的是 mAh，拔线几分钟就有数字，
-//      不用等电量掉到下一个整 1%；
-//   ② 读不到库仑计时退回「电量差 × 容量」，这是上一版唯一的口径。
-// 主页面、进程页、诊断行都用这一个式子，避免三处数字互相打架。
-static double BCTotalDischargeMah(NSDictionary *d) {
+//   ① 已经掉了 1% 以上：一律用「电量差 × 容量」。百分比只在整数位跳，但它是
+//      系统里唯一不会回跳的累计量；库仑计残量在温度变化、校准时会上下漂几十
+//      mAh，拿它做差值就会出现「312 → 298 → 320」这种来回跳。
+//   ② 还没掉满 1%（刚拔线那几十分钟）：用库仑计差值补这一段，取整到 5mAh，
+//      否则每 5 秒 ±2mAh 的噪声也会让数字抖。
+// 主页面、进程页、诊断行都走这一个式子，避免三处数字互相打架。
+static double BCDischargeMah(NSDictionary *d, BCDischargeSource *source) {
+    if (source) *source = BCDischargeNone;
+
     double cap = BCCapacityFromState(d);
+    double startPct = [d[@"cycleStartPercent"] doubleValue];
+    double curPct = [d[@"lastBatteryPercent"] doubleValue];
     double startMah = [d[@"cycleStartMah"] doubleValue];
     double lastMah = [d[@"lastRemainingMah"] doubleValue];
+
+    // 已经掉了至少 1%：只走百分比口径。容量读不到就返回 0，绝不拿库仑计去
+    // 覆盖一整段掉电——那样一旦残量跳变，又会回到几千 mAh 的老问题。
+    if (startPct > 0 && startPct <= 100 && curPct >= 0 && curPct <= 100 && startPct > curPct) {
+        if (cap < 100) return 0;
+        if (source) *source = BCDischargePercent;
+        return MIN(cap, (startPct - curPct) / 100.0 * cap);
+    }
+
+    // 百分比还没跳：只接受「不到 1% 对应容量」这一小段。更大说明起点是脏的
+    // （3.5 早期会在 SpringBoard 重启后补记起点，差值只剩个位数）。
     if (startMah > 100 && lastMah > 100 && startMah > lastMah) {
         double diff = startMah - lastMah;
-        // 一轮最多放掉一块多一点电池，超过说明库仑计跳变，交给百分比口径
-        if (cap < 100 || diff < cap * 1.25) return diff;
-    }
-    double start = [d[@"cycleStartPercent"] doubleValue];
-    double current = [d[@"lastBatteryPercent"] doubleValue];
-    // 起点或当前值越界（老版本留下的脏数据）就整条作废，别拿它乘容量
-    if (start <= 0 || start > 100 || current < 0 || current > 100) return 0;
-    if (cap > 0 && start > current) {
-        // 一轮最多放掉一整块电池，超过就是数据不对
-        return MIN(cap, (start - current) / 100.0 * cap);
+        if (diff > 0 && (cap < 100 || diff < cap * 0.02)) {
+            if (source) *source = BCDischargeGauge;
+            return MAX(1.0, round(diff / 5.0) * 5.0);
+        }
     }
     return 0;
+}
+
+static double BCTotalDischargeMah(NSDictionary *d) {
+    return BCDischargeMah(d, NULL);
 }
 
 // 分组表格的圆角是系统画在 backgroundView 上的：直接改 cell.backgroundColor
@@ -1270,7 +1293,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"③ 一旦接上充电器，本轮立即冻结并记录结束时间，数值保留；下次拔线从 0 开始新的一轮。",
             @"④ 屏幕状态每 5 秒实测一次，本页每秒刷新，并把最近几秒补上，所以秒数连续跳动。",
             @"⑤ 应用时长按进程存活累计，每秒刷新；只要进程还在跑就算，不看前台后台 —— 锁屏听歌、后台下载、分屏双开都照常累计。这段时长独立于亮屏与息屏，不从屏幕时间里扣。",
-            @"⑥ 本轮放电量优先取库仑计残量差（拔线时的剩余 mAh − 现在），精度 1mAh，刚拔线也能算；读不到库仑计才退回「电量差 × 电池容量」。",
+            @"⑥ 本轮放电量 = 拔线时的电量 − 当前电量，再乘电池容量；掉电不到 1% 的那一段用库仑计残量差补足。库仑计残量会随温度校准上下漂，所以只用来补这一小段，不用它当主口径 —— 否则数字会来回跳。",
             @"⑦ 注销、重启不会重置本轮，只有接上充电器才会结束本轮。插件停机超过 2 分钟的空档不补记，避免把停机时间算进结果。"
         ]},
         @{@"h": @"充电记录", @"b": @[
@@ -2954,19 +2977,24 @@ static const NSInteger BCTagDot   = 9104;
         }
     }
 
-    // 与列表、总耗电用同一套口径，避免诊断数字和界面数字打架。
-    double cycleMah = [self totalDischargeMah:d];
+    // 与列表、总耗电用同一套口径。括号里的说明必须和数字同源：数值走百分比
+    // 就写「掉电 x% × 容量」，走库仑计就写起止残量，不能混着写。
+    BCDischargeSource src = BCDischargeNone;
+    double cycleMah = BCDischargeMah(d, &src);
+    double startMahHere = [d[@"cycleStartMah"] doubleValue];
+    double lastMahHere = [d[@"lastRemainingMah"] doubleValue];
+    double startPctHere = [d[@"cycleStartPercent"] doubleValue];
     NSString *mahText = [d[@"active"] boolValue] ? @"还没掉电" : @"暂无记录";
-    if (cycleMah > 0 && cap > 100 && pct >= 0) {
-        double startPctHere = [d[@"cycleStartPercent"] doubleValue];
-        if (startPctHere > pct) {
+    if (cycleMah > 0) {
+        if (src == BCDischargeGauge) {
+            mahText = [NSString stringWithFormat:@"%.0fmAh（库仑计 %.0f → %.0fmAh）",
+                       cycleMah, startMahHere, lastMahHere];
+        } else if (src == BCDischargePercent) {
             mahText = [NSString stringWithFormat:@"%.0fmAh（掉电 %.0f%% × %.0fmAh）",
                        cycleMah, startPctHere - pct, cap];
         } else {
             mahText = [NSString stringWithFormat:@"%.0fmAh", cycleMah];
         }
-    } else if (cycleMah > 0) {
-        mahText = [NSString stringWithFormat:@"%.0fmAh", cycleMah];
     }
 
     // 上次拔线时的电量。老数据里可能没有这个键，显示 — 而不是 0%。
