@@ -1164,6 +1164,13 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
         if (base && elapsed > baseT + 20 && mah - baseM > 0.5) {
             double need = (100.0 - p) / 100.0 * cap;
             double est = need / ((mah - baseM) / (elapsed - baseT));
+            // 再用当前充电电流算一遍。库仑计报的剩余容量会跳变（一跳几十 mAh），
+            // 按增量算出来的时间会被带得特别短；温控压电流时（只剩几十 mA）
+            // 真实时间可能几十小时。取两者里大的那个，宁可保守也不报个假快。
+            if (hasCurrent && amp > 10) {
+                double byAmp = need / amp * 3600.0;   // mAh ÷ mA = 小时
+                if (byAmp > est) est = byAmp;
+            }
             live[@"estFull"] = @(MAX(0, MIN(est, 24 * 3600.0)));
         }
     }

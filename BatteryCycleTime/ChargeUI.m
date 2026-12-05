@@ -706,24 +706,31 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 
 - (void)applyIn:(double)inW inV:(double)inV inA:(double)inA
             bat:(double)batW batV:(double)batV batA:(double)batA
-           loss:(double)lossW eff:(double)eff hasIn:(BOOL)hasIn {
+           loss:(double)lossW eff:(double)eff hasIn:(BOOL)hasIn
+        batVEst:(BOOL)batVEst {
     self.c1.value.text = hasIn ? BCChgWatts(inW) : @"—";
     self.c1.unit.text = hasIn ? @"W" : @"";
     self.c1.sub.text = (inV > 0) ? [NSString stringWithFormat:@"%.2fV %.2fA", inV, inA] : @"—";
 
     self.c2.value.text = BCChgWatts(batW);
     self.c2.unit.text = @"W";
-    self.c2.sub.text = (batV > 0) ? [NSString stringWithFormat:@"%.2fV %.2fA", batV, batA] : @"—";
+    // 电压是按电量估的（两条读数都掉到保护板侧的低压），标个 ≈ 别让人当成实测
+    self.c2.sub.text = (batV > 0)
+        ? [NSString stringWithFormat:@"%@%.2fV %.2fA", batVEst ? @"≈" : @"", batV, batA]
+        : @"—";
 
     self.c3.value.text = (lossW > 0.05) ? BCChgWatts(lossW) : @"—";
     self.c3.unit.text = (lossW > 0.05) ? @"W" : @"";
-    self.c3.sub.text = (eff > 0) ? [NSString stringWithFormat:@"效率 %.0f%%", eff] : @"—";
+    // 这个差值不只是转换损耗，还包括亮屏时整机直接从充电器取走的那部分
+    self.c3.sub.text = (lossW > 0.05) ? @"含整机取电" : @"—";
 
     self.c1.hidden = !hasIn;
     BOOL showEff = (hasIn && eff > 0);
     self.effTrack.hidden = !showEff;
     self.effLabel.hidden = !showEff;
-    self.effLabel.text = showEff ? [NSString stringWithFormat:@"效率 %.0f%%", eff] : @"";
+    // 叫「充入」不叫「效率」：分母是充电口功率，分子是进电池的功率，
+    // 两者之差主要是整机在用电，按效率理解会以为充电器白干了。
+    self.effLabel.text = showEff ? [NSString stringWithFormat:@"充入 %.0f%%", eff] : @"";
     self.effRatio = MAX(0.02, MIN(1.0, eff / 100.0));
     [self setNeedsLayout];
 }
@@ -962,10 +969,12 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 }
 
 - (void)updateHeaderForRows:(NSArray<NSDictionary *> *)rows peak:(double)peak {
-    // 只有电池一行时标题写「电池温度」；有多个区域就是「机身温度」+ 最高值。
+    // 只有电池一行时标题写「电池温度」；有多行就统称「温度」。
+    // 不写「机身温度」——最高那一行往往是 SoC 或没名字的传感器，
+    // 叫机身温度会让人以为整机都这么烫。
     // 记录页只拿得到电池数据，会自动落到单行分支。
     BOOL onlyBattery = (rows.count == 1 && [rows.firstObject[@"name"] isEqualToString:@"电池"]);
-    NSString *base = onlyBattery ? @"电池温度" : @"机身温度";
+    NSString *base = onlyBattery ? @"电池温度" : @"温度";
     // 实时页标「实时」，免得和系统、其它插件里的历史平均 / 历史最高混在一起
     self.title.text = self.live ? [base stringByAppendingString:@" · 实时"] : base;
     self.peak.text = (!onlyBattery && peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
@@ -1031,17 +1040,26 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     return self;
 }
 
-- (void)applyAdapter:(NSDictionary *)adapter realIn:(BOOL)hasIn {
+- (void)applyAdapter:(NSDictionary *)adapter inV:(double)inV inA:(double)inA {
     NSMutableArray *bits = [NSMutableArray array];
     double mv = [adapter[@"mv"] doubleValue];
     double ma = [adapter[@"ma"] doubleValue];
     double watts = [adapter[@"watts"] doubleValue];
+    // 档位电压以「实测输入轨」为准。iOS 15+ 的 AdapterDetails 在部分机型上
+    // 一直报基础档 5V，而 VQ0u 已经是 9V 了——照 AdapterDetails 写会显示成
+    // 5V/15W，和上方的实测 9V 自相矛盾。实测高于 5.5V 就说明协议已经升压。
+    if (inV > 5.5 && inV * 1000.0 > mv) mv = inV * 1000.0;
     // 「档位」和「最大」都是充电器能给的上限，不是此刻实际给了多少；
     // 实测功率在上面那张卡的「输入」里，两个数不一样是正常的（控温会压电流）。
     if (mv > 0) {
         NSString *volt = [NSString stringWithFormat:@"%.1fV", mv / 1000.0];
         if (ma > 0) [bits addObject:[NSString stringWithFormat:@"%@ / %.2fA 档", volt, ma / 1000.0]];
         else [bits addObject:[NSString stringWithFormat:@"%@ 档", volt]];
+    }
+    // 上限 = 档位电压 × 该档电流，别用 AdapterDetails 里按 5V 算出来的 15W
+    if (mv > 0 && ma > 0) {
+        double va = mv * ma / 1000000.0;
+        if (va > watts) watts = va;
     }
     if (watts > 0) [bits addObject:[NSString stringWithFormat:@"充电器最大 %.0fW", watts]];
     if ([adapter[@"wireless"] boolValue]) [bits addObject:@"无线"];
@@ -1426,7 +1444,8 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
               bat:avgBat
              batV:[lastRails[@"batV"] doubleValue]
              batA:[lastRails[@"batA"] doubleValue]
-             loss:loss eff:eff hasIn:(avgIn > 0)];
+             loss:loss eff:eff hasIn:(avgIn > 0)
+          batVEst:[lastRails[@"batVEst"] boolValue]];
     [stack addArrangedSubview:power];
 
     // 温度
@@ -1438,7 +1457,9 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     NSDictionary *adapter = [rec[@"adapter"] isKindOfClass:[NSDictionary class]] ? rec[@"adapter"] : nil;
     if (adapter.count) {
         BCChgAdapterCard *ad = [[BCChgAdapterCard alloc] initWithFrame:CGRectZero];
-        [ad applyAdapter:adapter realIn:YES];
+        [ad applyAdapter:adapter
+                     inV:[lastRails[@"inV"] doubleValue]
+                     inA:[lastRails[@"inA"] doubleValue]];
         [stack addArrangedSubview:ad];
     }
 
@@ -2014,6 +2035,8 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         NSString *detail = (est > 0)
             ? [NSString stringWithFormat:@"预计 %@ 后充满", BCChgCountdown(est)]
             : @"正在估算充满时间…";
+        // 12 小时以上基本是温控把电流压到几十 mA 了，写具体时分反而像算错
+        if (est > 12 * 3600) detail = @"充电极慢 · 电池或充电 IC 温度偏高";
         if ([live[@"fullAt"] isKindOfClass:[NSDate class]]) {
             status = @"已充满";
             detail = @"涓流阶段不再计时";
@@ -2054,7 +2077,8 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
                            batA:[rails[@"batA"] doubleValue]
                            loss:[rails[@"lossW"] doubleValue]
                             eff:[rails[@"eff"] doubleValue]
-                          hasIn:[rails[@"hasIn"] boolValue]];
+                          hasIn:[rails[@"hasIn"] boolValue]
+                        batVEst:[rails[@"batVEst"] boolValue]];
         }
     } else if (last) {
         double avgIn = [last[@"avgInW"] doubleValue];
@@ -2075,7 +2099,8 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
                            batA:[rails[@"batA"] doubleValue]
                            loss:[last[@"avgLossW"] doubleValue]
                             eff:[last[@"avgEff"] doubleValue]
-                          hasIn:hasIn];
+                          hasIn:hasIn
+                        batVEst:[rails[@"batVEst"] boolValue]];
         }
     } else {
         _powerCard.hidden = YES;
@@ -2130,8 +2155,12 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     NSDictionary *adapter = [live[@"adapter"] isKindOfClass:[NSDictionary class]] ? live[@"adapter"] : nil;
     if (!adapter.count && [last[@"adapter"] isKindOfClass:[NSDictionary class]]) adapter = last[@"adapter"];
     if (adapter.count) {
+        // 档位以上方实测的输入轨为准，AdapterDetails 里的 5V 基础档不可信
+        NSDictionary *rail = live ? BCHIDPowerRails(_rtHid, _rtBat) : nil;
         _adapterCard.hidden = NO;
-        [_adapterCard applyAdapter:adapter realIn:YES];
+        [_adapterCard applyAdapter:adapter
+                               inV:[rail[@"inV"] doubleValue]
+                               inA:[rail[@"inA"] doubleValue]];
     } else {
         _adapterCard.hidden = YES;
     }

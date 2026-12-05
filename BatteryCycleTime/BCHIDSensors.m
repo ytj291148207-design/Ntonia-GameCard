@@ -227,6 +227,21 @@ double BCHIDPowerValue(NSDictionary *power, NSArray<NSString *> *nameFragments) 
     return -1;
 }
 
+// 单芯锂电的静息电压曲线（每 10% 一个点）。只在两条读数路径都给出不可信的
+// 低压时用来兜底：充电被温控暂停时，ChargingVoltage 会消失，IOKit 的 Voltage
+// 和 HID 的 VQ0l 都退回保护板输出侧的 3.3V 左右，乘电流会把电池功率算少 15%。
+static double BCOCVFromPercent(double pct) {
+    static const double v[] = {3.30, 3.55, 3.65, 3.72, 3.78, 3.82,
+                               3.87, 3.92, 3.98, 4.06, 4.18};
+    if (pct <= 0) return v[0];
+    if (pct >= 100) return v[10];
+    double pos = pct / 10.0;
+    int i = (int)pos;
+    if (i > 9) i = 9;
+    double f = pos - i;
+    return v[i] * (1.0 - f) + v[i + 1] * f;
+}
+
 // 充电器输入 → 电芯的功率轨道。
 // USB-C 用 VQ0u/IQ0u，MagSafe 用 VQ1u/IQ1u；电芯侧优先 IOKit 的电压电流，
 // HID（VP0u/VQ0l + IQ0B）只做兜底——bat 传 nil 时就只剩 HID 这一路。
@@ -272,6 +287,18 @@ NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
             hasBat = YES;
         }
     }
+    // 两条路都是「保护板输出侧」的低压时（温控暂停充电最常见：ChargingVoltage
+    // 消失，IOKit 的 Voltage 和 HID 的 VQ0l 一起掉到 3.3V），按电量估一个电芯电压。
+    // 电量 30% 以上的电芯不可能只有 3.3V，这个值虽然带 ±2% 误差，也比直接少算 15% 强。
+    BOOL batVEst = NO;
+    double pctForV = [bat isKindOfClass:[NSDictionary class]] ? [bat[@"percent"] doubleValue] : -1;
+    if (hasBat && pctForV > 30 && batV < 3.40) {
+        double est = BCOCVFromPercent(pctForV);
+        if (est > 3.45) {
+            batV = est;
+            batVEst = YES;
+        }
+    }
     if (!hasIn && ![power isKindOfClass:[NSDictionary class]]) return nil;
     if (!hasIn && !hasBat) return nil;
 
@@ -290,6 +317,7 @@ NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
     m[@"hasIn"] = @(hasIn);
     m[@"hasBat"] = @(hasBat);
     m[@"wireless"] = @(wireless);
+    m[@"batVEst"] = @(batVEst);
     if (hasIn) { m[@"inV"] = @(inV); m[@"inA"] = @(inA); }
     if (hasBat) { m[@"batV"] = @(batV); m[@"batA"] = @(batA); }
     return m;
