@@ -886,6 +886,11 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     double appDisplayEnergy = 0;   // 其中已经被系统归到具体 App 的部分
     double homeDisplayEnergy = 0;  // 归到 SpringBoard / backboardd 的部分（桌面、锁屏）
     NSMutableDictionary<NSString *, NSNumber *> *sums = [NSMutableDictionary dictionary];
+    // App -> 系统直接记在它名下的屏幕电。iOS 17/18 上 PowerLog 会把前台 App
+    // 的屏幕电按 RootNodeID=Display 直接写进这个 App 的能量行里（同一行，
+    // 不是独立节点），所以它已经含在 sums 里、不需要再摊；但界面上得说得出
+    // 「这行含屏」，否则用户只会看到未归类一大坨，以为屏幕电没分下去。
+    NSMutableDictionary<NSString *, NSNumber *> *displayByApp = [NSMutableDictionary dictionary];
     // 原始节点名 -> mAh。守护进程在 PowerLog 里也可能有独立节点（Daemon:xxx /
     // com.apple.xxx），进程页拿它去对名字，对得上就用实测值，对不上退回 CPU 占比。
     NSMutableDictionary<NSString *, NSNumber *> *nodes = [NSMutableDictionary dictionary];
@@ -902,6 +907,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     for (NSNumber *ws in windows) {
         [sums removeAllObjects];
         [nodes removeAllObjects];
+        [displayByApp removeAllObjects];
         total = 0; rows = 0; displayEnergy = 0; appDisplayEnergy = 0; homeDisplayEnergy = 0;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
@@ -931,6 +937,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
                     displayEnergy += energy;
                     if (bid.length) {
                         appDisplayEnergy += energy;
+                        displayByApp[bid] = @([displayByApp[bid] doubleValue] + energy);
                     } else if (nodeName.length) {
                         NSString *lower = nodeName.lowercaseString;
                         if ([lower containsString:@"springboard"] || [lower containsString:@"backboard"]) {
@@ -956,6 +963,13 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 
     result[@"display"] = @(displayEnergy / 1000.0);
     result[@"appDisplay"] = @(appDisplayEnergy / 1000.0);
+    {
+        NSMutableDictionary *perApp = [NSMutableDictionary dictionary];
+        for (NSString *bid in displayByApp) {
+            perApp[bid] = @([displayByApp[bid] doubleValue] / 1000.0);
+        }
+        result[@"displayByApp"] = perApp;
+    }
     result[@"homeDisplay"] = @(homeDisplayEnergy / 1000.0);
     // 认出了屏幕节点、但当前时间窗里一条屏幕记录都没有：如实写进诊断，
     // 别让界面只显示「未接入」而看不出是「认出来了但没数据」。
@@ -1573,7 +1587,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
             @"这一组用于反馈问题。CPU 采集显示 rusage4 / taskinfo，说明应用 CPU 可读；后面的三个数字依次是成功 / 失败 / 受限次数，这份数据只用于耗电兜底折算。",
             @"电池容量 / 剩余：容量由设置包从 IOKit 读取，百分比是本轮最后一次采样值。",
             @"PowerLog：显示「已连接」说明读到了苹果自带的耗电数据库，应用耗电百分比就是从这里来的；后面的数字是读到的能量记录条数。",
-            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源，并按你前台亮屏使用各应用的时间，把还没归属的那部分摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
+            @"屏幕分摊：系统对屏幕能耗有两种记法，插件两种都试——① 按硬件维度拆（RootNodeID），② 屏幕作为独立的 Display 节点。认出哪一种都会在诊断里写出来源和金额：屏幕共多少、系统已直接记到各 App 名下多少、桌面锁屏多少、还剩多少待摊。系统已经记到 App 名下的那部分不重复摊，行尾照样标「含屏」；剩下没归属的，按你前台亮屏使用各应用的时间摊回去。显示「未接入」时会带上原因，这时屏幕电继续留在「未归类」，不会乱摊。",
             @"本轮放电：拔线时电量减当前电量，再乘电池容量，就是本轮实际用掉的 mAh。",
             @"本轮第 N 次启动：注销或重启 SpringBoard 后计数加一；「本轮开始」不变，就说明数据没有被重新计算。"
         ]}
@@ -1964,6 +1978,9 @@ static NSString *BCClock(double value) {
 @property(nonatomic) BOOL powerDisplayKnown;
 @property(nonatomic) BOOL powerLoading;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appMahMap;
+// App -> 系统已经直接记在它名下的屏幕电（中间值，×logScale 才是 mAh）。
+// 这部分不走二次分摊，但要在行尾标「含屏」——否则页面上看着像屏幕电没分给 App。
+@property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appDisplayMap;
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *nodeMahMap;
 // PowerLog 按 App 记的前台亮屏秒数，屏幕分摊在 SpringBoard 采不到时用它兜底。
 @property(nonatomic,strong) NSDictionary<NSString *, NSNumber *> *appScreenOnMap;
@@ -2055,11 +2072,20 @@ static NSInteger gProcSortMode = 1;
             mah = cpu / cpuTotal * totalMah;
         }
         NSString *name = [appNames[bid] isKindOfClass:NSString.class] ? appNames[bid] : bid;
+        // 系统可能已经把这块屏幕电直接写进这个 App 的能量行（RootNodeID 维度），
+        // 那它已经在 mah 里了，只是要记下来给行尾标「含屏」用。
+        double sysScreen = 0;
+        if (mah >= 0) {
+            NSNumber *sd = self.appDisplayMap[bid];
+            if ([sd isKindOfClass:NSNumber.class]) sysScreen = sd.doubleValue * logScale;
+            sysScreen = MIN(sysScreen, mah);
+        }
         [list addObject:@{@"key": [@"app:" stringByAppendingString:bid],
                           @"name": name,
                           @"run": @(run),
                           @"cpu": @(cpuOK ? cpu : -1),
                           @"mah": @(mah),
+                          @"screen": @(sysScreen),
                           @"measured": @(measured),
                           @"app": @YES}];
     }
@@ -2151,7 +2177,7 @@ static NSInteger gProcSortMode = 1;
                     NSMutableDictionary *m = [row mutableCopy];
                     double share = rest * w / weightSum;
                     m[@"mah"] = @([row[@"mah"] doubleValue] + share);
-                    m[@"screen"] = @(share);
+                    m[@"screen"] = @([row[@"screen"] doubleValue] + share);
                     [adjusted addObject:m];
                 } else {
                     [adjusted addObject:row];
@@ -2254,7 +2280,7 @@ static NSInteger gProcSortMode = 1;
     NSMutableArray *items = [NSMutableArray array];
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"进程排行"];
     [group setProperty:@"「耗电」优先用系统记录（标「实测」）；读不到进程能耗的，按 CPU 时间占比估算（标「估算」），用来看谁最费 CPU，不是精确电量。\n"
-                      @"「实测·含屏」= 这行电里已经把你亮屏使用它的那段时间的屏幕耗电摊进来了（按使用时长占比）。\n"
+                      @"「实测·含屏」= 这行电里含屏幕耗电：系统直接记在它名下的，或按你亮屏使用它的时长摊进来的。\n"
                       @"顶部的「合计」= 各进程 + 未归类，正好等于本轮放电量；息屏待机的电也在「未归类」里。\n"
                       @"以 root 运行的系统守护进程，SpringBoard 读不到 CPU，只能显示运行时长，耗电列是「—」。"
                 forKey:@"footerText"];
@@ -2400,6 +2426,8 @@ static NSInteger gProcSortMode = 1;
             if (!strongSelf) return;
             strongSelf.powerLoading = NO;
             strongSelf.appMahMap = [info[@"mah"] isKindOfClass:NSDictionary.class] ? info[@"mah"] : @{};
+            strongSelf.appDisplayMap = [info[@"displayByApp"] isKindOfClass:NSDictionary.class]
+                ? info[@"displayByApp"] : @{};
             strongSelf.nodeMahMap = [info[@"nodes"] isKindOfClass:NSDictionary.class] ? info[@"nodes"] : @{};
             strongSelf.powerLogTotal = [info[@"totalMah"] doubleValue];
             strongSelf.powerDisplayMah = [info[@"display"] doubleValue];
@@ -3330,9 +3358,25 @@ static const NSInteger BCTagDot   = 9104;
         if ([self.powerInfo[@"displayKnown"] boolValue]) {
             NSString *src = [self.powerInfo[@"displaySource"] isKindOfClass:NSString.class]
                 ? self.powerInfo[@"displaySource"] : @"";
-            screenText = src.length
-                ? [NSString stringWithFormat:@"已接入 · %@ · 按前台亮屏时长摊给 App", src]
-                : @"已接入 · 按前台亮屏时长摊给 App";
+            // 把账摊开写：屏幕总共多少、系统已经记到 App 名下多少、桌面锁屏多少、
+            // 还剩多少要按亮屏时长二次摊。用户看到「未归类」很大时，能一眼判断
+            // 屏幕电到底去哪了，而不是以为没分摊。
+            double dm = [self.powerInfo[@"display"] doubleValue];
+            double adm = [self.powerInfo[@"appDisplay"] doubleValue];
+            double hdm = [self.powerInfo[@"homeDisplay"] doubleValue];
+            double restm = MAX(0.0, dm - adm - hdm);
+            NSString *account;
+            if (restm < 1.0 && adm > 0.5) {
+                account = [NSString stringWithFormat:
+                           @"屏幕 %.0f mAh 已全部由系统记到各 App 名下", dm];
+            } else {
+                account = [NSString stringWithFormat:
+                           @"屏幕 %.0f mAh：系统记给 App %.0f · 桌面锁屏 %.0f · 待摊 %.0f",
+                           dm, adm, hdm, restm];
+            }
+            NSString *head = src.length ? [NSString stringWithFormat:@"已接入 · %@", src]
+                                        : @"已接入";
+            screenText = [NSString stringWithFormat:@"%@ · %@", head, account];
         } else {
             screenText = gPLDisplayReason.length
                 ? [NSString stringWithFormat:@"未接入 · %@", gPLDisplayReason]
@@ -3455,6 +3499,8 @@ static const NSInteger BCTagDot   = 9104;
         BCProcessController *vc = [[BCProcessController alloc] init];
         // 主页面刚读过的 PowerLog 结果直接带过去，进程页不用再查一次库。
         vc.appMahMap = self.powerMahMap ?: @{};
+        vc.appDisplayMap = [self.powerInfo[@"displayByApp"] isKindOfClass:NSDictionary.class]
+                           ? self.powerInfo[@"displayByApp"] : @{};
         vc.nodeMahMap = [self.powerInfo[@"nodes"] isKindOfClass:NSDictionary.class]
                         ? self.powerInfo[@"nodes"] : @{};
         vc.powerLogTotal = self.powerLogTotalMah;
