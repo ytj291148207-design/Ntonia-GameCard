@@ -25,12 +25,14 @@ static BOOL BCDark(UITraitCollection *tc) {
 
 #pragma mark - 颜色
 
-// 浅色：白玻璃 .72；深色：深蓝玻璃 .42。深色下刻意留一点透明，
-// 让底下的紫青渐变透上来，不然卡片会变成一块死黑。
-UIColor *BCThemeGlass(void)     { return BCDyn(255,255,255,.72,  20,24,48,.42); }
-UIColor *BCThemeGlassDeep(void) { return BCDyn(15,23,42,.055,    255,255,255,.10); }
-UIColor *BCThemeBorder(void)    { return BCDyn(255,255,255,.95,  255,255,255,.20); }
-UIColor *BCThemeShadow(void)    { return BCDyn(78,58,150,.10,    8,10,30,.42); }
+// 3.12 起改成苹果「设置」的实色分组风：
+// 浅色白卡、深色 #1C1C1E，压在 systemGroupedBackground 上。
+// 不再用半透明玻璃——那层透明会把背景渐变透上来，和系统设置放一起就不像了。
+UIColor *BCThemeGlass(void)     { return [UIColor secondarySystemGroupedBackgroundColor]; }
+UIColor *BCThemeGlassDeep(void) { return [UIColor tertiarySystemFillColor]; }
+// 苹果分组卡没有描边，靠底色和背景的明度差分层
+UIColor *BCThemeBorder(void)    { return [UIColor clearColor]; }
+UIColor *BCThemeShadow(void)    { return [UIColor clearColor]; }
 
 UIColor *BCThemeLabel(void)  { return BCDyn(15,23,42,1,     255,255,255,1); }
 UIColor *BCThemeLabel2(void) { return BCDyn(71,85,105,.82,  255,255,255,.62); }
@@ -45,7 +47,7 @@ UIColor *BCThemeGreen(void)  { return BCDyn(16,185,129,1,    59,217,138,1); }
 UIColor *BCThemeYellow(void) { return BCDyn(234,179,8,1,     255,209,102,1); }
 UIColor *BCThemeOrange(void) { return BCDyn(249,115,22,1,    255,176,124,1); }
 
-UIColor *BCThemePage(void)   { return BCDyn(248,246,255,1,   8,16,30,1); }
+UIColor *BCThemePage(void)   { return [UIColor systemGroupedBackgroundColor]; }
 
 #pragma mark - 渐变背景
 
@@ -146,9 +148,13 @@ UIColor *BCThemePage(void)   { return BCDyn(248,246,255,1,   8,16,30,1); }
 // 已经铺过就不要再叠一层。
 #define BC_BACKDROP_TAG 0xBC7E
 
+// 苹果「设置」的底色是 systemGroupedBackground（浅灰 / 纯黑），
+// 不需要渐变。返回一个普通视图，动态色会自动跟随深浅切换。
 UIView *BCThemeBackdrop(void) {
-    BCThemeBackdropView *v = [[BCThemeBackdropView alloc] initWithFrame:CGRectZero];
+    UIView *v = [[UIView alloc] initWithFrame:CGRectZero];
     v.tag = BC_BACKDROP_TAG;
+    v.userInteractionEnabled = NO;
+    v.backgroundColor = [UIColor systemGroupedBackgroundColor];
     v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     return v;
 }

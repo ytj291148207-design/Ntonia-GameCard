@@ -1035,26 +1035,26 @@ static NSString *BCPluginVersion(void) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 20;
+    self.layer.cornerRadius = 12;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = BCThemeBorder().CGColor;
 
     _icon = [UIImageView new];
-    _icon.layer.cornerRadius = 14;
+    _icon.layer.cornerRadius = 15;
     _icon.layer.cornerCurve = kCACornerCurveContinuous;
     _icon.clipsToBounds = YES;
     _icon.contentMode = UIViewContentModeScaleAspectFill;
     [self addSubview:_icon];
 
     _name = [UILabel new];
-    _name.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    _name.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
     _name.textAlignment = NSTextAlignmentCenter;
     _name.text = @"电池周期";
     [self addSubview:_name];
 
     _meta = [UILabel new];
-    _meta.font = [UIFont systemFontOfSize:12];
+    _meta.font = [UIFont systemFontOfSize:13];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
     _meta.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", BCPluginVersion()];
@@ -1066,9 +1066,9 @@ static NSString *BCPluginVersion(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
-    self.icon.frame = CGRectMake((w - 60.0) / 2.0, 16, 60, 60);
-    self.name.frame = CGRectMake(16, 88, w - 32, 22);
-    self.meta.frame = CGRectMake(16, 114, w - 32, 16);
+    self.icon.frame = CGRectMake((w - 64.0) / 2.0, 16, 64, 64);
+    self.name.frame = CGRectMake(16, 92, w - 32, 24);
+    self.meta.frame = CGRectMake(16, 120, w - 32, 17);
 }
 
 @end
@@ -1098,7 +1098,7 @@ static NSString *BCPluginVersion(void) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 20;
+    self.layer.cornerRadius = 12;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = BCThemeBorder().CGColor;
@@ -1236,7 +1236,7 @@ static NSString *BCPluginVersion(void) {
 // 三行（亮屏 / 息屏 / 合计）与短进度条、状态信息并进同一张卡片。
 static const CGFloat BCHeaderStatRowHeight = 46.0;
 static const CGFloat BCHeaderRingHeight   = 28.0;
-static const CGFloat BCHeaderRowHeight    = 29.0;
+static const CGFloat BCHeaderRowHeight    = 34.0;
 
 @interface BCHeaderView : UIView
 @property(nonatomic,strong) BCRingsView *rings;
@@ -1255,6 +1255,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     UILabel *_chargesTitle;
     UILabel *_chargesValue;
     UIButton *_chargesButton;
+    NSMutableArray<UIView *> *_rowSeps;   // 状态行之间的细分隔线
 }
 
 // 深浅切换时 CGColor 不会跟着 UIColor 变，得手动重设一次。
@@ -1271,7 +1272,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCThemeGlass();
-    self.layer.cornerRadius = 20;
+    self.layer.cornerRadius = 12;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = BCThemeBorder().CGColor;
@@ -1292,13 +1293,13 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
         [_statBoxes addObject:box];
 
         UILabel *n = [UILabel new];
-        n.font = [UIFont systemFontOfSize:15];
+        n.font = [UIFont systemFontOfSize:17];
         n.textColor = [UIColor labelColor];
         [self addSubview:n];
         [_statNames addObject:n];
 
         UILabel *v = [UILabel new];
-        v.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        v.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular];
         v.textAlignment = NSTextAlignmentRight;
         v.adjustsFontSizeToFitWidth = YES;
         v.minimumScaleFactor = 0.75;
@@ -1315,15 +1316,16 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 
     _titles = [NSMutableArray array];
     _values = [NSMutableArray array];
+    _rowSeps = [NSMutableArray array];
     for (NSInteger i = 0; i < 6; i++) {
         UILabel *t = [UILabel new];
-        t.font = [UIFont systemFontOfSize:14];
+        t.font = [UIFont systemFontOfSize:15];
         t.textColor = [UIColor labelColor];
         [self addSubview:t];
         [_titles addObject:t];
 
         UILabel *v = [UILabel new];
-        v.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightRegular];
+        v.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
         v.textColor = [UIColor secondaryLabelColor];
         v.textAlignment = NSTextAlignmentRight;
         v.adjustsFontSizeToFitWidth = YES;
@@ -1335,16 +1337,16 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     // 最后一行是充电记录入口：它和「本轮结束」在同一张卡里，
     // 不再单独占一个分组，省掉一段分组标题和一张孤零零的行。
     _chargesTitle = [UILabel new];
-    _chargesTitle.font = [UIFont systemFontOfSize:14];
+    _chargesTitle.font = [UIFont systemFontOfSize:15];
     _chargesTitle.textColor = [UIColor labelColor];
     _chargesTitle.text = @"充电记录";
     [self addSubview:_chargesTitle];
 
     _chargesValue = [UILabel new];
-    _chargesValue.font = [UIFont systemFontOfSize:13];
+    _chargesValue.font = [UIFont systemFontOfSize:14];
     _chargesValue.textColor = [UIColor systemBlueColor];
     _chargesValue.textAlignment = NSTextAlignmentRight;
-    _chargesValue.text = @"点击查看记录";
+    _chargesValue.text = @"点击查看记录 ›";
     [self addSubview:_chargesValue];
 
     _chargesButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -1357,6 +1359,20 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 
 - (void)handleChargesTap {
     if (self.onOpenCharges) self.onOpenCharges();
+}
+
+// 行间细分隔线：苹果设置里每一行之间都有一条，从文字左侧 16pt 开始。
+- (void)placeRowSep:(NSInteger)idx top:(CGFloat)y width:(CGFloat)w {
+    while ((NSInteger)_rowSeps.count <= idx) {
+        UIView *s = [UIView new];
+        s.userInteractionEnabled = NO;
+        s.backgroundColor = [UIColor separatorColor];
+        [self addSubview:s];
+        [_rowSeps addObject:s];
+    }
+    UIView *s = _rowSeps[idx];
+    s.hidden = NO;
+    s.frame = CGRectMake(16, y - 0.5, w - 32, 0.5);
 }
 
 - (void)updateStats:(NSArray<NSDictionary *> *)stats {
@@ -1428,7 +1444,8 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     y += 6.5;
 
     // 状态行
-    CGFloat nameW = MIN(120.0, w * 0.42);
+    CGFloat nameW = MIN(132.0, w * 0.44);
+    NSInteger sepIdx = 0;
     for (NSInteger i = 0; i < (NSInteger)self.titles.count; i++) {
         UILabel *t = self.titles[i];
         UILabel *v = self.values[i];
@@ -1436,11 +1453,13 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
         t.frame = CGRectMake(16, y, nameW, BCHeaderRowHeight);
         v.frame = CGRectMake(16 + nameW + 8, y, w - 32 - nameW - 8, BCHeaderRowHeight);
         y += BCHeaderRowHeight;
+        [self placeRowSep:sepIdx++ top:y width:w];
     }
+    for (NSInteger i = sepIdx; i < (NSInteger)_rowSeps.count; i++) _rowSeps[i].hidden = YES;
 
     // 充电记录：贴着「本轮结束」下方，整行可点
-    _chargesTitle.frame = CGRectMake(16, y, w - 32 - 116, BCHeaderRowHeight);
-    _chargesValue.frame = CGRectMake(w - 32 - 108, y, 108, BCHeaderRowHeight);
+    _chargesTitle.frame = CGRectMake(16, y, w - 32 - 124, BCHeaderRowHeight);
+    _chargesValue.frame = CGRectMake(w - 32 - 118, y, 118, BCHeaderRowHeight);
     _chargesButton.frame = CGRectMake(0, y, w, BCHeaderRowHeight);
 }
 
@@ -1469,7 +1488,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     if (!self) return nil;
     self.backgroundColor = [UIColor clearColor];
 
-    _heroH = 144.0;
+    _heroH = 153.0;
     // 6 行状态 + 最后一行「充电记录」入口
     _statH = 8 + 3 * BCHeaderStatRowHeight + BCHeaderRingHeight + 2 + 0.5 + 6 + 7 * BCHeaderRowHeight + 8;
 
@@ -1711,7 +1730,7 @@ static NSString *BCClock(double value) {
     [self.contentView addSubview:_appIcon];
 
     _appName = [UILabel new];
-    _appName.font = [UIFont systemFontOfSize:15];
+    _appName.font = [UIFont systemFontOfSize:17];
     _appName.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.contentView addSubview:_appName];
 

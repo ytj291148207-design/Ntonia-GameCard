@@ -207,7 +207,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     self = [super initWithFrame:frame];
     if (self) {
         self.backgroundColor = BCChgCardBG();
-        self.layer.cornerRadius = 20;
+        self.layer.cornerRadius = 12;
         if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
         self.layer.borderWidth = 1.0;
         self.layer.borderColor = BCThemeBorder().CGColor;
@@ -1274,7 +1274,7 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 16;
+    self.layer.cornerRadius = 12;
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = BCThemeBorder().CGColor;
@@ -1393,7 +1393,7 @@ static NSString *BCChgBottleneckText(double percent, double tempC,
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 16;
+    self.layer.cornerRadius = 12;
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = BCThemeBorder().CGColor;
