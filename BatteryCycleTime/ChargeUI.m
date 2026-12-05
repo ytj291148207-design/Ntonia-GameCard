@@ -1458,6 +1458,8 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
                    @"页面上方的数字每秒刷新，曲线每 15 秒落盘一次。";
     [_stack addArrangedSubview:_footer];
 
+    // 先把当前电池读出来，否则第一帧会短暂显示「没有温度传感器」。
+    _rtBat = BCReadChargeBattery();
     [self reloadStoreForce:YES];
     [self refresh];
 }
