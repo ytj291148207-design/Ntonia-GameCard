@@ -122,6 +122,7 @@ static NSString *BCTempZone(NSString *name) {
         }
         return NO;
     };
+    if (has(@[@"unknown"])) return @"unnamed";
     if (has(@[@"modem", @"baseband", @"wifi", @"antenna", @"cellular", @"nfc", @"uwb", @"bt"])) return @"radio";
     if (has(@[@"cam"])) return @"camera";
     if (has(@[@"wlc", @"coil", @"magsafe", @"wireless", @"qi"])) return @"wireless";
@@ -144,18 +145,20 @@ NSString *BCTempZoneTitle(NSString *zone) {
     if ([zone isEqualToString:@"display"])  return @"屏幕";
     if ([zone isEqualToString:@"camera"])   return @"相机";
     if ([zone isEqualToString:@"surface"])  return @"外壳";
+    if ([zone isEqualToString:@"unnamed"])  return @"未命名";
     return @"其他";
 }
 
-// 「Unknown Source」这类名字是系统占位，不是传感器；值为 0 也不是温度
-// （充电中的手机不可能 0°C）。上一版只按 -40~150 过滤，于是把 0.0°C 当成了
-// 机身最高温显示出来。
+// 「Unknown Source」是系统没给名字的传感器。它的 0.0 是没数据，但 40~60 这种读数
+// 是真的——上一版一律按占位名丢掉，结果机身最高温一直偏低（真机实测有 19 颗这样
+// 的传感器，温度从 51.9 一路排到 42，全被扔了）。现在只拒绝明显不像机身温度的读数。
 static BOOL BCTempUsable(NSString *name, double c) {
     if (name.length == 0) return NO;
+    if ([name isEqualToString:@"?"]) return NO;
+    if (!(c > 1.0 && c < 110.0)) return NO;
     NSString *low = name.lowercaseString;
-    if ([low containsString:@"unknown"]) return NO;
-    if ([low isEqualToString:@"?"]) return NO;
-    return (c > 1.0 && c < 110.0);
+    if ([low containsString:@"unknown"]) return c > 20.0;
+    return YES;
 }
 
 #pragma mark - 对外接口
@@ -190,9 +193,9 @@ NSDictionary *BCReadHIDSensors(void) {
         NSString *why = nil;
         if (!ok) {
             NSString *low = name.lowercaseString;
-            if ([low containsString:@"unknown"] || [name isEqualToString:@"?"]) why = @"占位名";
-            else if (c <= 1.0) why = @"值为 0";
+            if (c <= 1.0) why = @"值为 0";
             else if (c >= 110.0) why = @"超出范围";
+            else if ([low containsString:@"unknown"]) why = @"低于 20°C";
             else why = @"不可用";
         }
         [all addObject:@{@"name": name, @"v": @(c), @"zone": zone,
@@ -298,7 +301,7 @@ NSDictionary *BCHIDThermalSummary(NSDictionary *hid) {
     if ([hid[@"all"] isKindOfClass:[NSArray class]]) m[@"all"] = hid[@"all"];
     // 显示用的顺序：电池 → 充电 IC → SoC → 无线 → 其他，各有就拿
     NSMutableArray *ordered = [NSMutableArray array];
-    for (NSString *key in @[@"battery", @"charger", @"soc", @"wireless", @"storage"]) {
+    for (NSString *key in @[@"battery", @"charger", @"soc", @"wireless", @"storage", @"unnamed"]) {
         NSDictionary *t = zones[key];
         if (t) [ordered addObject:t];
     }
