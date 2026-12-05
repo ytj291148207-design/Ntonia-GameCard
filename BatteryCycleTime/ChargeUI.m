@@ -901,9 +901,9 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         empty.font = [UIFont systemFontOfSize:11.5];
         empty.textColor = BCChgLabel3();
         empty.numberOfLines = 0;
-        empty.text = @"暂时读不到电池温度";
+        empty.text = @"暂时读不到温度传感器";
         [self.listStack addArrangedSubview:empty];
-        self.title.text = @"电池温度";
+        self.title.text = @"温度";
         self.peak.text = @"";
         return;
     }
@@ -930,18 +930,23 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 }
 
 - (void)updateHeaderForRows:(NSArray<NSDictionary *> *)rows peak:(double)peak {
-    // 这张卡只显示电池温度，标题固定，右侧不再放「最高 xx°C」——
-    // 只有一行数值，再写一个最高值就是重复。
-    self.title.text = @"电池温度";
-    self.peak.text = @"";
+    // 只有电池一行时标题写「电池温度」；有多个区域就是「机身温度」+ 最高值。
+    // 记录页只拿得到电池数据，会自动落到单行分支。
+    BOOL onlyBattery = (rows.count == 1 && [rows.firstObject[@"name"] isEqualToString:@"电池"]);
+    self.title.text = onlyBattery ? @"电池温度" : @"机身温度";
+    self.peak.text = (!onlyBattery && peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
 }
 
 - (void)applyRecord:(NSDictionary *)rec {
-    // 只显示电池温度：不看充电 IC / SoC / 未命名传感器
+    // 记录里只有电池 / 充电 IC / SoC 三个区域的峰值，闪存和其他当时没存，不列。
     NSMutableArray *rows = [NSMutableArray array];
     double battery = BCChgZoneMax(rec, @"maxBatteryC");
+    double charger = BCChgZoneMax(rec, @"maxChargerC");
+    double soc = BCChgZoneMax(rec, @"maxSocC");
     if (!BCChgTempOK(battery)) battery = [rec[@"maxTemp"] doubleValue];
     if (BCChgTempOK(battery)) [rows addObject:@{@"name": @"电池", @"c": @(battery)}];
+    if (BCChgTempOK(charger)) [rows addObject:@{@"name": @"充电 IC", @"c": @(charger)}];
+    if (BCChgTempOK(soc)) [rows addObject:@{@"name": @"SoC", @"c": @(soc)}];
     [self applyRows:rows];
 }
 @end
@@ -1116,7 +1121,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     [bits addObject:[NSString stringWithFormat:@"%.0f%% → %.0f%%", sp, ep]];
     [bits addObject:BCChgDurationShort(sec)];
     if (BCChgTempOK(hot)) {
-        [bits addObject:[NSString stringWithFormat:@"最高 %.1f°C", hot]];
+        [bits addObject:[NSString stringWithFormat:@"最高 %.1f°C（电池）", hot]];
     }
     self.meta.text = [bits componentsJoinedByString:@" · "];
     self.mah.text = [NSString stringWithFormat:@"%@ mAh", BCChgGrouped(mah)];
@@ -2003,16 +2008,32 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         _powerCard.hidden = YES;
     }
 
-    // 温度：只看电池。区域值来自 HID（gas gauge / cell 这类名字），
-    // 读不到就退回 IOKit 的电芯温度。
+    // 温度：电池 / 充电 IC / 闪存 / 其他（未命名与没归类的合并）。
+    // SoC、无线线圈、屏幕这些不列，免得卡片越堆越长。
     if (live) {
         NSDictionary *thermal = BCHIDThermalSummary(_rtHid);
         NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
-        NSDictionary *batZone = [zones isKindOfClass:[NSDictionary class]] ? zones[@"battery"] : nil;
-        double b = [batZone[@"v"] doubleValue];
-        if (!BCChgTempOK(b)) b = [_rtBat[@"tempC"] doubleValue];
-        NSString *src = [batZone[@"name"] isKindOfClass:[NSString class]] ? batZone[@"name"] : @"";
-        [_thermalCard applyRows:BCChgTempOK(b) ? @[@{@"name": @"电池", @"c": @(b), @"src": src}] : @[]];
+        NSMutableArray *rows = [NSMutableArray array];
+        NSArray *defs = @[@[@"battery", @"电池"], @[@"charger", @"充电 IC"], @[@"storage", @"闪存"]];
+        for (NSArray *d in defs) {
+            NSDictionary *t = [zones[d[0]] isKindOfClass:[NSDictionary class]] ? zones[d[0]] : nil;
+            double c = [t[@"v"] doubleValue];
+            if (!BCChgTempOK(c)) continue;
+            [rows addObject:@{@"name": d[1], @"c": @(c), @"src": t[@"name"] ?: @""}];
+        }
+        // 「其他」把未命名和关键词没命中的算在一起，取更热的那颗
+        NSDictionary *best = nil;
+        for (NSString *key in @[@"unnamed", @"other"]) {
+            NSDictionary *t = [zones[key] isKindOfClass:[NSDictionary class]] ? zones[key] : nil;
+            if (!t) continue;
+            if (!best || [t[@"v"] doubleValue] > [best[@"v"] doubleValue]) best = t;
+        }
+        if (best) [rows addObject:@{@"name": @"其他", @"c": best[@"v"], @"src": best[@"name"] ?: @""}];
+        if (!rows.count) {
+            double b = [_rtBat[@"tempC"] doubleValue];
+            if (BCChgTempOK(b)) [rows addObject:@{@"name": @"电池", @"c": @(b)}];
+        }
+        [_thermalCard applyRows:rows];
         _thermalCard.hidden = NO;
     } else if (last) {
         [_thermalCard applyRecord:last];

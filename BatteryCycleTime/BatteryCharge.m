@@ -7,7 +7,7 @@
 //
 // 单独放在纯 ObjC 文件里（不是 .mm）：IOKitLib.h 用 __BEGIN_DECLS 包了一堆头，
 // 在 ObjC++（Tweak.xm）里会被新 clang 判为 module-import-in-extern-c 报错。
-// 这个文件同时编进 tweak（SpringBoard 侧每 3 秒采样）和设置 bundle（详情页读数）。
+// 这个文件同时编进 tweak（SpringBoard 侧每秒采样）和设置 bundle（详情页读数）。
 
 static BOOL BCReadIntProperty(io_service_t service, CFStringRef key, int64_t *out) {
     CFTypeRef prop = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
