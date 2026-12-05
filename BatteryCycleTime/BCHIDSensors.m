@@ -228,8 +228,8 @@ double BCHIDPowerValue(NSDictionary *power, NSArray<NSString *> *nameFragments) 
 }
 
 // 充电器输入 → 电芯的功率轨道。
-// USB-C 用 VQ0u/IQ0u，MagSafe 用 VQ1u/IQ1u；电芯侧优先 VQ0l/VP0u + IQ0B，
-// HID 缺这一路时用 IOKit 的电压电流兜底（bat 传 nil 就不兜底）。
+// USB-C 用 VQ0u/IQ0u，MagSafe 用 VQ1u/IQ1u；电芯侧优先 IOKit 的电压电流，
+// HID（VP0u/VQ0l + IQ0B）只做兜底——bat 传 nil 时就只剩 HID 这一路。
 NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
     NSDictionary *power = [hid isKindOfClass:[NSDictionary class]] ? hid[@"power"] : nil;
     if (![power isKindOfClass:[NSDictionary class]]) power = @{};
