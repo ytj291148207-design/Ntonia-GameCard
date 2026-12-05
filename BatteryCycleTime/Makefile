@@ -9,7 +9,7 @@ BatteryCycleTime_CFLAGS = -fobjc-arc
 BatteryCycleTime_FRAMEWORKS = Foundation UIKit CoreFoundation IOKit CydiaSubstrate
 
 BUNDLE_NAME = BatteryCycleTimeSettings
-BatteryCycleTimeSettings_FILES = SettingsController.m ChargeUI.m BatteryPower.m BatteryCharge.m BCHIDSensors.m
+BatteryCycleTimeSettings_FILES = SettingsController.m ChargeUI.m BCTheme.m BatteryPower.m BatteryCharge.m BCHIDSensors.m
 BatteryCycleTimeSettings_INSTALL_PATH = /Library/PreferenceBundles
 BatteryCycleTimeSettings_FRAMEWORKS = Foundation UIKit IOKit
 BatteryCycleTimeSettings_LIBRARIES = sqlite3

@@ -8,6 +8,7 @@
 #import <Preferences/PSViewController.h>
 #import <Preferences/PSSpecifier.h>
 #import <Preferences/PSTableCell.h>
+#import "BCTheme.h"
 
 // 充电记录页在 ChargeUI.m 里实现，这里只需要类名能参与 specifier 的 detail 字段。
 @interface BCChargeController : PSViewController
@@ -132,6 +133,22 @@ static double BCTotalDischargeMah(NSDictionary *d) {
         return (start - current) / 100.0 * cap;
     }
     return 0;
+}
+
+// 分组表格的圆角是系统画在 backgroundView 上的：直接改 cell.backgroundColor
+// 会把圆角盖成直角，所以改 backgroundView 的底色。系统在 layout 时会把
+// backgroundView 裁成圆角，首行上圆角、末行下圆角都保留。
+static void BCStyleGlassCell(UITableViewCell *cell) {
+    if (!cell) return;
+    // 只改系统 backgroundView 的底色，不动它的 frame 和圆角——
+    // 首行上圆角、末行下圆角都是系统在 layout 时画上去的，自己换一个
+    // backgroundView 会把这些圆角抹平，整组变成方块。
+    if (cell.backgroundView) {
+        cell.backgroundView.backgroundColor = BCThemeGlass();
+    } else {
+        cell.backgroundColor = BCThemeGlass();
+    }
+    cell.contentView.backgroundColor = [UIColor clearColor];
 }
 
 static UIColor *BCOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1.0]; }
@@ -785,12 +802,24 @@ static NSString *BCPluginVersion(void) {
 
 @implementation BCHeroCard
 
+// 深浅切换时 CGColor 不会跟着 UIColor 变，得手动重设一次。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.backgroundColor = BCThemeGlass();
+    self.layer.borderColor = BCThemeBorder().CGColor;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.layer.cornerRadius = 10;
+    self.backgroundColor = BCThemeGlass();
+    self.layer.cornerRadius = 20;
     self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = BCThemeBorder().CGColor;
 
     _icon = [UIImageView new];
     _icon.layer.cornerRadius = 14;
@@ -833,12 +862,24 @@ static NSString *BCPluginVersion(void) {
 
 @implementation BCDescCard
 
+// 深浅切换时 CGColor 不会跟着 UIColor 变，得手动重设一次。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.backgroundColor = BCThemeGlass();
+    self.layer.borderColor = BCThemeBorder().CGColor;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.layer.cornerRadius = 10;
+    self.backgroundColor = BCThemeGlass();
+    self.layer.cornerRadius = 20;
     self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = BCThemeBorder().CGColor;
 
     _body = [UILabel new];
     _body.numberOfLines = 0;
@@ -971,12 +1012,24 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
 
 @implementation BCHeaderView
 
+// 深浅切换时 CGColor 不会跟着 UIColor 变，得手动重设一次。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.backgroundColor = BCThemeGlass();
+    self.layer.borderColor = BCThemeBorder().CGColor;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.layer.cornerRadius = 10;
+    self.backgroundColor = BCThemeGlass();
+    self.layer.cornerRadius = 20;
     self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = BCThemeBorder().CGColor;
 
     _statBoxes = [NSMutableArray array];
     _statNames = [NSMutableArray array];
@@ -1282,7 +1335,7 @@ static NSArray<NSDictionary *> *BCInfoBlocks(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"说明";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    BCThemeInstall(self);
     self.bcBodyLabels = [NSMutableArray array];
 
     UIScrollView *scroll = [UIScrollView new];
@@ -1382,7 +1435,7 @@ static NSString *BCClock(double value) {
     if (!self) return nil;
     self.selectionStyle = UITableViewCellSelectionStyleNone;
     self.separatorInset = UIEdgeInsetsMake(0, 74, 0, 0);
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.backgroundColor = [UIColor clearColor];
     if ([self respondsToSelector:@selector(textLabel)]) self.textLabel.hidden = YES;
     if ([self respondsToSelector:@selector(detailTextLabel)]) self.detailTextLabel.hidden = YES;
 
@@ -2013,6 +2066,7 @@ static NSInteger gProcSortMode = 1;
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    BCThemeInstallTable(self.table);
     if (self.mode != gProcSortMode) {
         self.mode = gProcSortMode;
         _specifiers = nil;
@@ -2084,6 +2138,7 @@ static NSInteger gProcSortMode = 1;
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
     [self configureCell:cell atIndexPath:indexPath];
+    BCStyleGlassCell(cell);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -2541,6 +2596,7 @@ static const NSInteger BCTagDot   = 9104;
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    BCThemeInstallTable(self.table);
     self.powerMode = NO;          // 每次进入默认显示使用时间
     self.powerStamp = nil;        // 强制重读一次耗电
     [self buildAppRows];
@@ -3016,6 +3072,7 @@ static const NSInteger BCTagDot   = 9104;
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
     [self configureCell:cell atIndexPath:indexPath];
+    BCStyleGlassCell(cell);
 }
 
 #pragma mark - 应用行

@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <Preferences/PSViewController.h>
 #import <math.h>
+#import "BCTheme.h"
 
 // 充电记录的全部界面。数据有两路：
 //   1) charging.plist —— SpringBoard 每秒采样、每 15 秒落盘，负责「整段曲线」；
@@ -21,35 +22,17 @@ static NSString * const BCChgClearFlag =
 
 #pragma mark - 颜色与格式化
 
-static UIColor *BCChgGroupBG(void) {
-    if (@available(iOS 13.0, *)) return [UIColor systemGroupedBackgroundColor];
-    return [UIColor colorWithWhite:0.95 alpha:1];
-}
-static UIColor *BCChgCardBG(void) {
-    if (@available(iOS 13.0, *)) return [UIColor secondarySystemGroupedBackgroundColor];
-    return [UIColor whiteColor];
-}
-static UIColor *BCChgLabel(void) {
-    if (@available(iOS 13.0, *)) return [UIColor labelColor];
-    return [UIColor blackColor];
-}
-static UIColor *BCChgLabel2(void) {
-    if (@available(iOS 13.0, *)) return [UIColor secondaryLabelColor];
-    return [UIColor darkGrayColor];
-}
-static UIColor *BCChgLabel3(void) {
-    if (@available(iOS 13.0, *)) return [UIColor tertiaryLabelColor];
-    return [UIColor grayColor];
-}
-static UIColor *BCChgSep(void) {
-    if (@available(iOS 13.0, *)) return [UIColor separatorColor];
-    return [UIColor colorWithWhite:0.85 alpha:1];
-}
-static UIColor *BCChgOrange(void) { return [UIColor colorWithRed:1.00 green:0.58 blue:0.00 alpha:1]; }
-static UIColor *BCChgBlue(void)   { return [UIColor colorWithRed:0.04 green:0.52 blue:1.00 alpha:1]; }
-static UIColor *BCChgRed(void)    { return [UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1]; }
-static UIColor *BCChgGreen(void)  { return [UIColor colorWithRed:0.16 green:0.75 blue:0.34 alpha:1]; }
-static UIColor *BCChgYellow(void) { return [UIColor colorWithRed:0.98 green:0.72 blue:0.10 alpha:1]; }
+// 颜色统一由 BCTheme 提供：浅色 / 深色两套，跟随系统外观自动切换。
+// 这里保留原来的函数名，调用点不用动。
+static UIColor *BCChgCardBG(void)  { return BCThemeGlass(); }
+static UIColor *BCChgLabel(void)   { return BCThemeLabel(); }
+static UIColor *BCChgLabel2(void)  { return BCThemeLabel2(); }
+static UIColor *BCChgLabel3(void)  { return BCThemeLabel3(); }
+static UIColor *BCChgSep(void)     { return BCThemeSep(); }
+static UIColor *BCChgOrange(void)  { return BCThemeAccent(); }   // 主数据色（电量曲线 / 圆环）
+static UIColor *BCChgBlue(void)    { return BCThemeCyan(); }     // 功率曲线
+static UIColor *BCChgRed(void)     { return BCThemeRed(); }      // 温度曲线 / 危险
+static UIColor *BCChgGreen(void)   { return BCThemeGreen(); }    // 正常 / 效率
 
 static UIFont *BCChgNumberFont(CGFloat size, UIFontWeight weight) {
     return [UIFont monospacedDigitSystemFontOfSize:size weight:weight];
@@ -128,10 +111,10 @@ static double BCChgZoneMax(NSDictionary *rec, NSString *key) {
 }
 
 static UIColor *BCChgTempColor(double c) {
-    if (c >= 45) return BCChgRed();
-    if (c >= 40) return BCChgOrange();
-    if (c >= 35) return BCChgYellow();
-    return BCChgGreen();
+    if (c >= 45) return BCThemeRed();
+    if (c >= 40) return BCThemeOrange();
+    if (c >= 35) return BCThemeYellow();
+    return BCThemeGreen();
 }
 
 static NSDictionary *BCChgStore(void) {
@@ -155,6 +138,15 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @end
 
 @implementation BCChgRing
+
+// 深浅色切换后 CGColor 不会自己变，得重画一遍。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    [self setNeedsDisplay];
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
@@ -210,11 +202,32 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     self = [super initWithFrame:frame];
     if (self) {
         self.backgroundColor = BCChgCardBG();
-        self.layer.cornerRadius = 14;
+        self.layer.cornerRadius = 20;
         if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.borderWidth = 1.0;
+        self.layer.borderColor = BCThemeBorder().CGColor;
+        self.layer.shadowColor = BCThemeShadow().CGColor;
+        self.layer.shadowOpacity = 1.0;
+        self.layer.shadowRadius = 12;
+        self.layer.shadowOffset = CGSizeMake(0, 5);
         self.translatesAutoresizingMaskIntoConstraints = NO;
     }
     return self;
+}
+// 显式给 shadowPath，省掉 Core Animation 每帧推算阴影轮廓的离屏渲染。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.layer.shadowPath =
+        [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:20].CGPath;
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.backgroundColor = BCChgCardBG();
+    self.layer.borderColor = BCThemeBorder().CGColor;
+    self.layer.shadowColor = BCThemeShadow().CGColor;
 }
 @end
 
@@ -324,6 +337,15 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @end
 
 @implementation BCChgChart
+
+// 深浅色切换后 CGColor 不会自己变，得重画一遍。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    [self setNeedsDisplay];
+}
 
 - (void)setPoints:(NSArray *)points {
     _points = points;
@@ -713,6 +735,15 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic) double value;   // °C
 @end
 @implementation BCChgThermalBar
+
+// 深浅色切换后 CGColor 不会自己变，得重画一遍。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    [self setNeedsDisplay];
+}
 - (void)setValue:(double)value {
     _value = value;
     [self setNeedsDisplay];
@@ -1015,6 +1046,15 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic, strong) NSArray *points;
 @end
 @implementation BCChgSpark
+
+// 深浅色切换后 CGColor 不会自己变，得重画一遍。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    [self setNeedsDisplay];
+}
 - (void)setPoints:(NSArray *)points { _points = points; [self setNeedsDisplay]; }
 - (void)drawRect:(CGRect)rect {
     NSArray *pts = self.points;
@@ -1056,12 +1096,23 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @end
 
 @implementation BCChgHistoryRow
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.backgroundColor = BCChgCardBG();
+    self.layer.borderColor = BCThemeBorder().CGColor;
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 12;
+    self.layer.cornerRadius = 16;
     if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = BCThemeBorder().CGColor;
     self.translatesAutoresizingMaskIntoConstraints = NO;
     [self addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
 
@@ -1164,11 +1215,23 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
 @property (nonatomic, strong) UILabel *arrow;
 @end
 @implementation BCChgLinkRow
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.backgroundColor = BCChgCardBG();
+    self.layer.borderColor = BCThemeBorder().CGColor;
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BCChgCardBG();
-    self.layer.cornerRadius = 12;
+    self.layer.cornerRadius = 16;
+    if (@available(iOS 13.0, *)) self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = BCThemeBorder().CGColor;
     _label = [[UILabel alloc] init];
     _label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
     _label.textColor = BCChgLabel2();
@@ -1302,7 +1365,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = BCChgGroupBG();
+    BCThemeInstall(self);   // 渐变背景，跟随深浅色
     NSDictionary *rec = self.record;
     NSDate *start = [rec[@"start"] isKindOfClass:[NSDate class]] ? rec[@"start"] : nil;
     self.title = start ? [BCChgDayFmt() stringFromDate:start] : @"充电详情";
@@ -1480,7 +1543,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = BCChgGroupBG();
+    BCThemeInstall(self);   // 渐变背景，跟随深浅色
     self.title = @"温度传感器";
     _queue = dispatch_queue_create("com.ytj.batterycycletime.sensors", DISPATCH_QUEUE_SERIAL);
     _rows = [NSMutableArray array];
@@ -1695,7 +1758,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = BCChgGroupBG();
+    BCThemeInstall(self);   // 渐变背景，跟随深浅色
     self.title = @"全部记录";
     UIStackView *stack = BCChgInstallScroll(self);
     for (NSDictionary *rec in self.history) {
@@ -1753,7 +1816,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"充电记录";
-    self.view.backgroundColor = BCChgGroupBG();
+    BCThemeInstall(self);   // 渐变背景，跟随深浅色
 
     _queue = dispatch_queue_create("com.ytj.batterycycletime.chargeui", DISPATCH_QUEUE_SERIAL);
     _tail = [NSMutableArray array];
