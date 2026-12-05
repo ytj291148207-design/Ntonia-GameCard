@@ -92,12 +92,40 @@ NSDictionary *BCReadChargeBattery(void) {
     double maxMah = BCFirstIntProperty(service, maxKeys, 3, &found);
     if (maxMah < 100) maxMah = -1;
 
-    CFStringRef voltKeys[] = { CFSTR("Voltage"), CFSTR("AppleRawBatteryVoltage") };
-    double voltageMv = BCFirstIntProperty(service, voltKeys, 2, &found);
+    // 电压有三个候选，含义并不一样：
+    //   Voltage                电芯电压。但 A17/A18 这一代报的是保护板输出侧，
+    //                          比电芯低 1V 左右（实测 3.27V，同一时刻电芯是 4.34V）
+    //   AppleRawBatteryVoltage 库仑计读到的原始电芯电压
+    //   ChargingVoltage        充电 IC 实际加在电芯上的电压，充电时最准
+    // 取三者里最高的合理值：放电时只有前两个有值，充电时 ChargingVoltage 会把
+    // 偏低的 Voltage 顶上去。
+    int64_t vRaw = 0, vAppleRaw = 0, vCharge = 0;
+    BOOL hasVRaw = BCReadIntProperty(service, CFSTR("Voltage"), &vRaw);
+    BOOL hasVApple = BCReadIntProperty(service, CFSTR("AppleRawBatteryVoltage"), &vAppleRaw);
+    BOOL hasVCharge = BCReadIntProperty(service, CFSTR("ChargingVoltage"), &vCharge);
 
     int64_t amp = 0;
     BOOL hasAmp = BCReadIntProperty(service, CFSTR("Amperage"), &amp);
     if (!hasAmp) hasAmp = BCReadIntProperty(service, CFSTR("InstantAmperage"), &amp);
+
+    int64_t charging = 0, external = 0, full = 0;
+    BOOL hasCharging = BCReadIntProperty(service, CFSTR("IsCharging"), &charging);
+    BCReadIntProperty(service, CFSTR("ExternalConnected"), &external);
+    BCReadIntProperty(service, CFSTR("FullyCharged"), &full);
+
+    // IsCharging 缺失时用电流方向判断（Apple 口径：充电为正）。
+    if (!hasCharging) charging = (hasAmp && amp > 20) ? 1 : 0;
+
+    // 单电芯锂电池的合理区间：2.5~5.2V。超出这个范围的候选一律不要，
+    // 免得把 VBUS 或别的电压当成电芯电压。
+    double voltageMv = -1;
+    if (hasVRaw && vRaw > 2500 && vRaw < 5200) voltageMv = (double)vRaw;
+    if (hasVApple && vAppleRaw > 2500 && vAppleRaw < 5200 && vAppleRaw > voltageMv) {
+        voltageMv = (double)vAppleRaw;
+    }
+    if (charging && hasVCharge && vCharge > 2500 && vCharge < 5200 && vCharge > voltageMv) {
+        voltageMv = (double)vCharge;
+    }
 
     // 温度：单位随机型变化，交给 BCTempFromRaw 判断。某个 key 存在但值不可信时
     // 继续试下一个，全都判不出来才是 -1。
@@ -111,14 +139,6 @@ NSDictionary *BCReadChargeBattery(void) {
             tempC = BCTempFromRaw(rawTemp, voltageMv);
         }
     }
-
-    int64_t charging = 0, external = 0, full = 0;
-    BOOL hasCharging = BCReadIntProperty(service, CFSTR("IsCharging"), &charging);
-    BCReadIntProperty(service, CFSTR("ExternalConnected"), &external);
-    BCReadIntProperty(service, CFSTR("FullyCharged"), &full);
-
-    // IsCharging 缺失时用电流方向判断（Apple 口径：充电为正）。
-    if (!hasCharging) charging = (hasAmp && amp > 20) ? 1 : 0;
     // 插着线但充满时 IsCharging 可能为 false，「会话是否继续」要看 ExternalConnected。
     if (!external && charging) external = 1;
 
@@ -141,10 +161,28 @@ NSDictionary *BCReadChargeBattery(void) {
     };
 }
 
-// 充电器身份与协商档位。IOPSCopyExternalPowerAdapterDetails 是 powerd 的私有接口，
-// 越狱进程能直接调；沙盒里也能用，所以没有额外权限要求。
-//
-// 注意：Voltage / Current 是这档 PD 的「上限」，不是实测值——实测在 VQ0u/IQ0u。
+// 从 AppleSmartBattery 的 AdapterDetails 读「当前生效档位」。
+// IOPSCopyExternalPowerAdapterDetails 在 iOS 15+ 上给的是 PD 的基础档
+// （5V / 3A / 15W），插着 27W 头也照报 15W，会让人以为充电器只有 15W；
+// AdapterDetails 才是协商后的这一档（9V / 3A，27W）。
+static NSDictionary *BCBatteryAdapterDetails(void) {
+    io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,
+                                                       IOServiceMatching("AppleSmartBattery"));
+    if (!service) return nil;
+    CFTypeRef prop = IORegistryEntryCreateCFProperty(service, CFSTR("AdapterDetails"),
+                                                     kCFAllocatorDefault, 0);
+    IOObjectRelease(service);
+    if (!prop) return nil;
+    if (CFGetTypeID(prop) != CFDictionaryGetTypeID()) {
+        CFRelease(prop);
+        return nil;
+    }
+    NSDictionary *d = (__bridge_transfer NSDictionary *)prop;
+    return [d isKindOfClass:[NSDictionary class]] && d.count ? d : nil;
+}
+
+// 充电器身份与协商档位。两个数据源合并：powerd 给名字，AdapterDetails 给当前档位。
+// 注意：这里的 Voltage / Current 是这档 PD 的「上限」，不是实测值——实测在 VQ0u/IQ0u。
 NSDictionary *BCReadAdapterDetails(void) {
     typedef CFDictionaryRef (*BCAdapterDetailsFn)(void);
     static BCAdapterDetailsFn fn = NULL;
@@ -153,18 +191,48 @@ NSDictionary *BCReadAdapterDetails(void) {
         void *handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
         if (handle) fn = (BCAdapterDetailsFn)dlsym(handle, "IOPSCopyExternalPowerAdapterDetails");
     });
-    if (!fn) return nil;
 
-    CFDictionaryRef details = fn();
-    if (!details) return nil;
-    NSDictionary *d = (__bridge_transfer NSDictionary *)details;
-    if (![d isKindOfClass:[NSDictionary class]] || d.count == 0) return nil;
+    NSDictionary *fromBat = BCBatteryAdapterDetails();
+    NSDictionary *fromPS = nil;
+    if (fn) {
+        CFDictionaryRef details = fn();
+        if (details) {
+            NSDictionary *d = (__bridge_transfer NSDictionary *)details;
+            if ([d isKindOfClass:[NSDictionary class]] && d.count) fromPS = d;
+        }
+    }
+    if (!fromBat && !fromPS) return nil;
 
-    NSString *name = d[@"Name"] ?: d[@"Description"] ?: d[@"Manufacturer"];
-    double watts = [d[@"Watts"] doubleValue];
-    double mv = [d[@"Voltage"] doubleValue] ?: [d[@"AdapterVoltage"] doubleValue];
-    double ma = [d[@"Current"] doubleValue];
-    BOOL wireless = [d[@"IsWireless"] boolValue];
+    NSArray *sources = @[fromBat ?: @{}, fromPS ?: @{}];
+
+    NSString *name = fromPS[@"Name"] ?: fromPS[@"Description"] ?: fromPS[@"Manufacturer"];
+    if (![name isKindOfClass:[NSString class]] || !name.length) {
+        name = fromBat[@"Name"] ?: fromBat[@"Description"] ?: fromBat[@"Manufacturer"];
+    }
+
+    // 电压取两边较高的合理值：基础档 5V 与当前档 9V 会同时出现，谁高信谁。
+    double mv = 0;
+    double ma = 0;
+    double watts = 0;
+    BOOL wireless = NO;
+    for (NSDictionary *d in sources) {
+        for (NSString *k in @[@"AdapterVoltage", @"Voltage", @"PMUConfiguredVoltage"]) {
+            double v = [d[k] doubleValue];
+            if (v > 3000 && v < 30000 && v > mv) mv = v;
+        }
+        double a = [d[@"Current"] doubleValue];
+        if (a > 100 && a < 10000 && a > ma) ma = a;
+        double w = [d[@"Watts"] doubleValue];
+        if (w > 1 && w < 300 && w > watts) watts = w;
+        if ([d[@"IsWireless"] boolValue]) wireless = YES;
+    }
+
+    // 有些机型的 Watts 按基础档算（5V×3A=15W），比当前档的 V×A 还小。
+    // 这时以 V×A 为准，免得把 27W 的头标成 15W。
+    if (mv > 0 && ma > 0) {
+        double va = mv * ma / 1000000.0;
+        if (va > watts) watts = va;
+    }
 
     NSMutableDictionary *m = [NSMutableDictionary dictionary];
     if ([name isKindOfClass:[NSString class]] && name.length) m[@"name"] = name;

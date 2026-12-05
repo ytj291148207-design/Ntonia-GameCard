@@ -246,16 +246,29 @@ NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
         }
     }
 
-    double batV = BCHIDPowerValue(power, @[@"VQ0l", @"VP0u"]);
-    double batA = BCHIDPowerValue(power, @[@"IQ0B"]);
-    BOOL hasBat = (batV > 2.0 && batV < 30.0 && batA > 0.02 && batA < 15.0);
-
-    if (!hasBat && [bat isKindOfClass:[NSDictionary class]]) {
+    // 电芯侧优先用 IOKit。A17/A18 这一代 HID 的 VQ0l 报的是保护板输出侧，
+    // 比电芯低 1V 左右（实测同一时刻 VQ0l 3.27V、充电 IC 4.34V），拿它乘电流
+    // 会把电池功率算少四分之一，效率看着只有 60%。HID 只在 IOKit 读不到时兜底。
+    double batV = -1, batA = -1;
+    BOOL hasBat = NO;
+    if ([bat isKindOfClass:[NSDictionary class]]) {
         double mv = [bat[@"voltageMv"] doubleValue];
         double ma = [bat[@"amperageMa"] doubleValue];
-        if (mv > 2000 && mv < 30000 && ma > 20 && ma < 15000) {
+        double pct = [bat[@"percent"] doubleValue];
+        // 电量 30% 以上时电芯不该低于 3.4V；对不上说明读的是别的节点。
+        BOOL implausible = (pct > 30 && mv < 3400);
+        if (mv > 2500 && mv < 5200 && ma > 20 && ma < 15000 && !implausible) {
             batV = mv / 1000.0;
             batA = ma / 1000.0;
+            hasBat = YES;
+        }
+    }
+    if (!hasBat) {
+        double v = BCHIDPowerValue(power, @[@"VP0u", @"VQ0l"]);
+        double a = BCHIDPowerValue(power, @[@"IQ0B"]);
+        if (v > 2.0 && v < 5.2 && a > 0.02 && a < 15.0) {
+            batV = v;
+            batA = a;
             hasBat = YES;
         }
     }

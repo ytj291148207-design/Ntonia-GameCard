@@ -1,10 +1,16 @@
-# 电池周期（3.0）
+# 电池周期（3.1）
 
 > 拔掉充电器之后，手机到底亮屏了多久、息屏了多久？这个插件把它变成一块**秒级跳动的秒表**。
 
 面向 iOS 15+ / Dopamine（RootHide 与 rootless）的独立越狱插件。SpringBoard 侧负责实测采样与累计，设置里的独立页面负责展示，按 1 秒刷新，数字像秒表一样连续跳动。
 
 ![icon](icon/icon-512.png)
+
+## 3.1 更新
+
+- **修正电池功率偏低（10.0W → 13.4W）**。A17/A18 这一代 `AppleSmartBattery` 的 `Voltage` 报的是保护板输出侧，比电芯低 1V 左右（实测 3.27V vs 充电 IC 的 4.34V），乘上电流后功率少了四分之一，效率看着只有 61%。现在按 `ChargingVoltage` → `AppleRawBatteryVoltage` → `Voltage` 的顺序取最高的合理值，并把单电芯的合理区间收紧到 2.5~5.2V。曲线、峰值、平均、充入 Wh 同步修正。
+- **修正协商档位显示成 5V/15W**。`IOPSCopyExternalPowerAdapterDetails` 在 iOS 15+ 只给 PD 的基础档（5V/3A/15W），插 27W 头也照报 15W。现在合并 `AppleSmartBattery` 的 `AdapterDetails`，显示当前档位（9.0V / 3.00A）和充电器上限（27W），文案从「额定」改成「充电器最大」，避免被当成实时功率。
+- **说明页补充三种功率口径**：输入（充电口实测）、电池（充电 IC 加到电芯上）、充电器最大（PD 档位上限），并说明三者不相等是正常的。
 
 ## 3.0 更新
 

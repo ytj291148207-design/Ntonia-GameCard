@@ -1032,8 +1032,14 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     double mv = [adapter[@"mv"] doubleValue];
     double ma = [adapter[@"ma"] doubleValue];
     double watts = [adapter[@"watts"] doubleValue];
-    if (mv > 0) [bits addObject:[NSString stringWithFormat:@"协商 %.1fV / %.2fA", mv / 1000.0, ma / 1000.0]];
-    if (watts > 0) [bits addObject:[NSString stringWithFormat:@"额定 %.0fW", watts]];
+    // 「档位」和「最大」都是充电器能给的上限，不是此刻实际给了多少；
+    // 实测功率在上面那张卡的「输入」里，两个数不一样是正常的（控温会压电流）。
+    if (mv > 0) {
+        NSString *volt = [NSString stringWithFormat:@"%.1fV", mv / 1000.0];
+        if (ma > 0) [bits addObject:[NSString stringWithFormat:@"%@ / %.2fA 档", volt, ma / 1000.0]];
+        else [bits addObject:[NSString stringWithFormat:@"%@ 档", volt]];
+    }
+    if (watts > 0) [bits addObject:[NSString stringWithFormat:@"充电器最大 %.0fW", watts]];
     if ([adapter[@"wireless"] boolValue]) [bits addObject:@"无线"];
     self.name.text = adapter[@"name"] ?: @"充电器";
     self.detail.text = bits.count ? [bits componentsJoinedByString:@" · "] : @"未读到协商信息";
