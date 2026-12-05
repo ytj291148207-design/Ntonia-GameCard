@@ -768,6 +768,15 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
 #pragma mark - 顶部信息卡
 
 // 参考图 2：插件图标置顶居中，下面依次是插件名称、小字版本号与作者。
+
+// 版本号从 bundle 的 Info.plist 读，别再手写——之前写死成 2.1，装到 2.7 上
+// 顶部卡和诊断页都还显示 2.1。
+static NSString *BCPluginVersion(void) {
+    NSBundle *b = [NSBundle bundleForClass:NSClassFromString(@"BCHeroCard")];
+    NSString *v = b.infoDictionary[@"CFBundleShortVersionString"];
+    return v.length ? v : @"—";
+}
+
 @interface BCHeroCard : UIView
 @property(nonatomic,strong) UIImageView *icon;
 @property(nonatomic,strong) UILabel *name;
@@ -800,7 +809,7 @@ static NSDictionary *BCReadPowerUsage(NSDate *since) {
     _meta.font = [UIFont systemFontOfSize:12];
     _meta.textColor = [UIColor secondaryLabelColor];
     _meta.textAlignment = NSTextAlignmentCenter;
-    _meta.text = @"版本 2.1 · 作者 Ntonia";
+    _meta.text = [NSString stringWithFormat:@"版本 %@ · 作者 Ntonia", BCPluginVersion()];
     [self addSubview:_meta];
 
     return self;
@@ -1164,7 +1173,7 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     if (cw <= 0) cw = w - 32;
     CGSize bodySize = [self.desc.body sizeThatFits:CGSizeMake(cw - 32, CGFLOAT_MAX)];
     _descH = 14 + bodySize.height + 8 + 18 + 14;
-    return _heroH + 12 + _descH + 12 + _statH;
+    return _heroH + 8 + _descH + 8 + _statH;
 }
 
 - (void)layoutSubviews {
@@ -1176,8 +1185,8 @@ static const CGFloat BCHeaderRowHeight    = 29.0;
     _descH = 14 + bodySize.height + 8 + 18 + 14;
 
     self.hero.frame = CGRectMake(x, 0, cw, _heroH);
-    self.desc.frame = CGRectMake(x, _heroH + 12, cw, _descH);
-    self.stat.frame = CGRectMake(x, _heroH + 12 + _descH + 12, cw, _statH);
+    self.desc.frame = CGRectMake(x, _heroH + 8, cw, _descH);
+    self.stat.frame = CGRectMake(x, _heroH + 8 + _descH + 8, cw, _statH);
 }
 
 @end
@@ -2494,9 +2503,22 @@ static const NSInteger BCTagDot   = 9104;
     self.topHeader = top;
     self.headerView = top.stat;
 
-    CGFloat headerH = top.contentHeight + 12;
+    CGFloat headerH = top.contentHeight + 6;
     top.frame = CGRectMake(0, 0, width, headerH);
     self.table.tableHeaderView = top;
+}
+
+// grouped 样式里，分组标题自己占 30pt 上下，再加一段空 footer，两张卡之间就空出
+// 50pt 以上。这里把标题压到 20、空 footer 压到 4；最后一个分组（诊断）带说明文字，
+// 保留自适应高度，不能压。
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return 20.0;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    NSInteger last = (NSInteger)self.table.numberOfSections - 1;
+    if (section >= last) return UITableViewAutomaticDimension;
+    return 4.0;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -2507,7 +2529,7 @@ static const NSInteger BCTagDot   = 9104;
 
     CGRect group = [self bcGroupCardFrame];
     top.insetX = group.origin.x;
-    CGFloat headerH = top.contentHeight + 12;
+    CGFloat headerH = top.contentHeight + 6;
     if (fabs(top.frame.size.height - headerH) > 0.5 ||
         fabs(top.frame.size.width - width) > 0.5) {
         top.frame = CGRectMake(0, 0, width, headerH);
@@ -2910,7 +2932,7 @@ static const NSInteger BCTagDot   = 9104;
         @"cycleStartLevel": @{@"t": @"拔电电量", @"v": startPctText, @"c": [UIColor secondaryLabelColor]},
         @"cycleEnd": @{@"t": @"本轮结束", @"v": [self stringForDate:d[@"cycleEnd"]], @"c": [UIColor secondaryLabelColor]},
         @"appEmpty": @{@"t": @"还没有应用使用记录", @"v": @"", @"c": [UIColor secondaryLabelColor]},
-        @"diagVersion": @{@"t": @"插件版本", @"v": @"2.1-6", @"c": [UIColor secondaryLabelColor]},
+        @"diagVersion": @{@"t": @"插件版本", @"v": BCPluginVersion(), @"c": [UIColor secondaryLabelColor]},
         @"diagRestart": @{@"t": @"本轮启动", @"v": restartText, @"c": [UIColor secondaryLabelColor]},
         @"diagHeartbeat": @{@"t": @"最近心跳", @"v": hbText, @"c": [UIColor secondaryLabelColor]},
         @"diagCPU": @{@"t": @"CPU 采集", @"v": cpuText, @"c": [UIColor secondaryLabelColor]},
