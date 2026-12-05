@@ -271,7 +271,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [_ring.heightAnchor constraintEqualToConstant:76],
 
         [_power.leadingAnchor constraintEqualToAnchor:_ring.trailingAnchor constant:16],
-        [_power.topAnchor constraintEqualToAnchor:self.topAnchor constant:24],
+        [_power.topAnchor constraintEqualToAnchor:self.topAnchor constant:18],
         [_power.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
 
         [_powerUnit.leadingAnchor constraintEqualToAnchor:_power.trailingAnchor constant:3],
@@ -285,7 +285,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [_detail.leadingAnchor constraintEqualToAnchor:_power.leadingAnchor],
         [_detail.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:3],
         [_detail.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
-        [self.heightAnchor constraintEqualToConstant:124],
+        [self.heightAnchor constraintEqualToConstant:106],
     ]];
     return self;
 }
@@ -519,16 +519,16 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     [self addSubview:_chart];
 
     [NSLayoutConstraint activateConstraints:@[
-        [_seg.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+        [_seg.topAnchor constraintEqualToAnchor:self.topAnchor constant:10],
         [_seg.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
         [_seg.heightAnchor constraintEqualToConstant:30],
         [_seg.widthAnchor constraintEqualToConstant:174],
 
-        [_chart.topAnchor constraintEqualToAnchor:_seg.bottomAnchor constant:10],
+        [_chart.topAnchor constraintEqualToAnchor:_seg.bottomAnchor constant:8],
         [_chart.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
         [_chart.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
         [_chart.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-10],
-        [_chart.heightAnchor constraintEqualToConstant:168],
+        [_chart.heightAnchor constraintEqualToConstant:150],
     ]];
     return self;
 }
@@ -649,15 +649,15 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     [self addSubview:_effLabel];
 
     [NSLayoutConstraint activateConstraints:@[
-        [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:14],
+        [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:11],
         [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:6],
         [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-6],
 
-        [_effTrack.topAnchor constraintEqualToAnchor:row.bottomAnchor constant:12],
+        [_effTrack.topAnchor constraintEqualToAnchor:row.bottomAnchor constant:9],
         [_effTrack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
         [_effTrack.heightAnchor constraintEqualToConstant:5],
         [_effTrack.trailingAnchor constraintEqualToAnchor:_effLabel.leadingAnchor constant:-10],
-        [_effTrack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-14],
+        [_effTrack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-11],
 
         [_effLabel.centerYAnchor constraintEqualToAnchor:_effTrack.centerYAnchor],
         [_effLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
@@ -765,7 +765,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[labelBox, _value, _bar]];
     stack.axis = UILayoutConstraintAxisHorizontal;
     stack.alignment = UIStackViewAlignmentCenter;
-    stack.spacing = 10;
+    stack.spacing = 8;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
@@ -775,7 +775,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
         [labelBox.widthAnchor constraintEqualToConstant:96],
         [_value.widthAnchor constraintEqualToConstant:56],
-        [_bar.heightAnchor constraintEqualToConstant:6],
+        [_bar.heightAnchor constraintEqualToConstant:5],
     ]];
     return self;
 }
@@ -822,7 +822,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     _rows = [NSMutableArray array];
     UIStackView *list = [[UIStackView alloc] init];
     list.axis = UILayoutConstraintAxisVertical;
-    list.spacing = 7;
+    list.spacing = 5;
     list.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:list];
     _listStack = list;
@@ -838,7 +838,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
     [self addSubview:header];
 
     [NSLayoutConstraint activateConstraints:@[
-        [header.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+        [header.topAnchor constraintEqualToAnchor:self.topAnchor constant:10],
         [header.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
         [header.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
         [header.heightAnchor constraintEqualToConstant:18],
@@ -851,10 +851,10 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [_peak.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
         [_peak.leadingAnchor constraintGreaterThanOrEqualToAnchor:_title.trailingAnchor constant:6],
 
-        [list.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:9],
+        [list.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:7],
         [list.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
         [list.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
-        [list.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
+        [list.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-10],
     ]];
     return self;
 }
@@ -984,12 +984,12 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [_icon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
         [_icon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
         [_name.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:8],
-        [_name.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+        [_name.topAnchor constraintEqualToAnchor:self.topAnchor constant:10],
         [_name.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
         [_detail.leadingAnchor constraintEqualToAnchor:_name.leadingAnchor],
         [_detail.topAnchor constraintEqualToAnchor:_name.bottomAnchor constant:3],
         [_detail.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
-        [self.heightAnchor constraintEqualToConstant:62],
+        [self.heightAnchor constraintEqualToConstant:56],
     ]];
     return self;
 }
@@ -1101,7 +1101,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [right.widthAnchor constraintEqualToConstant:78],
         [_spark.widthAnchor constraintEqualToConstant:78],
         [_spark.heightAnchor constraintEqualToConstant:18],
-        [self.heightAnchor constraintEqualToConstant:64],
+        [self.heightAnchor constraintEqualToConstant:56],
     ]];
     return self;
 }
@@ -1181,7 +1181,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [_label.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
         [_arrow.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
         [_arrow.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-        [self.heightAnchor constraintEqualToConstant:46],
+        [self.heightAnchor constraintEqualToConstant:40],
     ]];
     return self;
 }
@@ -1269,7 +1269,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
     UIStackView *stack = [[UIStackView alloc] init];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 10;
+    stack.spacing = 7;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
 
@@ -1279,10 +1279,10 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         [scroll.trailingAnchor constraintEqualToAnchor:vc.view.trailingAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:vc.view.bottomAnchor],
 
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:12],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:8],
         [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-16],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
     ]];
     return stack;
@@ -1524,14 +1524,14 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
         [top addSubview:l];
     }
     [NSLayoutConstraint activateConstraints:@[
-        [big.topAnchor constraintEqualToAnchor:top.topAnchor constant:14],
+        [big.topAnchor constraintEqualToAnchor:top.topAnchor constant:12],
         [big.leadingAnchor constraintEqualToAnchor:top.leadingAnchor constant:16],
         [bigUnit.leadingAnchor constraintEqualToAnchor:big.trailingAnchor constant:6],
         [bigUnit.lastBaselineAnchor constraintEqualToAnchor:big.lastBaselineAnchor],
         [note.topAnchor constraintEqualToAnchor:big.bottomAnchor constant:6],
         [note.leadingAnchor constraintEqualToAnchor:top.leadingAnchor constant:16],
         [note.trailingAnchor constraintEqualToAnchor:top.trailingAnchor constant:-16],
-        [note.bottomAnchor constraintEqualToAnchor:top.bottomAnchor constant:-14],
+        [note.bottomAnchor constraintEqualToAnchor:top.bottomAnchor constant:-12],
     ]];
     [_stack addArrangedSubview:top];
 
@@ -1546,7 +1546,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
     UIStackView *list = [[UIStackView alloc] init];
     list.axis = UILayoutConstraintAxisVertical;
-    list.spacing = 9;
+    list.spacing = 7;
     list.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:list];
 
@@ -1579,14 +1579,14 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
     }
 
     [NSLayoutConstraint activateConstraints:@[
-        [head.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
+        [head.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
         [head.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
         [head.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
 
-        [list.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:10],
+        [list.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:8],
         [list.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
         [list.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
+        [list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12],
     ]];
     [_stack addArrangedSubview:card];
 
@@ -1714,7 +1714,7 @@ static UIStackView *BCChgInstallScroll(UIViewController *vc) {
 
     _historyStack = [[UIStackView alloc] init];
     _historyStack.axis = UILayoutConstraintAxisVertical;
-    _historyStack.spacing = 8;
+    _historyStack.spacing = 6;
     [_stack addArrangedSubview:_historyStack];
 
     _allRow = [[BCChgLinkRow alloc] initWithFrame:CGRectZero];
