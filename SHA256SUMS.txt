@@ -1,0 +1,2 @@
+f1cf6946dda0c14e2c307812884566b72cf8f247dc682fb61d91819228982d26  BatteryCycleTime_roothide.deb
+212e2d8ac28e12daa6a0644ea1765c9a2e2fd6057a23117e76f201dbd43b9937  BatteryCycleTime_rootless.deb
