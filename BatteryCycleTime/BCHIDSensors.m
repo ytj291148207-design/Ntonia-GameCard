@@ -286,6 +286,13 @@ NSDictionary *BCHIDThermalSummary(NSDictionary *hid) {
         NSDictionary *t = zones[key];
         if (t) [ordered addObject:t];
     }
+    // 一个已知区域都没有（名字全是我不认识的型号）时，至少把最热那颗列出来，
+    // 否则会出现「曲线有温度、卡片是空的」。
+    if (ordered.count == 0 && temps.count) {
+        NSDictionary *top = temps.firstObject;
+        [ordered addObject:@{@"name": top[@"name"], @"v": top[@"v"],
+                             @"zone": top[@"zone"], @"title": @"最热传感器"}];
+    }
     m[@"main"] = ordered;
     if (temps.count) m[@"hottest"] = temps.firstObject;   // 已按温度降序
     return m;

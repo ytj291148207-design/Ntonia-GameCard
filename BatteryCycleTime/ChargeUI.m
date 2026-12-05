@@ -847,7 +847,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
                 self.rows[i].bar.value = c;
                 if (c > peak) peak = c;
             }
-            self.peak.text = (peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
+            [self updateHeaderForRows:rows peak:peak];
             return;
         }
     }
@@ -865,6 +865,7 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         empty.numberOfLines = 0;
         empty.text = @"这台机型没有暴露可读的温度传感器";
         [self.listStack addArrangedSubview:empty];
+        self.title.text = @"温度";
         self.peak.text = @"";
         return;
     }
@@ -880,7 +881,17 @@ static NSDictionary *BCChgLiveOf(NSDictionary *store) {
         [self.listStack addArrangedSubview:row];
         [self.rows addObject:row];
     }
-    self.peak.text = (peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
+    [self updateHeaderForRows:rows peak:peak];
+}
+
+- (void)updateHeaderForRows:(NSArray<NSDictionary *> *)rows peak:(double)peak {
+    BOOL onlyBattery = (rows.count == 1 && [rows.firstObject[@"name"] isEqualToString:@"电池"]);
+    self.title.text = onlyBattery ? @"电池温度" : @"机身温度";
+    if (onlyBattery) {
+        self.peak.text = @"仅电池传感器可读";
+    } else {
+        self.peak.text = (peak > 0) ? [NSString stringWithFormat:@"最高 %.1f°C", peak] : @"";
+    }
 }
 
 - (void)applyRecord:(NSDictionary *)rec {
