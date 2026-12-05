@@ -29,7 +29,7 @@ static BOOL BCDark(UITraitCollection *tc) {
 // 真正把它变成「玻璃」的是 BCGlassApply 里那层 UIVisualEffectView。
 // 表格行没法逐行塞模糊（行与行之间会留拼缝），所以这里给的是略高一点的
 // 透明白，靠背景渐变自己透上来，观感和卡片是一套的。
-UIColor *BCThemeGlass(void)     { return BCDyn(255, 255, 255, .44,   255, 255, 255, .075); }
+UIColor *BCThemeGlass(void)     { return BCDyn(255, 255, 255, .38,   255, 255, 255, .075); }
 UIColor *BCThemeGlassDeep(void) { return BCDyn(255, 255, 255, .34,   255, 255, 255, .10); }
 
 // 玻璃边：亮边压在浅色背景上会「消失」，所以浅色模式给到 .72 的纯白，
@@ -126,12 +126,12 @@ UIColor *BCThemePage(void)   { return BCDyn(243, 240, 255, 1,  8, 7, 18, 1); }
         _sheen.colors  = @[(id)BCRGB(255, 255, 255, .07).CGColor, (id)[UIColor clearColor].CGColor];
     } else {
         // 浅色：底色是带紫的冷白，不是纯白——纯白上叠白色薄膜会彻底没层次。
-        _base.colors = @[(id)BCRGB(0xEC, 0xE6, 0xFF, 1).CGColor,
-                         (id)BCRGB(0xE6, 0xF4, 0xFF, 1).CGColor,
-                         (id)BCRGB(0xFC, 0xE9, 0xF6, 1).CGColor];
-        _violet.colors = @[(id)BCRGB(120, 86, 255, .46).CGColor, (id)[UIColor clearColor].CGColor];
-        _cyan.colors   = @[(id)BCRGB(48, 190, 255, .34).CGColor, (id)[UIColor clearColor].CGColor];
-        _pink.colors   = @[(id)BCRGB(255, 106, 178, .32).CGColor, (id)[UIColor clearColor].CGColor];
+        _base.colors = @[(id)BCRGB(0xE6, 0xDC, 0xFF, 1).CGColor,
+                         (id)BCRGB(0xDA, 0xEE, 0xFF, 1).CGColor,
+                         (id)BCRGB(0xFD, 0xDE, 0xF1, 1).CGColor];
+        _violet.colors = @[(id)BCRGB(120, 86, 255, .52).CGColor, (id)[UIColor clearColor].CGColor];
+        _cyan.colors   = @[(id)BCRGB(48, 190, 255, .40).CGColor, (id)[UIColor clearColor].CGColor];
+        _pink.colors   = @[(id)BCRGB(255, 96, 174, .40).CGColor, (id)[UIColor clearColor].CGColor];
         _sheen.colors  = @[(id)BCRGB(255, 255, 255, .55).CGColor, (id)[UIColor clearColor].CGColor];
     }
     [CATransaction commit];
@@ -244,7 +244,7 @@ void BCGlassApply(UIView *card, CGFloat radius) {
     // 比表格行的 BCThemeGlass 更淡——模糊本身已经提亮了一档。
     UIView *film = [UIView new];
     film.userInteractionEnabled = NO;
-    film.backgroundColor = BCDyn(255, 255, 255, .26, 255, 255, 255, .035);
+    film.backgroundColor = BCDyn(255, 255, 255, .14, 255, 255, 255, .04);
     film.translatesAutoresizingMaskIntoConstraints = NO;
     [effect.contentView addSubview:film];
 
