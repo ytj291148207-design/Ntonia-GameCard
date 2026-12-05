@@ -2698,12 +2698,12 @@ static const NSInteger BCTagDot   = 9104;
     return delta;
 }
 
-// 本轮累计放电量（mAh）。统一用「电量百分比差 × 电池容量」：
-// 百分比是系统公布、单调可信的量，容量由设置包从 IOKit 读（4436mAh 这种）。
-// 不再用 MobileGestalt 的 BatteryCurrentCapacity —— 它给的是百分比，
+// 本轮累计放电量（mAh）。主口径是「电量百分比差 × 电池容量」：百分比是系统
+// 公布、单调不回跳的量，容量由设置包从 IOKit 读（4393mAh 这种）；掉电不到 1%
+// 的那一段才用库仑计残量差补（见 BCDischargeMah）。
+// 不用 MobileGestalt 的 BatteryCurrentCapacity —— 它给的是百分比，
 // 当 mAh 差值用会算出「剩余 49mAh」「放电 3139mAh」这种错数。
 - (double)totalDischargeMah:(NSDictionary *)d {
-    // 本轮的放电量：库仑计残量差值优先（1mAh 精度），读不到才退回百分比差 × 容量。
     // PowerLog 的 totalMah 是整个查询窗口（最长 24 小时）的能耗总和，绝不拿来当本轮总量。
     return MAX(0, BCTotalDischargeMah(d));
 }
