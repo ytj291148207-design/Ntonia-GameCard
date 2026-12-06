@@ -105,3 +105,16 @@ jobs:
           else
             gh release create "$TAG" VPNControlCenter/dist/*.deb               --title "VPN切换 0.3.4 测试 ${GITHUB_RUN_NUMBER}"               --notes "Rootless + RootHide 测试包（无根 / 隐根）"
           fi
+
+      - name: Publish debs to dist branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan "dist-tmp-${GITHUB_RUN_NUMBER}"
+          git rm -rf . >/dev/null 2>&1 || true
+          mkdir -p dist
+          cp VPNControlCenter/dist/*.deb dist/
+          git add -f dist
+          git commit -m "VPN切换 0.3.4 test ${GITHUB_RUN_NUMBER}"
+          git push -f origin "HEAD:refs/heads/dist-0.3.4"
