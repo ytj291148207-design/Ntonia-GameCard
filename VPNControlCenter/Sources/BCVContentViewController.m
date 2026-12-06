@@ -813,7 +813,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     }
 
     NSTimeInterval elapsed = -[_operationStart timeIntervalSinceNow];
-    NSTimeInterval limit = _pendingTarget ? 15.0 : 7.0;
+    NSTimeInterval limit = _pendingTarget ? 25.0 : 8.0;
     if (elapsed > limit) {
         NSString *message = _pendingTarget
             ? @"连接超时，请确认 VPN 客户端允许从控制中心发起连接"

@@ -45,6 +45,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     UIView *_shakeHost;
     UIView *_pressView;
     UIView *_glyphView;
+    UIImageView *_globeImageView;
 
     CAShapeLayer *_orbitTrack;
     CAShapeLayer *_pulseRing;
@@ -142,7 +143,21 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _globe.lineWidth = 1.65;
     _globe.lineCap = kCALineCapRound;
     _globe.lineJoin = kCALineJoinRound;
+    _globe.hidden = YES;
+    _globeFill.hidden = YES;
     [_glyphView.layer addSublayer:_globe];
+
+    // 地球 logo 改用线稿图片（图三的地球，去掉箭头/轨道）。
+    _globeImageView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    _globeImageView.contentMode = UIViewContentModeScaleAspectFit;
+    _globeImageView.userInteractionEnabled = NO;
+    UIImage *globe = [UIImage imageNamed:@"GlobeGlyph"
+                                inBundle:[NSBundle bundleForClass:self.class]
+           compatibleWithTraitCollection:nil];
+    if (!globe) globe = [UIImage systemImageNamed:@"globe.americas"];
+    _globeImageView.image = [globe imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    _globeImageView.tintColor = [UIColor whiteColor];
+    [_glyphView addSubview:_globeImageView];
 
     _cometLayer = [CALayer layer];
     _cometLayer.anchorPoint = CGPointMake(0.5, 0.5);
@@ -229,7 +244,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     CGPoint center = CGPointMake(size.width / 2.0, size.height / 2.0);
 
     CGFloat globeRadius = side * 0.205;
-    CGFloat orbitRadius = side * 0.385;
+    CGFloat orbitRadius = side * 0.470;
 
     _globe.lineWidth = MAX(1.4, side * 0.036);
     _orbitTrack.lineWidth = MAX(0.9, side * 0.022);
@@ -248,6 +263,10 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _globe.path = globePath.CGPath;
     _globeFill.path = [UIBezierPath bezierPathWithOvalInRect:globeRect].CGPath;
 
+    CGFloat globeSide = side * 0.700;
+    _globeImageView.bounds = CGRectMake(0, 0, globeSide, globeSide);
+    _globeImageView.center = center;
+
     CGPathRef orbitPath = [UIBezierPath bezierPathWithOvalInRect:
         CGRectMake(center.x - orbitRadius, center.y - orbitRadius,
                    orbitRadius * 2.0, orbitRadius * 2.0)].CGPath;
@@ -256,7 +275,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     // 涟漪从地球外沿扩散出去：路径以地球圆心为中心，
     // 同时必须给 layer 一个覆盖整个 glyph 的 bounds，
     // 否则 transform.scale 会绕 (0,0) 放大，光波会整体往右下漂。
-    CGFloat rippleRadius = globeRadius + _globe.lineWidth * 0.9;
+    CGFloat rippleRadius = side * 0.365;
     UIBezierPath *ripplePath = [UIBezierPath bezierPathWithOvalInRect:
         CGRectMake(center.x - rippleRadius, center.y - rippleRadius,
                    rippleRadius * 2.0, rippleRadius * 2.0)];
@@ -432,34 +451,41 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
 - (void)bcv_applyPaletteAnimated:(BOOL)animated {
     BOOL on = _connected;
-    BOOL visible = on || _busy;
-    // 未连接不画任何底，只留控制中心原始背景 + 图案；
-    // 连接成功才淡入系统玻璃底和蓝色叠层。
-    BOOL glassOn = on;
-    UIColor *ink = glassOn
-        ? [UIColor whiteColor]
-        : [[UIColor labelColor] resolvedColorWithTraitCollection:self.traitCollection];
-    UIColor *accent = BCVAccentColor();
-    UIColor *bright = [UIColor colorWithRed:0.44 green:0.73 blue:1.0 alpha:1.0];
-
-    UIColor *borderColor = glassOn
-        ? [BCVColor(0x6FB6FF, 1.0) colorWithAlphaComponent:_busy ? 0.42 : 0.34]
-        : [UIColor clearColor];
+    BOOL busy = _busy;
+    // 未连接：系统模块同款深色玻璃 + 白色地球；
+    // 已连接：白色底（原生白底）+ 黑色地球。只保留地球本身，不画轨道。
+    UIColor *borderColor = on
+        ? [UIColor colorWithWhite:0.0 alpha:0.07]
+        : [UIColor colorWithWhite:1.0 alpha:0.10];
     BCVSetLayerValue(self.layer, @"borderColor", BCVCGColor(borderColor.CGColor), animated, 0.32);
 
-    BCVSetLayerValue(_globe, @"strokeColor",
-                     BCVCGColor([ink colorWithAlphaComponent:0.94].CGColor), animated, 0.32);
-    BCVSetLayerValue(_globeFill, @"fillColor",
-                     BCVCGColor((glassOn ? [bright colorWithAlphaComponent:0.20] : [UIColor clearColor]).CGColor),
-                     animated, 0.32);
+    UIColor *globeTint = on ? BCVColor(0x11151C, 1.0) : [UIColor whiteColor];
+    if (animated && ![_globeImageView.tintColor isEqual:globeTint]) {
+        [UIView transitionWithView:_globeImageView duration:0.26
+                           options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                        animations:^{
+            self->_globeImageView.tintColor = globeTint;
+        } completion:nil];
+    } else {
+        _globeImageView.tintColor = globeTint;
+    }
+
+    // 白色底：盖在深色玻璃上，形成原生白底。
+    _surfaceGradient.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.97].CGColor,
+                                (id)[BCVColor(0xF2F6FB, 0.97) CGColor]];
+    BCVSetLayerValue(_surfaceGradient, @"opacity", @(on ? 1.0 : 0.0), animated, 0.30);
+
+    // 轨道/彗星只在连接中出现；连上后只留地球。
+    UIColor *accent = BCVAccentColor();
+    UIColor *bright = [UIColor colorWithRed:0.38 green:0.70 blue:1.0 alpha:1.0];
     BCVSetLayerValue(_orbitTrack, @"strokeColor",
-                     BCVCGColor([ink colorWithAlphaComponent:glassOn ? 0.30 : 0.20].CGColor),
-                     animated, 0.32);
+                     BCVCGColor([bright colorWithAlphaComponent:0.30].CGColor), animated, 0.20);
+    BCVSetLayerValue(_orbitTrack, @"opacity", @(busy ? 1.0 : 0.0), animated, 0.20);
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
         (id)[bright colorWithAlphaComponent:0.34].CGColor,
-        (id)[bright colorWithAlphaComponent:0.90].CGColor,
+        (id)[bright colorWithAlphaComponent:0.92].CGColor,
         (id)[UIColor whiteColor].CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headHalo, @"colors", @[
@@ -469,11 +495,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     ], animated, 0.32);
     BCVSetLayerValue(_headDot, @"backgroundColor", BCVCGColor(bright.CGColor), animated, 0.32);
 
-    BCVSetLayerValue(_glassView.layer, @"opacity", @(glassOn ? 1.0 : 0.0), animated, 0.30);
-    BCVSetLayerValue(_surfaceGradient, @"opacity", @(glassOn ? 1.0 : 0.0), animated, 0.30);
-
-    [self bcv_animateCometOpacity:visible ? 1.0 : 0.0];
-    BCVSetLayerValue(_headHalo, @"opacity", @(visible ? 0.95 : 0.0), animated, 0.32);
+    [self bcv_animateCometOpacity:busy ? 1.0 : 0.0];
+    BCVSetLayerValue(_headHalo, @"opacity", @(busy ? 0.95 : 0.0), animated, 0.32);
 }
 
 - (void)bcv_animateCometOpacity:(CGFloat)opacity {

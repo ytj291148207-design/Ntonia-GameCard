@@ -320,9 +320,43 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
 - (BOOL)bcv_setEntry:(BCVVPNEntry *)entry connected:(BOOL)connected {
     if (!entry) return NO;
 
-    // 只走 VPNConnection 的 connect/disconnect，和点击磁贴的路径完全一致。
-    // 之前这里还会再调一次设置里的 setPersonalVPNActive，切换不同 VPN 时
-    // 系统会弹“确认客户端连接”；去掉第二次调用后列表切换和点磁贴一样安静。
+    // App VPN 没有系统配置可切，直接操作隧道。
+    if (entry.grade == BCVVPNGradeApp) {
+        id connection = [self bcv_connectionForEntry:entry];
+        SEL direct = NSSelectorFromString(connected ? @"connect" : @"disconnect");
+        if (![connection respondsToSelector:direct]) {
+            NSLog(@"[VPN切换] App VPN 隧道方法不可用: %@", entry.name);
+            return NO;
+        }
+        @try {
+            ((void (*)(id, SEL))objc_msgSend)(connection, direct);
+            return YES;
+        } @catch (NSException *exception) {
+            NSLog(@"[VPN切换] App VPN 隧道操作失败: %@", exception);
+            return NO;
+        }
+    }
+
+    // 系统 VPN 必须走设置里的开关：它会先切换“当前配置”再连接。
+    // 只调 VPNConnection connect 时，切到另一条会因为系统配置没切过去而超时。
+    SEL primary = entry.grade == BCVVPNGradePersonal
+        ? NSSelectorFromString(@"setPersonalVPNActive:specifier:")
+        : NSSelectorFromString(@"setEnterpriseVPNActive:specifier:");
+    SEL fallback = entry.grade == BCVVPNGradePersonal
+        ? NSSelectorFromString(@"setEnterpriseVPNActive:specifier:")
+        : NSSelectorFromString(@"setPersonalVPNActive:specifier:");
+    SEL target = [_controller respondsToSelector:primary] ? primary :
+                 ([_controller respondsToSelector:fallback] ? fallback : NULL);
+    if (target) {
+        @try {
+            ((void (*)(id, SEL, BOOL, id))objc_msgSend)(_controller, target, connected, entry.specifier);
+            return YES;
+        } @catch (NSException *exception) {
+            NSLog(@"[VPN切换] 系统 VPN 开关失败: %@", exception);
+        }
+    }
+
+    // 老系统兜底：直接操作隧道。
     id connection = [self bcv_connectionForEntry:entry];
     SEL direct = NSSelectorFromString(connected ? @"connect" : @"disconnect");
     if ([connection respondsToSelector:direct]) {
@@ -333,29 +367,7 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
             NSLog(@"[VPN切换] VPN 隧道操作失败: %@", exception);
         }
     }
-
-    if (entry.grade == BCVVPNGradeApp) {
-        NSLog(@"[VPN切换] App VPN 隧道方法不可用: %@", entry.name);
-        return NO;
-    }
-
-    // 老系统兜底：没有 VPNConnection 时才走设置里的个人/企业开关。
-    SEL primary = entry.grade == BCVVPNGradePersonal
-        ? NSSelectorFromString(@"setPersonalVPNActive:specifier:")
-        : NSSelectorFromString(@"setEnterpriseVPNActive:specifier:");
-    SEL fallback = entry.grade == BCVVPNGradePersonal
-        ? NSSelectorFromString(@"setEnterpriseVPNActive:specifier:")
-        : NSSelectorFromString(@"setPersonalVPNActive:specifier:");
-    SEL target = [_controller respondsToSelector:primary] ? primary :
-                 ([_controller respondsToSelector:fallback] ? fallback : NULL);
-    if (!target) return NO;
-    @try {
-        ((void (*)(id, SEL, BOOL, id))objc_msgSend)(_controller, target, connected, entry.specifier);
-        return YES;
-    } @catch (NSException *exception) {
-        NSLog(@"[VPN切换] 系统 VPN 开关失败: %@", exception);
-        return NO;
-    }
+    return NO;
 }
 
 - (BOOL)activateEntry:(BCVVPNEntry *)entry {
