@@ -414,7 +414,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     BOOL on = _connected;
     BOOL visible = on || _busy;
     // 关闭态不铺底：图案直接贴在控制中心背景上，所以用随亮暗模式变化的 labelColor。
-    UIColor *ink = [UIColor labelColor];
+    // 必须按当前 traitCollection 解析，否则可能拿到默认（浅色）的黑色，深色控制中心里会看不见。
+    UIColor *ink = [[UIColor labelColor] resolvedColorWithTraitCollection:self.traitCollection];
     UIColor *accent = BCVAccentColor();
     UIColor *bright = BCVAccentBrightColor();
 
