@@ -236,13 +236,13 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     // 尾巴：从 -tailSpan 到 0（头部在 3 点钟方向），由 cometLayer 整体旋转。
     // 做一个“头粗尾尖”的水滴形，而不是等宽圆弧——等宽弧看起来像进度环。
-    CGFloat tailThickness = MAX(1.8, side * 0.052);
+    CGFloat tailThickness = MAX(1.9, side * 0.060);
     UIBezierPath *tailPath = [UIBezierPath bezierPath];
     const NSInteger tailSteps = 64;
     for (NSInteger i = 0; i <= tailSteps; i++) {
         CGFloat f = (CGFloat)i / (CGFloat)tailSteps;
         CGFloat angle = -kBCVTailSpan + kBCVTailSpan * f;
-        CGFloat thickness = tailThickness * pow(f, 1.35);
+        CGFloat thickness = tailThickness * pow(f, 0.95);
         CGFloat radius = orbitRadius + thickness * 0.5;
         CGPoint point = CGPointMake(center.x + radius * cos(angle),
                                     center.y + radius * sin(angle));
@@ -252,7 +252,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     for (NSInteger i = tailSteps; i >= 0; i--) {
         CGFloat f = (CGFloat)i / (CGFloat)tailSteps;
         CGFloat angle = -kBCVTailSpan + kBCVTailSpan * f;
-        CGFloat thickness = tailThickness * pow(f, 1.35);
+        CGFloat thickness = tailThickness * pow(f, 0.95);
         CGFloat radius = orbitRadius - thickness * 0.5;
         CGPoint point = CGPointMake(center.x + radius * cos(angle),
                                     center.y + radius * sin(angle));
@@ -274,7 +274,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _headHalo.bounds = CGRectMake(0, 0, haloSize, haloSize);
     _headHalo.position = head;
 
-    CGFloat dotDiameter = MAX(3.0, side * 0.072);
+    CGFloat dotDiameter = MAX(3.2, side * 0.078);
     _headDot.bounds = CGRectMake(0, 0, dotDiameter, dotDiameter);
     _headDot.position = head;
     _headDot.cornerRadius = dotDiameter / 2.0;
@@ -424,8 +424,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
-        (id)[accent colorWithAlphaComponent:0.28].CGColor,
-        (id)[accent colorWithAlphaComponent:0.82].CGColor,
+        (id)[accent colorWithAlphaComponent:0.30].CGColor,
+        (id)[accent colorWithAlphaComponent:0.85].CGColor,
         (id)bright.CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headHalo, @"colors", @[
