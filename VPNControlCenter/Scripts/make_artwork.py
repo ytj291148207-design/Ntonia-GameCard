@@ -69,6 +69,29 @@ def ring_mask(size, cx, cy, radius, width, start_deg=0.0, end_deg=360.0):
     return mask
 
 
+def tapered_arc_mask(size, cx, cy, radius, thickness, start_deg, end_deg, steps=96):
+    """头粗尾尖的水滴形拖尾蒙版，比等宽圆弧更像彗星。"""
+    mask = Image.new("L", (size, size), 0)
+    outer, inner = [], []
+    span = end_deg - start_deg
+    for i in range(steps + 1):
+        f = i / steps
+        a = math.radians(start_deg + span * f)
+        t = thickness * (f ** 1.35)
+        outer.append((cx + (radius + t * 0.5) * math.cos(a),
+                      cy + (radius + t * 0.5) * math.sin(a)))
+        inner.append((cx + (radius - t * 0.5) * math.cos(a),
+                      cy + (radius - t * 0.5) * math.sin(a)))
+    md = ImageDraw.Draw(mask)
+    md.polygon(outer + inner[::-1], fill=255)
+    a = math.radians(end_deg)
+    hx = cx + radius * math.cos(a)
+    hy = cy + radius * math.sin(a)
+    r = thickness / 2.0
+    md.ellipse((hx - r, hy - r, hx + r, hy + r), fill=255)
+    return mask
+
+
 def colorize(mask, color):
     layer = Image.new("RGBA", mask.size, color[:3] + (0,))
     alpha = mask.point(lambda v: int(v * color[3] / 255.0))
@@ -88,12 +111,13 @@ def draw_glyph(size, globe_color, orbit_color, track_color, dot_color,
     lw_globe = max(2, int(round(unit * 0.036)))
     lw_orbit = max(2, int(round(unit * 0.050)))
     lw_track = max(1, int(round(unit * 0.020)))
-    arc_start, arc_end = -90.0, 18.0
+    arc_start, arc_end = -174.0, -48.0
+
+    arc_mask = tapered_arc_mask(size, cx, cy, orbit_r, lw_orbit, arc_start, arc_end)
 
     if glow_color and glow_strength > 0:
-        glow_mask = ring_mask(size, cx, cy, orbit_r, int(lw_orbit * 2.4), arc_start, arc_end)
-        glow = colorize(glow_mask, glow_color)
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, unit * 0.024)))
+        glow = colorize(arc_mask, glow_color)
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, unit * 0.028)))
         alpha = glow.getchannel("A").point(lambda v: int(v * glow_strength))
         glow.putalpha(alpha)
         canvas = Image.alpha_composite(canvas, glow)
@@ -118,7 +142,7 @@ def draw_glyph(size, globe_color, orbit_color, track_color, dot_color,
                  outline=globe_color, width=lw_globe)
 
     # 高亮轨道弧 + 彗星点
-    arc = colorize(ring_mask(size, cx, cy, orbit_r, lw_orbit, arc_start, arc_end), orbit_color)
+    arc = colorize(arc_mask, orbit_color)
     canvas = Image.alpha_composite(canvas, arc)
     draw = ImageDraw.Draw(canvas)
     dot_r = unit * 0.040
@@ -177,7 +201,7 @@ def sileo_icon(size=1024):
 
     glyph_side = int(W * 1.10)
     glyph = draw_glyph(glyph_side, WHITE, CYAN, (255, 255, 255, 58), WHITE,
-                       glow_color=(64, 156, 255, 255), glow_strength=0.75)
+                       glow_color=(64, 156, 255, 255), glow_strength=0.45)
     inset = (glyph_side - W) // 2
     glyph = glyph.crop((inset, inset, inset + W, inset + W))
     icon = Image.alpha_composite(bg, glyph)
@@ -250,7 +274,7 @@ def main():
          os.path.join(ART, "RepoIcon.png"))
 
     glyph = draw_glyph(1024, WHITE, CYAN, (255, 255, 255, 58), WHITE,
-                       glow_color=(64, 156, 255, 255), glow_strength=0.55)
+                       glow_color=(64, 156, 255, 255), glow_strength=0.35)
     save(glyph, os.path.join(ART, "Glyph-1024.png"))
 
 

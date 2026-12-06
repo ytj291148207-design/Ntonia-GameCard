@@ -32,7 +32,7 @@ LDID="${THEOS:-$HOME/theos}/bin/ldid"
 test -n "$LDID"
 "$LDID" -S "$BIN"
 
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.3.0+roothide/m' "$ROOT/DEBIAN/control"
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version:.*$/Version: 0.3.1+roothide/m' "$ROOT/DEBIAN/control"
 
 mkdir -p "$(dirname "$dst")"
 dpkg-deb -Zlzma --root-owner-group -b "$ROOT" "$dst" || \

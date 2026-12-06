@@ -1,8 +1,8 @@
-# VPN切换 · 控制中心模块 0.3.0
+# VPN切换 · 控制中心模块 0.3.1
 
 一个 iOS 越狱控制中心（Control Center）模块：轻点开关当前 VPN，长按展开列表切换，列表支持上下滑动，带完整的连接/断开动效。
 
-**0.3.0 是按新结构重写的版本**，保留了 0.2.0-test4 里验证过的 `VPNController` / `VPNConnectionStore` 调用方式，界面、状态机、图标和动画全部重做。
+**0.3.1 是 0.3.0 的轨道/辉光修订版**：把等宽轨道弧改成头粗尾尖的水滴拖尾，去掉整块背景泛光和呼吸，成功时只留一圈细涟漪。0.3.0 本身是按新结构重写的版本，保留了 0.2.0-test4 里验证过的 `VPNController` / `VPNConnectionStore` 调用方式。
 
 ![预览](Artwork/preview.png)
 
@@ -122,6 +122,7 @@ VPNControlCenter/
 │   └── BCVTheme.*                     配色、圆角、触感
 ├── Resources/                         Info.plist 与图标
 ├── Scripts/make_artwork.py            图标生成
+├── Scripts/make_orbit_preview.py      彗星轨道动效预览生成
 ├── Preview/cc-preview.html            设计预览源文件
 ├── Frameworks/ControlCenterUIKit.tbd
 ├── headers/
@@ -148,6 +149,7 @@ VPNControlCenter/
 
 ## 版本
 
+- **0.3.1**：彗星轨道重做（水滴拖尾、头部柔光、成功涟漪），移除整块背景泛光/呼吸；图标与预览同步。
 - **0.3.0**：重写 UI/状态机/动画；矢量图标；高对比展开面板；滚动与收起手势交接；Sileo/设置图标重绘；失败/超时反馈；记住上次 VPN。
 - 0.2.0-test4：旧版（full-bleed platter、App VPN 隧道切换）。
 
