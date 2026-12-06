@@ -40,6 +40,25 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 }
 @end
 
+// 展开卡的宽度比控制中心给的容器窄，两侧会留白。
+// 让根视图在卡片外的区域直接穿透，这样点空白处仍然能触发控制中心自己的收起。
+@interface BCVHostView : UIView
+@property (nonatomic, weak) UIView *bcv_interactiveView;
+@property (nonatomic, assign) BOOL bcv_passthroughOutsideInteractiveView;
+@end
+
+@implementation BCVHostView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.bcv_passthroughOutsideInteractiveView && self.bcv_interactiveView) {
+        CGPoint local = [self convertPoint:point toView:self.bcv_interactiveView];
+        if (![self.bcv_interactiveView pointInside:local withEvent:event]) {
+            return nil;
+        }
+    }
+    return [super hitTest:point withEvent:event];
+}
+@end
+
 @interface BCVContentViewController ()
 @property (nonatomic, strong) BCVTileView *tileView;
 @property (nonatomic, strong) BCVPanelView *panelView;
@@ -82,7 +101,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 #pragma mark - 生命周期
 
 - (void)loadView {
-    self.view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 64)];
+    self.view = [[BCVHostView alloc] initWithFrame:CGRectMake(0, 0, 320, 64)];
     self.view.backgroundColor = [UIColor clearColor];
     self.view.clipsToBounds = NO;
 
@@ -147,6 +166,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 - (void)bcv_buildPanel {
     _panelView = [[BCVPanelView alloc] initWithFrame:self.view.bounds];
     _panelView.hidden = YES;
+    if ([self.view isKindOfClass:[BCVHostView class]]) {
+        ((BCVHostView *)self.view).bcv_interactiveView = _panelView;
+    }
     _panelView.alpha = 1.0;
     [self.view addSubview:_panelView];
 
@@ -804,6 +826,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     if (willTransition) {
         [[BCVVPNStore sharedStore] reloadEntries];
+        if ([self.view isKindOfClass:[BCVHostView class]]) {
+            ((BCVHostView *)self.view).bcv_passthroughOutsideInteractiveView = YES;
+        }
         _panelView.hidden = NO;
         _panelView.alpha = 1.0;
         _tileView.alpha = 0.0;
@@ -816,6 +841,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
     } else {
+        if ([self.view isKindOfClass:[BCVHostView class]]) {
+            ((BCVHostView *)self.view).bcv_passthroughOutsideInteractiveView = NO;
+        }
         _tileView.userInteractionEnabled = YES;
         _tileView.accessibilityElementsHidden = NO;
         // 面板和磁贴交叉淡入淡出，收起过程中不会出现“空窗”或深色方块。
