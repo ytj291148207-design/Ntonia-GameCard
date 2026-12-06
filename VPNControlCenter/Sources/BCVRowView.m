@@ -59,12 +59,12 @@
 
     _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _titleLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
-    _titleLabel.textColor = BCVColor(0xF4F7FC, 1.0);
+    _titleLabel.textColor = BCVGlassTextColor();
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
     _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _subtitleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-    _subtitleLabel.textColor = BCVColor(0x8CA0BA, 1.0);
+    _subtitleLabel.textColor = BCVGlassSecondaryTextColor();
     _subtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
     _textStack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _subtitleLabel]];
@@ -82,12 +82,12 @@
 
     _checkView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
     _checkView.translatesAutoresizingMaskIntoConstraints = NO;
-    _checkView.tintColor = BCVColor(0x5FA8FF, 1.0);
+    _checkView.tintColor = BCVGlassBlueTextColor();
     _checkView.contentMode = UIViewContentModeScaleAspectFit;
 
     _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    _spinner.color = BCVAccentBrightColor();
+    _spinner.color = BCVGlassBlueTextColor();
     _spinner.hidesWhenStopped = YES;
 
     _accessoryStack = [[UIStackView alloc] initWithArrangedSubviews:@[_connectedPill, _checkView, _spinner]];
@@ -158,21 +158,24 @@
     UIImage *icon = [UIImage systemImageNamed:(entry.grade == BCVVPNGradeApp ? @"app.fill" : @"lock.shield.fill")];
     _iconView.image = [icon imageWithConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIFontWeightSemibold]];
 
-    UIColor *accent = connected ? BCVSuccessColor() : (selected ? BCVAccentBrightColor() : BCVColor(0x8FA6C4, 1.0));
+    UIColor *accent = connected ? BCVGlassGreenTextColor()
+                                : (selected ? BCVGlassBlueTextColor() : BCVGlassGrayTextColor());
     _iconView.tintColor = accent;
-    _iconWrap.backgroundColor = [accent colorWithAlphaComponent:connected ? 0.13 : (selected ? 0.13 : 0.07)];
+    _iconWrap.backgroundColor = [accent colorWithAlphaComponent:connected ? 0.12 : (selected ? 0.12 : 0.07)];
     _accentBar.backgroundColor = accent;
     _accentBar.hidden = !(connected || selected);
 
-    _baseColor = connected ? BCVColor(0x0F2019, 1.0)
-                           : (selected ? BCVColor(0x101C31, 1.0) : BCVColor(0x111A2B, 1.0));
-    _highlightColor = connected ? BCVColor(0x163126, 1.0)
-                                : (selected ? BCVColor(0x172741, 1.0) : BCVColor(0x1A2438, 1.0));
+    _baseColor = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.15]
+                           : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.12]
+                                       : BCVGlassRowColor());
+    _highlightColor = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.23]
+                                : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.20]
+                                            : BCVGlassRowPressedColor());
     self.backgroundColor = _baseColor;
 
     UIColor *border = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.30]
-                                 : (selected ? [BCVAccentBrightColor() colorWithAlphaComponent:0.36]
-                                             : [UIColor colorWithWhite:1.0 alpha:0.055]);
+                                 : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.32]
+                                             : BCVGlassBorderColor());
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.layer.borderColor = border.CGColor;
@@ -187,7 +190,7 @@
         _checkView.hidden = YES;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        self.layer.borderColor = [BCVAccentBrightColor() colorWithAlphaComponent:0.45].CGColor;
+        self.layer.borderColor = [BCVAccentColor() colorWithAlphaComponent:0.50].CGColor;
         [CATransaction commit];
     } else {
         [_spinner stopAnimating];

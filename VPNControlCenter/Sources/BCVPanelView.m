@@ -3,10 +3,9 @@
 #import <QuartzCore/QuartzCore.h>
 
 @implementation BCVPanelView {
-    CAGradientLayer *_baseGradient;
-    CAGradientLayer *_accentGlow;
-    CAGradientLayer *_topEdge;
-    CAGradientLayer *_bottomGlow;
+    UIVisualEffectView *_glassView;
+    UIView *_whiteTint;
+    UIView *_topEdge;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -22,69 +21,54 @@
 }
 
 - (void)bcv_commonInit {
-    self.backgroundColor = BCVPanelTopColor();
-    self.layer.masksToBounds = YES;
+    self.backgroundColor = [UIColor clearColor];
     self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    self.layer.borderColor = [BCVColor(0x5A8CFF, 0.24) CGColor];
-    self.cornerRadius = 27.0;
+    self.layer.masksToBounds = NO;
+    self.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.layer.shadowOpacity = 0.20;
+    self.layer.shadowRadius = 26.0;
+    self.layer.shadowOffset = CGSizeMake(0, 14);
 
-    _baseGradient = [CAGradientLayer layer];
-    _baseGradient.startPoint = CGPointMake(0.5, 0.0);
-    _baseGradient.endPoint = CGPointMake(0.5, 1.0);
-    _baseGradient.colors = @[(id)[BCVPanelTopColor() CGColor],
-                             (id)[BCVPanelBottomColor() CGColor]];
-    [self.layer addSublayer:_baseGradient];
+    // 系统原生白色半透玻璃：SystemMaterialLight 本身就是浅色材质，
+    // 深色控制中心里也保持白色玻璃，不再是自定义的深墨蓝面板。
+    _glassView = [[UIVisualEffectView alloc] initWithEffect:
+                  [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
+    _glassView.userInteractionEnabled = NO;
+    _glassView.layer.cornerCurve = kCACornerCurveContinuous;
+    _glassView.layer.masksToBounds = YES;
+    [self addSubview:_glassView];
 
-    _accentGlow = [CAGradientLayer layer];
-    _accentGlow.type = kCAGradientLayerRadial;
-    _accentGlow.startPoint = CGPointMake(0.18, 0.0);
-    _accentGlow.endPoint = CGPointMake(1.05, 1.0);
-    _accentGlow.colors = @[(id)[BCVColor(0x2F7BFF, 0.30) CGColor],
-                           (id)[BCVColor(0x1E4FB8, 0.10) CGColor],
-                           (id)[BCVColor(0x0A1020, 0.0) CGColor]];
-    _accentGlow.locations = @[@0.0, @0.45, @0.78];
-    [self.layer addSublayer:_accentGlow];
+    _whiteTint = [[UIView alloc] initWithFrame:CGRectZero];
+    _whiteTint.userInteractionEnabled = NO;
+    _whiteTint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
+    _whiteTint.layer.masksToBounds = YES;
+    [self addSubview:_whiteTint];
 
-    _bottomGlow = [CAGradientLayer layer];
-    _bottomGlow.type = kCAGradientLayerRadial;
-    _bottomGlow.startPoint = CGPointMake(0.92, 1.0);
-    _bottomGlow.endPoint = CGPointMake(0.0, 0.1);
-    _bottomGlow.colors = @[(id)[BCVColor(0x1A4E9E, 0.16) CGColor],
-                           (id)[BCVColor(0x0A1020, 0.0) CGColor]];
-    [self.layer addSublayer:_bottomGlow];
+    _topEdge = [[UIView alloc] initWithFrame:CGRectZero];
+    _topEdge.userInteractionEnabled = NO;
+    _topEdge.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    [self addSubview:_topEdge];
 
-    _topEdge = [CAGradientLayer layer];
-    _topEdge.startPoint = CGPointMake(0.0, 0.5);
-    _topEdge.endPoint = CGPointMake(1.0, 0.5);
-    _topEdge.colors = @[(id)[BCVColor(0x4C9BFF, 0.0) CGColor],
-                        (id)[BCVColor(0x7DBAFF, 0.85) CGColor],
-                        (id)[BCVColor(0x4C9BFF, 0.0) CGColor]];
-    _topEdge.locations = @[@0.0, @0.5, @1.0];
-    [self.layer addSublayer:_topEdge];
+    self.cornerRadius = 30.0;
 }
 
 - (void)setCornerRadius:(CGFloat)cornerRadius {
     _cornerRadius = cornerRadius;
-    self.layer.cornerRadius = cornerRadius;
+    _glassView.layer.cornerRadius = cornerRadius;
+    self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds
+                                                       cornerRadius:cornerRadius].CGPath;
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.bounds;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _baseGradient.frame = bounds;
-    _accentGlow.frame = CGRectMake(-CGRectGetWidth(bounds) * 0.30,
-                                   -CGRectGetHeight(bounds) * 0.55,
-                                   CGRectGetWidth(bounds) * 1.15,
-                                   CGRectGetHeight(bounds) * 1.10);
-    _bottomGlow.frame = CGRectMake(CGRectGetWidth(bounds) * 0.25,
-                                   CGRectGetHeight(bounds) * 0.35,
-                                   CGRectGetWidth(bounds) * 0.95,
-                                   CGRectGetHeight(bounds) * 0.85);
-    _topEdge.frame = CGRectMake(0, 0, CGRectGetWidth(bounds), 1.0);
-    [CATransaction commit];
+    _glassView.frame = bounds;
+    _whiteTint.frame = bounds;
+    _glassView.layer.cornerRadius = self.cornerRadius;
+    _whiteTint.layer.cornerRadius = self.cornerRadius;
+    _topEdge.frame = CGRectMake(18.0, 0.0, MAX(0.0, CGRectGetWidth(bounds) - 36.0), 0.8);
+    self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds
+                                                       cornerRadius:self.cornerRadius].CGPath;
 }
 
 @end

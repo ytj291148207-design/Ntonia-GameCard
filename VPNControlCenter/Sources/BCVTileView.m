@@ -39,6 +39,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 @end
 
 @implementation BCVTileView {
+    UIVisualEffectView *_glassView;
+    UIView *_tintView;
     CAGradientLayer *_surfaceGradient;
     UIView *_shakeHost;
     UIView *_pressView;
@@ -84,12 +86,27 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.motionEnabled = YES;
 
+    // 系统模块那种玻璃底：深色 chrome 材质 + 轻微暗色叠层。
+    _glassView = [[UIVisualEffectView alloc] initWithEffect:
+                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    _glassView.userInteractionEnabled = NO;
+    _glassView.layer.cornerCurve = kCACornerCurveContinuous;
+    _glassView.layer.masksToBounds = YES;
+    [self addSubview:_glassView];
+
+    // 已连接时叠一层蓝色玻璃，未连接时完全透明。
+    _tintView = [[UIView alloc] initWithFrame:self.bounds];
+    _tintView.userInteractionEnabled = NO;
+    _tintView.backgroundColor = [UIColor clearColor];
+    [self addSubview:_tintView];
+
     _surfaceGradient = [CAGradientLayer layer];
     _surfaceGradient.startPoint = CGPointMake(0.5, 0.0);
     _surfaceGradient.endPoint = CGPointMake(0.5, 1.0);
-    _surfaceGradient.colors = @[(id)[UIColor whiteColor].CGColor,
-                                (id)[BCVColor(0xF1F5FB, 1.0) CGColor]];
-    [self.layer addSublayer:_surfaceGradient];
+    _surfaceGradient.colors = @[(id)[BCVColor(0x2F7BFF, 0.46) CGColor],
+                                (id)[BCVColor(0x0A6CFF, 0.30) CGColor]];
+    _surfaceGradient.opacity = 0.0;
+    [_tintView.layer addSublayer:_surfaceGradient];
 
     _shakeHost = [[UIView alloc] initWithFrame:self.bounds];
     _shakeHost.userInteractionEnabled = NO;
@@ -186,7 +203,10 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _surfaceGradient.frame = bounds;
+    _glassView.frame = bounds;
+    _glassView.layer.cornerRadius = radius;
+    _tintView.frame = bounds;
+    _surfaceGradient.frame = _tintView.bounds;
     [CATransaction commit];
 
     _shakeHost.frame = bounds;
@@ -413,39 +433,37 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 - (void)bcv_applyPaletteAnimated:(BOOL)animated {
     BOOL on = _connected;
     BOOL visible = on || _busy;
-    // 关闭态不铺底：图案直接贴在控制中心背景上，所以用随亮暗模式变化的 labelColor。
-    // 必须按当前 traitCollection 解析，否则可能拿到默认（浅色）的黑色，深色控制中心里会看不见。
-    UIColor *ink = [[UIColor labelColor] resolvedColorWithTraitCollection:self.traitCollection];
+    // 玻璃底上统一用白色图案（更接近系统模块图标），连接后叠一层蓝色玻璃。
+    UIColor *ink = [UIColor whiteColor];
     UIColor *accent = BCVAccentColor();
-    UIColor *bright = BCVAccentBrightColor();
+    UIColor *bright = [UIColor colorWithRed:0.55 green:0.78 blue:1.0 alpha:1.0];
 
-    // 关闭过程中（busy 且目标是关）底色先撤掉，避免“已经点了关还亮着白底”。
-    BOOL surfaceOn = on && !(_busy && !_targetOn);
+    // 关闭过程中（busy 且目标是关）蓝底先撤掉，避免“已经点了关还亮着蓝底”。
+    BOOL tintOn = on && !(_busy && !_targetOn);
     UIColor *borderColor = on
-        ? [accent colorWithAlphaComponent:_busy ? 0.24 : 0.15]
-        : [UIColor clearColor];
+        ? [BCVColor(0x6FB6FF, 1.0) colorWithAlphaComponent:_busy ? 0.42 : 0.32]
+        : [UIColor colorWithWhite:1.0 alpha:0.09];
     BCVSetLayerValue(self.layer, @"borderColor", BCVCGColor(borderColor.CGColor), animated, 0.32);
 
     BCVSetLayerValue(_globe, @"strokeColor",
-                     BCVCGColor((on ? accent : [ink colorWithAlphaComponent:0.90]).CGColor), animated, 0.32);
+                     BCVCGColor([ink colorWithAlphaComponent:0.94].CGColor), animated, 0.32);
     BCVSetLayerValue(_globeFill, @"fillColor",
-                     BCVCGColor((on ? [accent colorWithAlphaComponent:0.085] : [UIColor clearColor]).CGColor),
+                     BCVCGColor((on ? [bright colorWithAlphaComponent:0.20] : [UIColor clearColor]).CGColor),
                      animated, 0.32);
     BCVSetLayerValue(_orbitTrack, @"strokeColor",
-                     BCVCGColor((on ? [accent colorWithAlphaComponent:0.12]
-                                    : [ink colorWithAlphaComponent:0.16]).CGColor),
+                     BCVCGColor([ink colorWithAlphaComponent:(on ? 0.30 : 0.18)].CGColor),
                      animated, 0.32);
-    BCVSetLayerValue(_surfaceGradient, @"opacity", @(surfaceOn ? 1.0 : 0.0), animated, 0.30);
+    BCVSetLayerValue(_surfaceGradient, @"opacity", @(tintOn ? 1.0 : 0.0), animated, 0.30);
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
-        (id)[accent colorWithAlphaComponent:0.30].CGColor,
-        (id)[accent colorWithAlphaComponent:0.85].CGColor,
-        (id)bright.CGColor,
+        (id)[bright colorWithAlphaComponent:0.34].CGColor,
+        (id)[bright colorWithAlphaComponent:0.90].CGColor,
+        (id)[UIColor whiteColor].CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headHalo, @"colors", @[
-        (id)[bright colorWithAlphaComponent:0.62].CGColor,
-        (id)[accent colorWithAlphaComponent:0.20].CGColor,
+        (id)[bright colorWithAlphaComponent:0.58].CGColor,
+        (id)[accent colorWithAlphaComponent:0.22].CGColor,
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headDot, @"backgroundColor", BCVCGColor(bright.CGColor), animated, 0.32);
@@ -453,10 +471,6 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     [self bcv_animateCometOpacity:visible ? 1.0 : 0.0];
     BCVSetLayerValue(_headHalo, @"opacity", @(visible ? 0.95 : 0.0), animated, 0.32);
 
-    NSArray *surfaceColors = on
-        ? @[(id)[UIColor whiteColor].CGColor, (id)[BCVColor(0xEAF3FF, 1.0) CGColor]]
-        : @[(id)[UIColor whiteColor].CGColor, (id)[BCVColor(0xF1F5FB, 1.0) CGColor]];
-    BCVSetLayerValue(_surfaceGradient, @"colors", surfaceColors, animated, 0.32);
 }
 
 - (void)bcv_animateCometOpacity:(CGFloat)opacity {

@@ -114,11 +114,14 @@
     overflow: hidden;
   }
   .tile.on {
-    background: linear-gradient(180deg, #ffffff 0%, #eaf3ff 100%);
-    box-shadow: inset 0 0 0 1px rgba(10,108,255,.16), 0 8px 22px rgba(0,0,0,.22);
+    background: linear-gradient(180deg, rgba(47,123,255,.62) 0%, rgba(10,108,255,.42) 100%);
+    box-shadow: inset 0 0 0 1px rgba(111,182,255,.42), 0 8px 22px rgba(0,0,0,.24);
   }
-  /* 未连接：不铺底色，图案直接浮在控制中心背景上 */
-  .tile.off { background: transparent; box-shadow: none; }
+  /* 未连接：和系统模块一样的深色玻璃底 */
+  .tile.off {
+    background: linear-gradient(180deg, rgba(40,58,74,.94) 0%, rgba(20,32,44,.96) 100%);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.10), 0 8px 22px rgba(0,0,0,.28);
+  }
   .tile svg { width: 56px; height: 56px; position: relative; }
   .cc-label {
     position: absolute; left: 18px; right: 18px; bottom: 26px;
@@ -136,61 +139,60 @@
   .panel {
     position: absolute; left: 18px; right: 18px; top: 214px; z-index: 3;
     border-radius: 30px; overflow: hidden;
-    background:
-      radial-gradient(420px 260px at 8% -10%, rgba(47,123,255,.36), transparent 62%),
-      radial-gradient(360px 280px at 110% 110%, rgba(26,78,158,.20), transparent 60%),
-      linear-gradient(180deg, var(--panel-top) 0%, var(--panel-bottom) 100%);
-    box-shadow: 0 0 0 1px rgba(90,140,255,.24), 0 34px 80px rgba(0,0,0,.62);
+    background: rgba(255,255,255,.74);
+    backdrop-filter: blur(30px) saturate(1.06);
+    -webkit-backdrop-filter: blur(30px) saturate(1.06);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), 0 30px 70px rgba(0,0,0,.40);
   }
   .panel::before {
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(125,186,255,.9), transparent);
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.95), transparent);
   }
   .p-head { position: relative; padding: 13px 18px 0; height: 88px; }
   .eyebrow {
-    color: #6fa8ff; font-size: 11px; font-weight: 600; letter-spacing: 1.4px;
+    color: #0a6cff; font-size: 11px; font-weight: 600; letter-spacing: 1.4px;
   }
-  .p-title { color: #f6f9ff; font-size: 21px; font-weight: 700; margin-top: 2px; letter-spacing: .1px; }
-  .p-detail { color: #8296b0; font-size: 12px; margin-top: 4px; }
+  .p-title { color: #14202f; font-size: 21px; font-weight: 700; margin-top: 2px; letter-spacing: .1px; }
+  .p-detail { color: #5d6b80; font-size: 12px; margin-top: 4px; }
   .pill {
     position: absolute; right: 16px; top: 18px; height: 22px; padding: 0 9px;
-    border-radius: 11px; background: rgba(50,215,75,.13); color: #5be377;
+    border-radius: 11px; background: rgba(52,199,89,.15); color: #15803a;
     font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px;
   }
   .pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(50,215,75,.9); }
-  .divider { height: 1px; margin: 0 16px; background: rgba(255,255,255,.075); }
+  .divider { height: 1px; margin: 0 16px; background: rgba(0,0,0,.08); }
   .rows { padding: 10px 12px 0; display: flex; flex-direction: column; gap: 8px; }
   .row {
     height: 56px; border-radius: 13px; display: flex; align-items: center;
     padding: 0 13px 0 14px; position: relative;
-    background: #111a2b; box-shadow: inset 0 0 0 1px rgba(255,255,255,.055);
+    background: rgba(255,255,255,.64); box-shadow: inset 0 0 0 1px rgba(0,0,0,.06);
   }
-  .row.on { background: #0f2019; box-shadow: inset 0 0 0 1px rgba(50,215,75,.30); }
-  .row.sel { background: #101c31; box-shadow: inset 0 0 0 1px rgba(84,168,255,.36); }
+  .row.on { background: rgba(52,199,89,.15); box-shadow: inset 0 0 0 1px rgba(52,199,89,.32); }
+  .row.sel { background: rgba(10,108,255,.11); box-shadow: inset 0 0 0 1px rgba(10,108,255,.32); }
   .ico {
     width: 34px; height: 34px; border-radius: 10px; flex: none;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(255,255,255,.07); margin-right: 12px;
+    background: rgba(0,0,0,.055); margin-right: 12px;
   }
-  .row.on .ico { background: rgba(50,215,75,.13); }
-  .row.sel .ico { background: rgba(84,168,255,.13); }
-  .ico svg { width: 17px; height: 17px; color: #8fa6c4; }
-  .row.on .ico svg { color: var(--green); }
-  .row.sel .ico svg { color: var(--blue-bright); }
+  .row.on .ico { background: rgba(52,199,89,.14); }
+  .row.sel .ico { background: rgba(10,108,255,.12); }
+  .ico svg { width: 17px; height: 17px; color: #7a8698; }
+  .row.on .ico svg { color: #15803a; }
+  .row.sel .ico svg { color: #0a6cff; }
   .txt { min-width: 0; flex: 1; }
-  .name { color: #f4f7fc; font-size: 15.5px; font-weight: 600; }
-  .sub { color: #8ca0ba; font-size: 11.5px; margin-top: 2px; }
+  .name { color: #14202f; font-size: 15.5px; font-weight: 600; }
+  .sub { color: #5d6b80; font-size: 11.5px; margin-top: 2px; }
   .acc { flex: none; margin-left: 8px; }
   .mini-pill {
-    height: 22px; padding: 0 9px; border-radius: 11px; background: rgba(50,215,75,.13);
-    color: #5be377; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 9px; border-radius: 11px; background: rgba(52,199,89,.14);
+    color: #15803a; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px;
   }
   .mini-pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-  .check svg { width: 21px; height: 21px; color: #5fa8ff; }
+  .check svg { width: 21px; height: 21px; color: #0a6cff; }
   .bar { position: absolute; left: 4px; top: 18px; width: 2.5px; height: 22px; border-radius: 2px; }
   .row.on .bar { background: var(--green); }
   .row.sel .bar { background: var(--blue-bright); }
-  .p-foot { height: 28px; display: flex; align-items: center; justify-content: center; color: #5c6b84; font-size: 10.5px; margin-top: 2px; }
+  .p-foot { height: 28px; display: flex; align-items: center; justify-content: center; color: #7c8898; font-size: 10.5px; margin-top: 2px; }
   .glow { position: absolute; border-radius: 50%; filter: blur(40px); }
 </style>
 </head>
@@ -233,7 +235,7 @@
           <div class="cc-label"><div class="hint">轻点开关 · 长按展开</div></div>
         </div>
       </div>
-      <div class="caption"><b>未连接</b><span>不铺底色，图案直接浮在控制中心上</span></div>
+      <div class="caption"><b>未连接</b><span>系统模块同款深色玻璃底，图案为白色</span></div>
     </div>
 
     <div class="device-wrap">
@@ -290,7 +292,7 @@
           <div class="p-foot">轻点切换 · 上下滑动浏览</div>
         </div>
       </div>
-      <div class="caption"><b>长按展开</b><span>最多 4 行，可上下滑动，点外部收起</span></div>
+      <div class="caption"><b>长按展开</b><span>原生白色半透玻璃，最多 4 行，可上下滑动</span></div>
     </div>
   </div>
 </body>

@@ -47,19 +47,19 @@
 
     switch (state) {
         case BCVStatusPillStateOn:
-            textColor = BCVColor(0x5BE377, 1.0);
-            dotColor = BCVSuccessColor();
-            background = [BCVSuccessColor() colorWithAlphaComponent:0.13];
+            textColor = BCVGlassGreenTextColor();
+            dotColor = BCVColor(0x1B9E3A, 1.0);
+            background = [BCVSuccessColor() colorWithAlphaComponent:0.14];
             break;
         case BCVStatusPillStateBusy:
-            textColor = BCVColor(0x8CC0FF, 1.0);
-            dotColor = BCVAccentBrightColor();
-            background = [BCVAccentColor() colorWithAlphaComponent:0.16];
+            textColor = BCVGlassBlueTextColor();
+            dotColor = BCVGlassBlueTextColor();
+            background = [BCVAccentColor() colorWithAlphaComponent:0.12];
             break;
         default:
-            textColor = BCVColor(0x9AAABF, 1.0);
-            dotColor = BCVColor(0x5B6B85, 1.0);
-            background = [UIColor colorWithWhite:1.0 alpha:0.06];
+            textColor = BCVGlassGrayTextColor();
+            dotColor = BCVColor(0x9AA6B6, 1.0);
+            background = [UIColor colorWithWhite:0.0 alpha:0.06];
             break;
     }
 

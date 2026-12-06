@@ -12,6 +12,17 @@ UIColor *BCVDangerColor(void);
 UIColor *BCVPanelTopColor(void);
 UIColor *BCVPanelBottomColor(void);
 
+// 展开面板改成白色半透玻璃后，文字/卡片统一用深色。
+UIColor *BCVGlassTextColor(void);
+UIColor *BCVGlassSecondaryTextColor(void);
+UIColor *BCVGlassTertiaryTextColor(void);
+UIColor *BCVGlassRowColor(void);
+UIColor *BCVGlassRowPressedColor(void);
+UIColor *BCVGlassBorderColor(void);
+UIColor *BCVGlassGreenTextColor(void);
+UIColor *BCVGlassBlueTextColor(void);
+UIColor *BCVGlassGrayTextColor(void);
+
 CGFloat BCVPanelCornerRadius(void);  // 跟随系统展开模块圆角
 BOOL BCVReduceMotionEnabled(void);
 BOOL BCVAnimationsAllowed(void);

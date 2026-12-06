@@ -1,4 +1,4 @@
-name: Build VPN切换 0.3.2
+name: Build VPN切换 0.3.3
 
 on:
   push:
@@ -56,8 +56,8 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
           mkdir -p dist
-          cp packages/*.deb "dist/VPN切换_0.3.2_rootless.deb"
-          dpkg-deb -f "dist/VPN切换_0.3.2_rootless.deb" Package Version Architecture Depends
+          cp packages/*.deb "dist/VPN切换_0.3.3_rootless.deb"
+          dpkg-deb -f "dist/VPN切换_0.3.3_rootless.deb" Package Version Architecture Depends
 
           MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
           test -x "$MODULE"
@@ -72,8 +72,8 @@ jobs:
           assert d['CFBundleName'] == 'VPN切换'
           assert d['CFBundleExecutable'] == 'BetterCCVPN'
           assert d['NSPrincipalClass'] == 'BCVModule'
-          assert d['CFBundleShortVersionString'] == '0.3.2'
-          assert d['CFBundleVersion'] == '3'
+          assert d['CFBundleShortVersionString'] == '0.3.3'
+          assert d['CFBundleVersion'] == '4'
           assert d['CCSModuleSize']['Portrait']['Width'] == 1
           PY
 
@@ -86,12 +86,12 @@ jobs:
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           cd VPNControlCenter
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "dist/VPN切换_0.3.2_rootless.deb" "dist/VPN切换_0.3.2_RootHide.deb"
+          ./roothide-repack.sh "dist/VPN切换_0.3.3_rootless.deb" "dist/VPN切换_0.3.3_RootHide.deb"
           shasum -a 256 dist/*.deb
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VPN切换-0.3.2-${{ github.run_number }}
+          name: VPN切换-0.3.3-${{ github.run_number }}
           path: VPNControlCenter/dist/*.deb
           if-no-files-found: error
           retention-days: 30

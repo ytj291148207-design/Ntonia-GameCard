@@ -30,7 +30,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         self.alwaysBounceVertical = NO;
         self.bounces = YES;
         self.showsVerticalScrollIndicator = YES;
-        self.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+        self.indicatorStyle = UIScrollViewIndicatorStyleDefault;
         self.delaysContentTouches = NO;
         self.canCancelContentTouches = YES;
         self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -96,6 +96,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     NSString *_errorMessage;
     NSDate *_errorUntil;
+
+    NSMutableArray<UIGestureRecognizer *> *_blockedAncestorPans;
+    BOOL _panBlockActive;
 }
 
 #pragma mark - 生命周期
@@ -148,6 +151,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     }
     _panelView.cornerRadius = MIN(BCVPanelCornerRadius(), 30.0);
     [_panelView setNeedsLayout];
+    [self bcv_updateAncestorPanGestures];
 }
 
 #pragma mark - 视图搭建
@@ -181,7 +185,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _eyebrowLabel.attributedText = [[NSAttributedString alloc] initWithString:@"VPN 切换"
                                                                    attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold],
-        NSForegroundColorAttributeName: BCVColor(0x6FA8FF, 1.0),
+        NSForegroundColorAttributeName: BCVGlassBlueTextColor(),
         NSKernAttributeName: @1.4,
     }];
     [_headerView addSubview:_eyebrowLabel];
@@ -190,14 +194,14 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _titleLabel.text = @"选择 VPN";
     _titleLabel.font = [UIFont systemFontOfSize:21.0 weight:UIFontWeightBold];
-    _titleLabel.textColor = BCVColor(0xF6F9FF, 1.0);
+    _titleLabel.textColor = BCVGlassTextColor();
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_headerView addSubview:_titleLabel];
 
     _detailLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _detailLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _detailLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
-    _detailLabel.textColor = BCVColor(0x8296B0, 1.0);
+    _detailLabel.textColor = BCVGlassSecondaryTextColor();
     _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_headerView addSubview:_detailLabel];
 
@@ -208,7 +212,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     _divider = [[UIView alloc] initWithFrame:CGRectZero];
     _divider.translatesAutoresizingMaskIntoConstraints = NO;
-    _divider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.075];
+    _divider.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.08];
     [_panelView addSubview:_divider];
 
     _scrollView = [[BCVScrollView alloc] initWithFrame:CGRectZero];
@@ -226,7 +230,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _footerLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _footerLabel.text = @"轻点切换 · 上下滑动浏览";
     _footerLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
-    _footerLabel.textColor = BCVColor(0x5C6B84, 1.0);
+    _footerLabel.textColor = BCVGlassTertiaryTextColor();
     _footerLabel.textAlignment = NSTextAlignmentCenter;
     [_panelView addSubview:_footerLabel];
 
@@ -290,19 +294,19 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     _emptyIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"lock.shield"]];
     _emptyIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    _emptyIcon.tintColor = BCVColor(0x5A6B84, 1.0);
+    _emptyIcon.tintColor = BCVGlassGrayTextColor();
     _emptyIcon.contentMode = UIViewContentModeScaleAspectFit;
 
     _emptyTitle = [[UILabel alloc] initWithFrame:CGRectZero];
     _emptyTitle.translatesAutoresizingMaskIntoConstraints = NO;
     _emptyTitle.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
-    _emptyTitle.textColor = BCVColor(0xC7D3E4, 1.0);
+    _emptyTitle.textColor = BCVGlassTextColor();
     _emptyTitle.textAlignment = NSTextAlignmentCenter;
 
     _emptyDetail = [[UILabel alloc] initWithFrame:CGRectZero];
     _emptyDetail.translatesAutoresizingMaskIntoConstraints = NO;
     _emptyDetail.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-    _emptyDetail.textColor = BCVColor(0x7E90A8, 1.0);
+    _emptyDetail.textColor = BCVGlassSecondaryTextColor();
     _emptyDetail.textAlignment = NSTextAlignmentCenter;
     _emptyDetail.numberOfLines = 0;
 
@@ -321,6 +325,50 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         [stack.trailingAnchor constraintEqualToAnchor:_emptyView.trailingAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:_emptyView.bottomAnchor],
     ]];
+}
+
+#pragma mark - 滚动手势
+
+// 列表内容超出可视区时，控制中心外层用来“下拉收起”的 pan 会和列表滚动抢手势。
+// 这里在展开期间把外层 pan 临时关掉，列表就能稳定滚动；收起改为点卡片外完成。
+- (BOOL)bcv_listCanScroll {
+    if (!_scrollView) return NO;
+    CGFloat visible = CGRectGetHeight(_scrollView.bounds);
+    CGFloat content = _scrollView.contentSize.height +
+                      _scrollView.contentInset.top + _scrollView.contentInset.bottom;
+    return content > visible + 1.0;
+}
+
+- (void)bcv_updateAncestorPanGestures {
+    BOOL shouldBlock = _expanded && [self bcv_listCanScroll];
+    // 展开过程中 contentSize 可能还没算好，不能因此把外层 pan 放回来。
+    if (!shouldBlock && _panBlockActive && _expanded) return;
+    if (shouldBlock == _panBlockActive) {
+        if (shouldBlock) {
+            for (UIGestureRecognizer *gesture in _blockedAncestorPans) {
+                if (gesture.enabled) gesture.enabled = NO;
+            }
+        }
+        return;
+    }
+    _panBlockActive = shouldBlock;
+
+    if (shouldBlock) {
+        _blockedAncestorPans = [NSMutableArray array];
+        for (UIView *view = self.view.superview; view; view = view.superview) {
+            for (UIGestureRecognizer *gesture in [view.gestureRecognizers copy]) {
+                if ([gesture isKindOfClass:[UIPanGestureRecognizer class]] && gesture.enabled) {
+                    gesture.enabled = NO;
+                    [_blockedAncestorPans addObject:gesture];
+                }
+            }
+        }
+    } else {
+        for (UIGestureRecognizer *gesture in _blockedAncestorPans) {
+            gesture.enabled = YES;
+        }
+        [_blockedAncestorPans removeAllObjects];
+    }
 }
 
 #pragma mark - 面板尺寸
@@ -342,7 +390,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 - (CGFloat)preferredExpandedContentWidth {
     // 整屏宽会贴到屏幕边缘，看起来像一块大板；左右各留 20pt。
     CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
-    return MIN(MAX(320.0, width - 40.0), 400.0);
+    return MIN(MAX(320.0, width - 44.0), 400.0);
 }
 
 - (BOOL)providesOwnPlatter {
@@ -399,6 +447,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 - (void)bcv_ccBecameHidden {
     _ccVisible = NO;
+    _expanded = NO;
+    _panBlockActive = NO;
+    [self bcv_updateAncestorPanGestures];
     [_pollTimer invalidate];
     _pollTimer = nil;
     [_settleTimer invalidate];
@@ -470,7 +521,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
             _errorMessage = nil;
             _errorUntil = nil;
         }
-        _detailLabel.textColor = BCVColor(0x8296B0, 1.0);
+        _detailLabel.textColor = BCVGlassSecondaryTextColor();
         BCVVPNEntry *live = [store connectedEntry];
         BCVVPNEntry *preferred = [store preferredEntry];
         if (connected && live) {
@@ -841,6 +892,8 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
     } else {
+        _panBlockActive = NO;
+        [self bcv_updateAncestorPanGestures];
         if ([self.view isKindOfClass:[BCVHostView class]]) {
             ((BCVHostView *)self.view).bcv_passthroughOutsideInteractiveView = NO;
         }
@@ -868,6 +921,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 - (void)didTransitionToExpandedContentMode:(BOOL)didTransition {
     if (didTransition) {
         [self.view layoutIfNeeded];
+        [self bcv_updateAncestorPanGestures];
         [self bcv_animateContentIn];
         [_scrollView flashScrollIndicators];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),

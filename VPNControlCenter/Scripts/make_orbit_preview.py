@@ -27,8 +27,8 @@ REST = -0.84
 SPAN = 2.20
 
 INK = (16, 26, 44)
-ACCENT = (10, 108, 255)
-BRIGHT = (84, 168, 255)
+ACCENT = (40, 120, 255)
+BRIGHT = (140, 199, 255)
 
 
 def lerp(a, b, t):
@@ -69,44 +69,38 @@ def background():
 
 
 def tile_base(on_t):
-    """on_t: 0=未连接，1=已连接。未连接不铺底，图案用白色（深色控制中心）。"""
+    """on_t: 0=未连接，1=已连接。深色玻璃底，连接后叠蓝色玻璃。"""
     tile = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
-    radius = int(TILE * 0.265)
+    radius = int(TILE * 0.275)
 
+    plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(plate)
+    pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
+                         fill=(24, 38, 54, 228))
     if on_t > 0.001:
-        plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
-        grad = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
-        bottom = lerp((241, 245, 251), (234, 243, 255), on_t)
-        for i in range(TILE):
-            f = i / (TILE - 1)
-            c = lerp((255, 255, 255), bottom, f)
-            ImageDraw.Draw(grad).line([(0, i), (TILE, i)], fill=c + (255,))
-        mask = Image.new("L", (TILE, TILE), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, TILE - 1, TILE - 1), radius=radius, fill=255)
-        mask = mask.point(lambda v: int(v * on_t))
-        plate.paste(grad, (0, 0), mask)
-
-        d = ImageDraw.Draw(plate)
-        border = lerp(INK, ACCENT, on_t)
-        d.rounded_rectangle((1, 1, TILE - 2, TILE - 2), radius=radius,
-                            outline=border + (int(255 * (0.06 + 0.09 * on_t) * on_t),), width=2)
-        tile = Image.alpha_composite(tile, plate)
+        pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
+                             fill=(10, 108, 255, int(96 * on_t)))
+    pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
+                         outline=(255, 255, 255, 30) if on_t < 0.5 else (111, 182, 255, 90),
+                         width=2)
+    tile = Image.alpha_composite(tile, plate)
 
     # 线条画在独立图层上再合成，PIL 直接往 RGBA 上画半透明色不会和底色混合。
     glyph = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     d = ImageDraw.Draw(glyph)
 
-    track = lerp((255, 255, 255), ACCENT, on_t)
-    track_a = int(255 * (0.20 - 0.08 * on_t))
+    track = (255, 255, 255)
+    track_a = int(255 * (0.18 + 0.12 * on_t))
     tw = max(2, int(round(GLYPH * 0.022)))
     d.ellipse((TCX - ORBIT, TCY - ORBIT, TCX + ORBIT, TCY + ORBIT),
               outline=track + (track_a,), width=tw)
 
-    globe = lerp((255, 255, 255), ACCENT, on_t)
-    globe_a = int(255 * (0.92 + 0.08 * on_t))
+    globe = (255, 255, 255)
+    globe_a = int(255 * 0.94)
     gw = max(2, int(round(GLYPH * 0.036)))
     d.ellipse((TCX - GLOBE, TCY - GLOBE, TCX + GLOBE, TCY + GLOBE),
-              fill=ACCENT + (int(255 * 0.085 * on_t),), outline=globe + (globe_a,), width=gw)
+              fill=(111, 182, 255, int(255 * 0.20 * on_t)),
+              outline=globe + (globe_a,), width=gw)
     mw = GLOBE * 0.86
     d.ellipse((TCX - mw / 2, TCY - GLOBE, TCX + mw / 2, TCY + GLOBE),
               outline=globe + (globe_a,), width=gw)
@@ -230,12 +224,11 @@ def frame(t, bg):
 
     # 阴影
     shadow = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    if on_t > 0.01:
-        sd = ImageDraw.Draw(shadow)
-        sd.rounded_rectangle((TILE_X + 8, TILE_Y + 18, TILE_X + TILE + 8, TILE_Y + TILE + 18),
-                             radius=int(TILE * 0.265), fill=(0, 0, 0, int(120 * on_t)))
-        shadow = shadow.filter(ImageFilter.GaussianBlur(26))
-        canvas = Image.alpha_composite(canvas, shadow)
+    sd = ImageDraw.Draw(shadow)
+    sd.rounded_rectangle((TILE_X + 8, TILE_Y + 18, TILE_X + TILE + 8, TILE_Y + TILE + 18),
+                         radius=int(TILE * 0.275), fill=(0, 0, 0, 130))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(26))
+    canvas = Image.alpha_composite(canvas, shadow)
     canvas.alpha_composite(tile, (TILE_X, TILE_Y))
 
     # 字幕
