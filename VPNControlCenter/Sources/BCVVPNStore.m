@@ -319,27 +319,27 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
 
 - (BOOL)bcv_setEntry:(BCVVPNEntry *)entry connected:(BOOL)connected {
     if (!entry) return NO;
-    BOOL sent = NO;
 
-    // 首选 VPNConnection 隧道对象：个人/企业/App 通用，不依赖 grade 映射。
+    // 只走 VPNConnection 的 connect/disconnect，和点击磁贴的路径完全一致。
+    // 之前这里还会再调一次设置里的 setPersonalVPNActive，切换不同 VPN 时
+    // 系统会弹“确认客户端连接”；去掉第二次调用后列表切换和点磁贴一样安静。
     id connection = [self bcv_connectionForEntry:entry];
     SEL direct = NSSelectorFromString(connected ? @"connect" : @"disconnect");
     if ([connection respondsToSelector:direct]) {
         @try {
             ((void (*)(id, SEL))objc_msgSend)(connection, direct);
-            sent = YES;
+            return YES;
         } @catch (NSException *exception) {
             NSLog(@"[VPN切换] VPN 隧道操作失败: %@", exception);
         }
     }
 
     if (entry.grade == BCVVPNGradeApp) {
-        if (!sent) NSLog(@"[VPN切换] App VPN 隧道方法不可用: %@", entry.name);
-        return sent;
+        NSLog(@"[VPN切换] App VPN 隧道方法不可用: %@", entry.name);
+        return NO;
     }
 
-    // 系统 VPN 再走一次设置里的开关：两条路径互为兜底，
-    // 重复设置同一状态是幂等的。
+    // 老系统兜底：没有 VPNConnection 时才走设置里的个人/企业开关。
     SEL primary = entry.grade == BCVVPNGradePersonal
         ? NSSelectorFromString(@"setPersonalVPNActive:specifier:")
         : NSSelectorFromString(@"setEnterpriseVPNActive:specifier:");
@@ -348,15 +348,14 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
         : NSSelectorFromString(@"setPersonalVPNActive:specifier:");
     SEL target = [_controller respondsToSelector:primary] ? primary :
                  ([_controller respondsToSelector:fallback] ? fallback : NULL);
-    if (target) {
-        @try {
-            ((void (*)(id, SEL, BOOL, id))objc_msgSend)(_controller, target, connected, entry.specifier);
-            sent = YES;
-        } @catch (NSException *exception) {
-            NSLog(@"[VPN切换] 系统 VPN 开关失败: %@", exception);
-        }
+    if (!target) return NO;
+    @try {
+        ((void (*)(id, SEL, BOOL, id))objc_msgSend)(_controller, target, connected, entry.specifier);
+        return YES;
+    } @catch (NSException *exception) {
+        NSLog(@"[VPN切换] 系统 VPN 开关失败: %@", exception);
+        return NO;
     }
-    return sent;
 }
 
 - (BOOL)activateEntry:(BCVVPNEntry *)entry {

@@ -98,6 +98,8 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     NSString *_errorMessage;
     NSDate *_errorUntil;
 
+    NSMutableArray<UIGestureRecognizer *> *_blockedAncestorPans;
+    BOOL _panBlockActive;
 }
 
 #pragma mark - 生命周期
@@ -328,19 +330,44 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 #pragma mark - 滚动手势
 
-// 不再通过 enabled=NO 全局关闭控制中心祖先手势。
-// 让祖先 pan 等待列表自己的 pan 失败：手指落在列表内时先交给列表滚动，
-// 列表外仍由系统控制中心处理手势；不会破坏控制中心其他模块的手势状态。
+- (BOOL)bcv_listCanScroll {
+    if (!_scrollView) return NO;
+    CGFloat visible = CGRectGetHeight(_scrollView.bounds);
+    CGFloat content = _scrollView.contentSize.height +
+                      _scrollView.contentInset.top + _scrollView.contentInset.bottom;
+    return content > visible + 1.0;
+}
+
+// 展开时列表要独占上下滑；控制中心外层的“下拉收起”pan 会和它抢。
+// 列表能滚就临时关掉外层 pan，收起改为点卡片外。
 - (void)bcv_updateAncestorPanGestures {
-    if (!_expanded || !_scrollView) return;
-    UIGestureRecognizer *listPan = _scrollView.panGestureRecognizer;
-    for (UIView *view = self.view.superview; view; view = view.superview) {
-        for (UIGestureRecognizer *gesture in [view.gestureRecognizers copy]) {
-            if (gesture != listPan &&
-                [gesture isKindOfClass:[UIPanGestureRecognizer class]]) {
-                [gesture requireGestureRecognizerToFail:listPan];
+    BOOL shouldBlock = _expanded && [self bcv_listCanScroll];
+    if (!shouldBlock && _panBlockActive && _expanded) return;
+    if (shouldBlock == _panBlockActive) {
+        if (shouldBlock) {
+            for (UIGestureRecognizer *gesture in _blockedAncestorPans) {
+                if (gesture.enabled) gesture.enabled = NO;
             }
         }
+        return;
+    }
+    _panBlockActive = shouldBlock;
+
+    if (shouldBlock) {
+        _blockedAncestorPans = [NSMutableArray array];
+        for (UIView *view = self.view.superview; view; view = view.superview) {
+            for (UIGestureRecognizer *gesture in [view.gestureRecognizers copy]) {
+                if ([gesture isKindOfClass:[UIPanGestureRecognizer class]] && gesture.enabled) {
+                    gesture.enabled = NO;
+                    [_blockedAncestorPans addObject:gesture];
+                }
+            }
+        }
+    } else {
+        for (UIGestureRecognizer *gesture in _blockedAncestorPans) {
+            gesture.enabled = YES;
+        }
+        [_blockedAncestorPans removeAllObjects];
     }
 }
 
@@ -420,6 +447,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 - (void)bcv_ccBecameHidden {
     _ccVisible = NO;
+    _expanded = NO;
+    _panBlockActive = NO;
+    [self bcv_updateAncestorPanGestures];
     _expanded = NO;
     [self bcv_updateAncestorPanGestures];
     [_pollTimer invalidate];
@@ -671,11 +701,22 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 - (void)bcv_rowTapped:(BCVRowView *)row {
     BCVVPNEntry *entry = row.entry;
-    if (!entry || _busy) return;
+    if (!entry) return;
+
+    BCVVPNEntry *current = [self bcv_currentEntryFor:entry] ?: entry;
+
+    if (_busy) {
+        BCVVPNEntry *pending = [self bcv_currentEntryFor:_pendingEntry];
+        if (_pendingTarget && pending && [self bcv_entry:pending matches:current]) {
+            return; // 正在连的就是这一条，忽略重复点击
+        }
+        // 不等上一条连完：先取消它，再立刻切到新点的那一条。
+        if (_pendingTarget) [[BCVVPNStore sharedStore] disconnectEntry:_pendingEntry];
+    }
 
     BCVVPNStore *store = [BCVVPNStore sharedStore];
     [store refreshStatuses];
-    entry = [self bcv_currentEntryFor:entry] ?: entry;
+    entry = current;
     [row updateWithEntry:entry];
 
     if (entry.isConnected) {
@@ -863,6 +904,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         [self bcv_hideContentForExpansion];
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
+        [self bcv_updateAncestorPanGestures];
     } else {
             [self bcv_updateAncestorPanGestures];
         if ([self.view isKindOfClass:[BCVHostView class]]) {

@@ -88,7 +88,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     // 系统模块那种玻璃底：深色 chrome 材质 + 轻微暗色叠层。
     _glassView = [[UIVisualEffectView alloc] initWithEffect:
-                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial]];
+                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
     _glassView.userInteractionEnabled = NO;
     _glassView.layer.cornerCurve = kCACornerCurveContinuous;
     _glassView.layer.masksToBounds = YES;
@@ -433,24 +433,28 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 - (void)bcv_applyPaletteAnimated:(BOOL)animated {
     BOOL on = _connected;
     BOOL visible = on || _busy;
-    // 玻璃底上统一用白色图案（更接近系统模块图标），连接后叠一层蓝色玻璃。
-    UIColor *ink = [UIColor labelColor];
+    // 未连接不画任何底，只留控制中心原始背景 + 图案；
+    // 连接成功才淡入系统玻璃底和蓝色叠层。
+    BOOL glassOn = on;
+    UIColor *ink = glassOn
+        ? [UIColor whiteColor]
+        : [[UIColor labelColor] resolvedColorWithTraitCollection:self.traitCollection];
     UIColor *accent = BCVAccentColor();
-    UIColor *bright = [UIColor systemBlueColor];
+    UIColor *bright = [UIColor colorWithRed:0.44 green:0.73 blue:1.0 alpha:1.0];
 
-    // 关闭过程中（busy 且目标是关）蓝底先撤掉，避免“已经点了关还亮着蓝底”。
-    UIColor *borderColor = [UIColor.separatorColor colorWithAlphaComponent:0.45];
+    UIColor *borderColor = glassOn
+        ? [BCVColor(0x6FB6FF, 1.0) colorWithAlphaComponent:_busy ? 0.42 : 0.34]
+        : [UIColor clearColor];
     BCVSetLayerValue(self.layer, @"borderColor", BCVCGColor(borderColor.CGColor), animated, 0.32);
 
     BCVSetLayerValue(_globe, @"strokeColor",
                      BCVCGColor([ink colorWithAlphaComponent:0.94].CGColor), animated, 0.32);
     BCVSetLayerValue(_globeFill, @"fillColor",
-                     BCVCGColor((on ? [bright colorWithAlphaComponent:0.20] : [UIColor clearColor]).CGColor),
+                     BCVCGColor((glassOn ? [bright colorWithAlphaComponent:0.20] : [UIColor clearColor]).CGColor),
                      animated, 0.32);
     BCVSetLayerValue(_orbitTrack, @"strokeColor",
-                     BCVCGColor([[UIColor secondaryLabelColor] colorWithAlphaComponent:0.35].CGColor),
+                     BCVCGColor([ink colorWithAlphaComponent:glassOn ? 0.30 : 0.20].CGColor),
                      animated, 0.32);
-    BCVSetLayerValue(_surfaceGradient, @"opacity", @0.0, animated, 0.20);
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
@@ -465,9 +469,11 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     ], animated, 0.32);
     BCVSetLayerValue(_headDot, @"backgroundColor", BCVCGColor(bright.CGColor), animated, 0.32);
 
+    BCVSetLayerValue(_glassView.layer, @"opacity", @(glassOn ? 1.0 : 0.0), animated, 0.30);
+    BCVSetLayerValue(_surfaceGradient, @"opacity", @(glassOn ? 1.0 : 0.0), animated, 0.30);
+
     [self bcv_animateCometOpacity:visible ? 1.0 : 0.0];
     BCVSetLayerValue(_headHalo, @"opacity", @(visible ? 0.95 : 0.0), animated, 0.32);
-
 }
 
 - (void)bcv_animateCometOpacity:(CGFloat)opacity {
