@@ -151,9 +151,12 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _globeImageView = [[UIImageView alloc] initWithFrame:CGRectZero];
     _globeImageView.contentMode = UIViewContentModeScaleAspectFit;
     _globeImageView.userInteractionEnabled = NO;
-    UIImage *globe = [UIImage imageNamed:@"GlobeGlyph"
-                                inBundle:[NSBundle bundleForClass:self.class]
-           compatibleWithTraitCollection:nil];
+    NSBundle *bundle = [NSBundle bundleForClass:self.class];
+    NSString *globePath = [bundle pathForResource:@"GlobeGlyph@3x" ofType:@"png"];
+    UIImage *globe = globePath ? [UIImage imageWithContentsOfFile:globePath] : nil;
+    if (!globe) {
+        globe = [UIImage imageNamed:@"GlobeGlyph" inBundle:bundle compatibleWithTraitCollection:nil];
+    }
     if (!globe) globe = [UIImage systemImageNamed:@"globe.americas"];
     _globeImageView.image = [globe imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     _globeImageView.tintColor = [UIColor whiteColor];
