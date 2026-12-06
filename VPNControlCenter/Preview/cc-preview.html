@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --ink: #101a2c;
+    --blue: #0a6cff;
+    --blue-bright: #54a8ff;
+    --green: #32d74b;
+    --panel-top: #0c1526;
+    --panel-bottom: #05080f;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #070b12; }
+  body {
+    width: 960px; height: 980px; overflow: hidden;
+    font-family: "Noto Sans CJK SC", "PingFang SC", -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(900px 600px at 18% -8%, rgba(30, 92, 220, .38), transparent 62%),
+      radial-gradient(800px 700px at 96% 108%, rgba(16, 52, 140, .34), transparent 60%),
+      linear-gradient(180deg, #0a1120 0%, #070b12 55%, #05080d 100%);
+    position: relative;
+  }
+  .grain {
+    position: absolute; inset: 0; opacity: .16; pointer-events: none;
+    background-image: radial-gradient(rgba(255,255,255,.22) .5px, transparent .6px);
+    background-size: 3px 3px;
+  }
+  .stage {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center; gap: 56px;
+    padding-top: 10px;
+  }
+  .device-wrap { width: 390px; }
+  .caption { text-align: center; margin-top: 16px; }
+  .caption b {
+    display: block; color: #eef3ff; font-size: 15px; font-weight: 600; letter-spacing: .2px;
+  }
+  .caption span { color: #7f92ad; font-size: 11.5px; }
+  .phone {
+    width: 390px; height: 844px; border-radius: 52px; position: relative;
+    overflow: hidden; background: #101621;
+    box-shadow: 0 0 0 1.5px rgba(255,255,255,.10), 0 30px 70px rgba(0,0,0,.55);
+  }
+  .phone::after {
+    content: ""; position: absolute; inset: 0; border-radius: 52px;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+    pointer-events: none;
+  }
+  .wall {
+    position: absolute; inset: -30px;
+    background:
+      radial-gradient(300px 260px at 24% 22%, rgba(72, 128, 255, .55), transparent 65%),
+      radial-gradient(340px 300px at 78% 30%, rgba(164, 78, 255, .38), transparent 66%),
+      radial-gradient(360px 340px at 58% 78%, rgba(24, 196, 170, .32), transparent 64%),
+      radial-gradient(280px 260px at 16% 82%, rgba(255, 108, 148, .30), transparent 66%),
+      linear-gradient(160deg, #12203a 0%, #0b1222 48%, #070b14 100%);
+    filter: blur(26px) saturate(1.15);
+  }
+  .wall::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(4,7,13,.18), rgba(4,7,13,.42));
+  }
+  .status {
+    position: absolute; top: 14px; left: 0; right: 0; height: 30px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 30px; color: #fff; font-size: 13px; font-weight: 600; z-index: 4;
+  }
+  .island {
+    position: absolute; top: 11px; left: 50%; transform: translateX(-50%);
+    width: 118px; height: 33px; border-radius: 20px; background: #000; z-index: 5;
+  }
+  .cc { position: absolute; inset: 58px 16px 0; }
+  .cc-dim { filter: blur(1.2px) brightness(.55) saturate(.85); }
+  .grid { display: grid; grid-template-columns: repeat(4, 78px); gap: 12px; }
+  .mod { width: 78px; height: 78px; border-radius: 20px; }
+  .big { width: 168px; height: 168px; border-radius: 24px; grid-column: span 2; grid-row: span 2; }
+  .glass {
+    background: rgba(28, 36, 52, .58);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.07);
+    backdrop-filter: blur(18px);
+  }
+  .connectivity { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; }
+  .bubble {
+    border-radius: 50%; width: 62px; height: 62px; margin: auto;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .bubble svg { width: 26px; height: 26px; }
+  .b-blue { background: #1f8bff; }
+  .b-green { background: #2fd158; }
+  .b-gray { background: rgba(255,255,255,.16); }
+  .music { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
+  .music .art { width: 100%; height: 96px; border-radius: 12px; background: linear-gradient(135deg,#ff7a59,#ff3b7f 55%,#7b5cff); }
+  .music .t { color: #fff; font-size: 12px; font-weight: 600; margin-top: 8px; }
+  .music .s { color: rgba(255,255,255,.55); font-size: 10px; }
+  .slider {
+    width: 78px; height: 168px; border-radius: 24px; padding: 10px;
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  .slider i {
+    display: block; width: 100%; height: 62%; border-radius: 14px;
+    background: rgba(255,255,255,.85);
+  }
+  .slider.vol i { height: 40%; }
+  .small-row { display: grid; grid-template-columns: repeat(4, 78px); gap: 12px; margin-top: 12px; }
+  .toggle {
+    display: flex; align-items: center; justify-content: center;
+  }
+  .toggle svg { width: 26px; height: 26px; color: #dfe9ff; opacity: .9; }
+  .tile {
+    background: linear-gradient(180deg, #ffffff 0%, #eaf3ff 100%);
+    box-shadow: inset 0 0 0 1px rgba(10,108,255,.16), 0 8px 22px rgba(0,0,0,.22);
+    display: flex; align-items: center; justify-content: center; position: relative;
+    overflow: hidden;
+  }
+  .tile::before {
+    content: ""; position: absolute; width: 120%; height: 120%;
+    background: radial-gradient(circle at 50% 50%, rgba(84,168,255,.34), rgba(84,168,255,0) 62%);
+  }
+  .tile svg { width: 56px; height: 56px; position: relative; }
+  .cc-label {
+    position: absolute; left: 18px; right: 18px; bottom: 26px;
+    display: flex; justify-content: center;
+  }
+  .hint {
+    padding: 7px 13px; border-radius: 999px; color: rgba(255,255,255,.78);
+    background: rgba(10,16,28,.55); border: 1px solid rgba(255,255,255,.09);
+    font-size: 10.5px; backdrop-filter: blur(12px);
+  }
+  .scrim {
+    position: absolute; inset: 0; background: rgba(2,5,10,.52);
+    backdrop-filter: blur(9px) saturate(.8); z-index: 2;
+  }
+  .panel {
+    position: absolute; left: 8px; right: 8px; top: 214px; z-index: 3;
+    border-radius: 27px; overflow: hidden;
+    background:
+      radial-gradient(420px 260px at 8% -10%, rgba(47,123,255,.36), transparent 62%),
+      radial-gradient(360px 280px at 110% 110%, rgba(26,78,158,.20), transparent 60%),
+      linear-gradient(180deg, var(--panel-top) 0%, var(--panel-bottom) 100%);
+    box-shadow: 0 0 0 1px rgba(90,140,255,.24), 0 34px 80px rgba(0,0,0,.62);
+  }
+  .panel::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(125,186,255,.9), transparent);
+  }
+  .p-head { position: relative; padding: 15px 18px 0; height: 96px; }
+  .eyebrow {
+    color: #6fa8ff; font-size: 11px; font-weight: 600; letter-spacing: 1.4px;
+  }
+  .p-title { color: #f6f9ff; font-size: 21px; font-weight: 700; margin-top: 2px; letter-spacing: .1px; }
+  .p-detail { color: #8296b0; font-size: 12px; margin-top: 4px; }
+  .pill {
+    position: absolute; right: 16px; top: 18px; height: 22px; padding: 0 9px;
+    border-radius: 11px; background: rgba(50,215,75,.13); color: #5be377;
+    font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px;
+  }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(50,215,75,.9); }
+  .divider { height: 1px; margin: 0 16px; background: rgba(255,255,255,.075); }
+  .rows { padding: 10px 12px 0; display: flex; flex-direction: column; gap: 8px; }
+  .row {
+    height: 58px; border-radius: 13px; display: flex; align-items: center;
+    padding: 0 13px 0 14px; position: relative;
+    background: #111a2b; box-shadow: inset 0 0 0 1px rgba(255,255,255,.055);
+  }
+  .row.on { background: #0f2019; box-shadow: inset 0 0 0 1px rgba(50,215,75,.30); }
+  .row.sel { background: #101c31; box-shadow: inset 0 0 0 1px rgba(84,168,255,.36); }
+  .ico {
+    width: 34px; height: 34px; border-radius: 10px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,.07); margin-right: 12px;
+  }
+  .row.on .ico { background: rgba(50,215,75,.13); }
+  .row.sel .ico { background: rgba(84,168,255,.13); }
+  .ico svg { width: 17px; height: 17px; color: #8fa6c4; }
+  .row.on .ico svg { color: var(--green); }
+  .row.sel .ico svg { color: var(--blue-bright); }
+  .txt { min-width: 0; flex: 1; }
+  .name { color: #f4f7fc; font-size: 15.5px; font-weight: 600; }
+  .sub { color: #8ca0ba; font-size: 11.5px; margin-top: 2px; }
+  .acc { flex: none; margin-left: 8px; }
+  .mini-pill {
+    height: 22px; padding: 0 9px; border-radius: 11px; background: rgba(50,215,75,.13);
+    color: #5be377; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px;
+  }
+  .mini-pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .check svg { width: 21px; height: 21px; color: #5fa8ff; }
+  .bar { position: absolute; left: 4px; top: 18px; width: 2.5px; height: 22px; border-radius: 2px; }
+  .row.on .bar { background: var(--green); }
+  .row.sel .bar { background: var(--blue-bright); }
+  .p-foot { height: 30px; display: flex; align-items: center; justify-content: center; color: #5c6b84; font-size: 10.5px; margin-top: 2px; }
+  .glow { position: absolute; border-radius: 50%; filter: blur(40px); }
+</style>
+</head>
+<body>
+  <div class="grain"></div>
+  <div class="stage">
+    <div class="device-wrap">
+      <div class="phone">
+        <div class="wall"></div>
+        <div class="island"></div>
+        <div class="status"><span>9:41</span><span>5G&nbsp;&nbsp;100%</span></div>
+        <div class="cc">
+          <div class="grid">
+            <div class="mod big glass connectivity">
+              <div class="bubble b-blue"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M2 8.5a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8.5 15.5a6 6 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2" fill="white"/></svg></div>
+              <div class="bubble b-green"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 3v10M6.5 6.5a8 8 0 1 0 11 0"/></svg></div>
+              <div class="bubble b-blue"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 18V8M7 13l5-5 5 5"/><path d="M5 20h14"/></svg></div>
+              <div class="bubble b-gray"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg></div>
+            </div>
+            <div class="mod big glass music">
+              <div class="art"></div>
+              <div><div class="t">Midnight City</div><div class="s">M83 · Hurry Up, We're Dreaming</div></div>
+            </div>
+            <div class="mod slider glass"><i></i></div>
+            <div class="mod slider vol glass"><i></i></div>
+          </div>
+          <div class="small-row">
+            <div class="mod glass toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 9 9c0-1-.2-2-.6-3A7 7 0 0 1 12 3z"/></svg></div>
+            <div class="mod glass toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M10 18h4"/></svg></div>
+            <div class="mod glass toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></div>
+            <div class="mod tile">
+              <svg viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="37.2" fill="none" stroke="rgba(10,108,255,.16)" stroke-width="2.4"/>
+                <circle cx="50" cy="50" r="22.8" fill="rgba(10,108,255,.10)" stroke="#0a6cff" stroke-width="3.8"/>
+                <ellipse cx="50" cy="50" rx="9.8" ry="22.8" fill="none" stroke="#0a6cff" stroke-width="3.8"/>
+                <ellipse cx="50" cy="50" rx="22.8" ry="8.66" fill="none" stroke="#0a6cff" stroke-width="3.8"/>
+                <path d="M 50 12.8 A 37.2 37.2 0 0 1 85.4 61.5" fill="none" stroke="#54a8ff" stroke-width="5" stroke-linecap="round"/>
+                <circle cx="85.4" cy="61.5" r="4" fill="#54a8ff"/>
+                <circle cx="85.4" cy="61.5" r="1.7" fill="#fff"/>
+              </svg>
+            </div>
+          </div>
+          <div class="cc-label"><div class="hint">轻点开关 · 长按展开</div></div>
+        </div>
+      </div>
+      <div class="caption"><b>收起状态</b><span>轻点开启 / 再次轻点关闭</span></div>
+    </div>
+
+    <div class="device-wrap">
+      <div class="phone">
+        <div class="wall"></div>
+        <div class="island"></div>
+        <div class="status"><span>9:41</span><span>5G&nbsp;&nbsp;100%</span></div>
+        <div class="cc cc-dim">
+          <div class="grid">
+            <div class="mod big glass connectivity">
+              <div class="bubble b-blue"></div><div class="bubble b-green"></div>
+              <div class="bubble b-blue"></div><div class="bubble b-gray"></div>
+            </div>
+            <div class="mod big glass music">
+              <div class="art"></div>
+              <div><div class="t">Midnight City</div><div class="s">M83</div></div>
+            </div>
+            <div class="mod slider glass"><i></i></div>
+            <div class="mod slider vol glass"><i></i></div>
+          </div>
+        </div>
+        <div class="scrim"></div>
+
+        <div class="panel">
+          <div class="p-head">
+            <div class="eyebrow">VPN 切换</div>
+            <div class="p-title">选择 VPN</div>
+            <div class="p-detail">当前连接：WireGuard</div>
+            <div class="pill"><i></i>已连接</div>
+          </div>
+          <div class="divider"></div>
+          <div class="rows">
+            <div class="row on">
+              <div class="bar"></div>
+              <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z"/></svg></div>
+              <div class="txt"><div class="name">WireGuard</div><div class="sub">个人 VPN · 已连接，轻点断开</div></div>
+              <div class="acc"><div class="mini-pill"><i></i>已连接</div></div>
+            </div>
+            <div class="row">
+              <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z"/></svg></div>
+              <div class="txt"><div class="name">EAO 1</div><div class="sub">个人 VPN</div></div>
+            </div>
+            <div class="row">
+              <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z"/></svg></div>
+              <div class="txt"><div class="name">EAO 2</div><div class="sub">个人 VPN</div></div>
+            </div>
+            <div class="row sel">
+              <div class="bar"></div>
+              <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 12l2.5 2.5L16 9"/></svg></div>
+              <div class="txt"><div class="name">Proton VPN</div><div class="sub">App VPN · 当前配置</div></div>
+              <div class="acc check"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.2 14.2l-4-4 1.4-1.4 2.6 2.6 5.6-5.6 1.4 1.4-7 7z"/></svg></div>
+            </div>
+          </div>
+          <div class="p-foot">轻点切换 · 上下滑动浏览</div>
+        </div>
+      </div>
+      <div class="caption"><b>长按展开</b><span>上下滑动选择，鲜明的高对比面板</span></div>
+    </div>
+  </div>
+</body>
+</html>
