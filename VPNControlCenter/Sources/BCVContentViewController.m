@@ -8,23 +8,24 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
-static const CGFloat kBCVHeaderHeight = 96.0;
-static const CGFloat kBCVRowHeight = 58.0;
+static const CGFloat kBCVHeaderHeight = 88.0;
+static const CGFloat kBCVRowHeight = 56.0;
 static const CGFloat kBCVRowGap = 8.0;
-static const CGFloat kBCVChromeHeight = 142.0;
+static const CGFloat kBCVChromeHeight = 130.0;
 static const CGFloat kBCVPanelSideInset = 12.0;
 
 // 列表滚动与控制中心收起手势的交接：
 // - 列表能滚时，让祖先 pan 等待列表 pan；
 // - 到顶/到底继续拖时返回 NO，把手势还给控制中心用于收起。
-@interface BCVScrollView : UIScrollView <UIGestureRecognizerDelegate>
+@interface BCVScrollView : UIScrollView
 @end
 
 @implementation BCVScrollView
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        self.panGestureRecognizer.delegate = self;
+        // 不要接管 pan 的 delegate，也不要给控制中心的收起手势设 failure 依赖。
+        // 之前写成“列表手势等待控制中心手势失败”，方向反了，导致列表几乎不能滚。
         self.directionalLockEnabled = YES;
         self.alwaysBounceVertical = NO;
         self.bounces = YES;
@@ -36,39 +37,6 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         self.scrollsToTop = NO;
     }
     return self;
-}
-
-- (BOOL)bcv_listCanConsumePan {
-    [self layoutIfNeeded];
-    CGPoint velocity = [self.panGestureRecognizer velocityInView:self];
-    if (fabs(velocity.x) < 1.0 && fabs(velocity.y) < 1.0) {
-        velocity = [self.panGestureRecognizer translationInView:self];
-    }
-    CGFloat maxOffset = MAX(0.0, self.contentSize.height + self.contentInset.bottom - self.bounds.size.height);
-    if (maxOffset <= 1.0) return NO;
-    BOOL vertical = fabs(velocity.y) > fabs(velocity.x) * 1.15 && fabs(velocity.y) > 12.0;
-    BOOL pullingDownAtTop = self.contentOffset.y <= 0.5 && velocity.y > 0.0;
-    BOOL pullingUpAtBottom = self.contentOffset.y >= maxOffset - 0.5 && velocity.y < 0.0;
-    return vertical && !pullingDownAtTop && !pullingUpAtBottom;
-}
-
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer != self.panGestureRecognizer) return YES;
-    return [self bcv_listCanConsumePan];
-}
-
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
-    shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    if (gestureRecognizer != self.panGestureRecognizer ||
-        ![otherGestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) {
-        return NO;
-    }
-    for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
-        if (otherGestureRecognizer.view == ancestor) {
-            return [self bcv_listCanConsumePan];
-        }
-    }
-    return NO;
 }
 @end
 
@@ -149,7 +117,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         // 收起时面板不可见；给它一个正常的展开尺寸，避免 62×62 的临时 frame
         // 让内部约束出现负高度/负宽度，导致 Auto Layout 反复打断。
         self.view.layer.masksToBounds = NO;
-        CGFloat panelWidth = MAX(320.0, CGRectGetWidth(self.view.bounds));
+        CGFloat panelWidth = MAX(320.0, [self preferredExpandedContentWidth]);
         CGFloat panelHeight = MAX(300.0, [self preferredExpandedContentHeight]);
         _panelView.frame = CGRectMake(0, 0, panelWidth, panelHeight);
         return;
@@ -159,7 +127,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     if (!CGRectEqualToRect(panelFrame, _panelView.frame)) {
         _panelView.frame = panelFrame;
     }
-    _panelView.cornerRadius = BCVPanelCornerRadius();
+    _panelView.cornerRadius = MIN(BCVPanelCornerRadius(), 30.0);
     [_panelView setNeedsLayout];
 }
 
@@ -337,16 +305,22 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 - (CGFloat)preferredExpandedContentHeight {
     NSInteger entryCount = (NSInteger)[BCVVPNStore sharedStore].entries.count;
-    NSInteger count = MAX(1, entryCount);
-    CGFloat gaps = MAX(0, count - 1) * kBCVRowGap;
-    CGFloat content = kBCVChromeHeight + count * kBCVRowHeight + gaps;
-    if (entryCount == 0) content += 46.0; // 给空状态留出图标 + 两行文案
-    CGFloat maxHeight = MAX(210.0, CGRectGetHeight(UIScreen.mainScreen.bounds) - 196.0);
-    return MIN(content, maxHeight);
+    NSInteger visibleRows = MIN(MAX(1, entryCount), 4);
+    CGFloat gaps = MAX(0, visibleRows - 1) * kBCVRowGap;
+    CGFloat content = kBCVChromeHeight + visibleRows * kBCVRowHeight + gaps;
+    if (entryCount == 0) {
+        content += 46.0;              // 空状态：图标 + 两行文案
+    } else if (entryCount > visibleRows) {
+        content += 6.0;               // 多出来的行露一点，提示可以滚
+    }
+    CGFloat maxHeight = MIN(400.0, CGRectGetHeight(UIScreen.mainScreen.bounds) - 300.0);
+    return MIN(content, MAX(196.0, maxHeight));
 }
 
 - (CGFloat)preferredExpandedContentWidth {
-    return CGRectGetWidth(UIScreen.mainScreen.bounds);
+    // 整屏宽会贴到屏幕边缘，看起来像一块大板；左右各留 20pt。
+    CGFloat width = CGRectGetWidth(UIScreen.mainScreen.bounds);
+    return MIN(MAX(320.0, width - 40.0), 400.0);
 }
 
 - (BOOL)providesOwnPlatter {
@@ -370,10 +344,12 @@ static const CGFloat kBCVPanelSideInset = 12.0;
                 left <= maxBleed && top <= maxBleed && right <= maxBleed && bottom <= maxBleed;
     if (!sane) return bounds;
 
-    return CGRectMake(CGRectGetMinX(bounds) - left,
-                      CGRectGetMinY(bounds) - top,
-                      CGRectGetWidth(bounds) + left + right,
-                      CGRectGetHeight(bounds) + top + bottom);
+    CGFloat width = MIN(CGRectGetWidth(bounds) + left + right, [self preferredExpandedContentWidth]);
+    CGFloat height = MIN(CGRectGetHeight(bounds) + top + bottom, [self preferredExpandedContentHeight]);
+    CGFloat originX = CGRectGetMidX(bounds) - width / 2.0;
+    CGFloat originY = CGRectGetMinY(bounds) - top;
+    // 垂直方向的 bleed 保留（部分系统会把 content view 内缩），水平方向不再撑满。
+    return CGRectMake(originX, originY, width, height);
 }
 
 #pragma mark - 状态同步

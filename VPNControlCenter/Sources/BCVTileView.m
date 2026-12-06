@@ -152,8 +152,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _headHalo.type = kCAGradientLayerRadial;
     _headHalo.startPoint = CGPointMake(0.5, 0.5);
     _headHalo.endPoint = CGPointMake(1.0, 1.0);
-    _headHalo.colors = @[(id)[BCVAccentBrightColor() colorWithAlphaComponent:0.75].CGColor,
-                         (id)[BCVAccentColor() colorWithAlphaComponent:0.18].CGColor,
+    _headHalo.colors = @[(id)[BCVAccentBrightColor() colorWithAlphaComponent:0.62].CGColor,
+                         (id)[BCVAccentColor() colorWithAlphaComponent:0.20].CGColor,
                          (id)[BCVAccentColor() colorWithAlphaComponent:0.0].CGColor];
     _headHalo.locations = @[@0.0, @0.42, @1.0];
     _headHalo.opacity = 0.0;
@@ -232,7 +232,17 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
         CGRectMake(center.x - orbitRadius, center.y - orbitRadius,
                    orbitRadius * 2.0, orbitRadius * 2.0)].CGPath;
     _orbitTrack.path = orbitPath;
-    _pulseRing.path = orbitPath;
+
+    // 涟漪从地球外沿扩散出去：路径以地球圆心为中心，
+    // 同时必须给 layer 一个覆盖整个 glyph 的 bounds，
+    // 否则 transform.scale 会绕 (0,0) 放大，光波会整体往右下漂。
+    CGFloat rippleRadius = globeRadius + _globe.lineWidth * 0.9;
+    UIBezierPath *ripplePath = [UIBezierPath bezierPathWithOvalInRect:
+        CGRectMake(center.x - rippleRadius, center.y - rippleRadius,
+                   rippleRadius * 2.0, rippleRadius * 2.0)];
+    _pulseRing.bounds = CGRectMake(0, 0, size.width, size.height);
+    _pulseRing.position = center;
+    _pulseRing.path = ripplePath.CGPath;
 
     // 尾巴：从 -tailSpan 到 0（头部在 3 点钟方向），由 cometLayer 整体旋转。
     // 做一个“头粗尾尖”的水滴形，而不是等宽圆弧——等宽弧看起来像进度环。
@@ -270,7 +280,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
                                          center.y / size.height);
 
     CGPoint head = CGPointMake(center.x + orbitRadius, center.y);
-    CGFloat haloSize = side * 0.32;
+    CGFloat haloSize = side * 0.235;
     _headHalo.bounds = CGRectMake(0, 0, haloSize, haloSize);
     _headHalo.position = head;
 
@@ -403,24 +413,28 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 - (void)bcv_applyPaletteAnimated:(BOOL)animated {
     BOOL on = _connected;
     BOOL visible = on || _busy;
-    UIColor *ink = BCVInkColor();
+    // 关闭态不铺底：图案直接贴在控制中心背景上，所以用随亮暗模式变化的 labelColor。
+    UIColor *ink = [UIColor labelColor];
     UIColor *accent = BCVAccentColor();
     UIColor *bright = BCVAccentBrightColor();
 
+    // 关闭过程中（busy 且目标是关）底色先撤掉，避免“已经点了关还亮着白底”。
+    BOOL surfaceOn = on && !(_busy && !_targetOn);
     UIColor *borderColor = on
         ? [accent colorWithAlphaComponent:_busy ? 0.24 : 0.15]
-        : [ink colorWithAlphaComponent:_busy ? 0.10 : 0.06];
+        : [UIColor clearColor];
     BCVSetLayerValue(self.layer, @"borderColor", BCVCGColor(borderColor.CGColor), animated, 0.32);
 
     BCVSetLayerValue(_globe, @"strokeColor",
-                     BCVCGColor((on ? accent : [ink colorWithAlphaComponent:0.82]).CGColor), animated, 0.32);
+                     BCVCGColor((on ? accent : [ink colorWithAlphaComponent:0.90]).CGColor), animated, 0.32);
     BCVSetLayerValue(_globeFill, @"fillColor",
                      BCVCGColor((on ? [accent colorWithAlphaComponent:0.085] : [UIColor clearColor]).CGColor),
                      animated, 0.32);
     BCVSetLayerValue(_orbitTrack, @"strokeColor",
                      BCVCGColor((on ? [accent colorWithAlphaComponent:0.12]
-                                    : [ink colorWithAlphaComponent:0.08]).CGColor),
+                                    : [ink colorWithAlphaComponent:0.16]).CGColor),
                      animated, 0.32);
+    BCVSetLayerValue(_surfaceGradient, @"opacity", @(surfaceOn ? 1.0 : 0.0), animated, 0.30);
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
@@ -429,8 +443,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
         (id)bright.CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headHalo, @"colors", @[
-        (id)[bright colorWithAlphaComponent:0.75].CGColor,
-        (id)[accent colorWithAlphaComponent:0.28].CGColor,
+        (id)[bright colorWithAlphaComponent:0.62].CGColor,
+        (id)[accent colorWithAlphaComponent:0.20].CGColor,
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headDot, @"backgroundColor", BCVCGColor(bright.CGColor), animated, 0.32);
@@ -563,13 +577,13 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
     scale.fromValue = @1.0;
-    scale.toValue = @1.30;
+    scale.toValue = @1.72;
     CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue = @0.55;
+    fade.fromValue = @0.52;
     fade.toValue = @0.0;
     CAAnimationGroup *pulse = [CAAnimationGroup animation];
     pulse.animations = @[scale, fade];
-    pulse.duration = 0.72;
+    pulse.duration = 0.62;
     pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [_pulseRing addAnimation:pulse forKey:@"pulse"];
 
@@ -592,6 +606,13 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
         [self bcv_setCometAngle:kBCVRestAngle immediately:YES];
     } else if (self.connected && !self.busy) {
         [self bcv_startIdleOrbit];
+    }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (self.traitCollection.userInterfaceStyle != previousTraitCollection.userInterfaceStyle) {
+        [self bcv_applyPaletteAnimated:NO];
     }
 }
 

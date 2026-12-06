@@ -110,11 +110,15 @@
   }
   .toggle svg { width: 26px; height: 26px; color: #dfe9ff; opacity: .9; }
   .tile {
-    background: linear-gradient(180deg, #ffffff 0%, #eaf3ff 100%);
-    box-shadow: inset 0 0 0 1px rgba(10,108,255,.16), 0 8px 22px rgba(0,0,0,.22);
     display: flex; align-items: center; justify-content: center; position: relative;
     overflow: hidden;
   }
+  .tile.on {
+    background: linear-gradient(180deg, #ffffff 0%, #eaf3ff 100%);
+    box-shadow: inset 0 0 0 1px rgba(10,108,255,.16), 0 8px 22px rgba(0,0,0,.22);
+  }
+  /* 未连接：不铺底色，图案直接浮在控制中心背景上 */
+  .tile.off { background: transparent; box-shadow: none; }
   .tile svg { width: 56px; height: 56px; position: relative; }
   .cc-label {
     position: absolute; left: 18px; right: 18px; bottom: 26px;
@@ -130,8 +134,8 @@
     backdrop-filter: blur(9px) saturate(.8); z-index: 2;
   }
   .panel {
-    position: absolute; left: 8px; right: 8px; top: 214px; z-index: 3;
-    border-radius: 27px; overflow: hidden;
+    position: absolute; left: 18px; right: 18px; top: 214px; z-index: 3;
+    border-radius: 30px; overflow: hidden;
     background:
       radial-gradient(420px 260px at 8% -10%, rgba(47,123,255,.36), transparent 62%),
       radial-gradient(360px 280px at 110% 110%, rgba(26,78,158,.20), transparent 60%),
@@ -142,7 +146,7 @@
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
     background: linear-gradient(90deg, transparent, rgba(125,186,255,.9), transparent);
   }
-  .p-head { position: relative; padding: 15px 18px 0; height: 96px; }
+  .p-head { position: relative; padding: 13px 18px 0; height: 88px; }
   .eyebrow {
     color: #6fa8ff; font-size: 11px; font-weight: 600; letter-spacing: 1.4px;
   }
@@ -157,7 +161,7 @@
   .divider { height: 1px; margin: 0 16px; background: rgba(255,255,255,.075); }
   .rows { padding: 10px 12px 0; display: flex; flex-direction: column; gap: 8px; }
   .row {
-    height: 58px; border-radius: 13px; display: flex; align-items: center;
+    height: 56px; border-radius: 13px; display: flex; align-items: center;
     padding: 0 13px 0 14px; position: relative;
     background: #111a2b; box-shadow: inset 0 0 0 1px rgba(255,255,255,.055);
   }
@@ -186,7 +190,7 @@
   .bar { position: absolute; left: 4px; top: 18px; width: 2.5px; height: 22px; border-radius: 2px; }
   .row.on .bar { background: var(--green); }
   .row.sel .bar { background: var(--blue-bright); }
-  .p-foot { height: 30px; display: flex; align-items: center; justify-content: center; color: #5c6b84; font-size: 10.5px; margin-top: 2px; }
+  .p-foot { height: 28px; display: flex; align-items: center; justify-content: center; color: #5c6b84; font-size: 10.5px; margin-top: 2px; }
   .glow { position: absolute; border-radius: 50%; filter: blur(40px); }
 </style>
 </head>
@@ -217,36 +221,19 @@
             <div class="mod glass toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 9 9c0-1-.2-2-.6-3A7 7 0 0 1 12 3z"/></svg></div>
             <div class="mod glass toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M10 18h4"/></svg></div>
             <div class="mod glass toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></div>
-            <div class="mod tile">
+            <div class="mod tile off">
               <svg viewBox="0 0 100 100">
-                <defs>
-                  <linearGradient id="cometTail" x1="11.7%" y1="46%" x2="75.8%" y2="21.4%">
-                    <stop offset="0" stop-color="#0a6cff" stop-opacity="0"/>
-                    <stop offset="0.18" stop-color="#0a6cff" stop-opacity="0.28"/>
-                    <stop offset="0.62" stop-color="#0a6cff" stop-opacity="0.82"/>
-                    <stop offset="1" stop-color="#54a8ff" stop-opacity="1"/>
-                  </linearGradient>
-                  <radialGradient id="cometHalo">
-                    <stop offset="0" stop-color="#54a8ff" stop-opacity="0.75"/>
-                    <stop offset="0.42" stop-color="#0a6cff" stop-opacity="0.28"/>
-                    <stop offset="1" stop-color="#0a6cff" stop-opacity="0"/>
-                  </radialGradient>
-                </defs>
-                <circle cx="50" cy="50" r="38.5" fill="none" stroke="rgba(10,108,255,.12)" stroke-width="2.2"/>
-                <circle cx="50" cy="50" r="20.5" fill="rgba(10,108,255,.085)" stroke="#0a6cff" stroke-width="3.6"/>
-                <ellipse cx="50" cy="50" rx="8.8" ry="20.5" fill="none" stroke="#0a6cff" stroke-width="3.6"/>
-                <ellipse cx="50" cy="50" rx="20.5" ry="7.8" fill="none" stroke="#0a6cff" stroke-width="3.6"/>
-                <circle cx="75.8" cy="21.4" r="16" fill="url(#cometHalo)"/>
-                <path d="M11.7,46.0 L9.1,45.7 A41.1,41.1 0 0 1 77.5,19.5 L73.9,23.3 A35.9,35.9 0 0 0 14.3,46.2 Z" fill="url(#cometTail)"/>
-                <circle cx="75.8" cy="21.4" r="3.6" fill="#54a8ff"/>
-                <circle cx="75.8" cy="21.4" r="1.6" fill="#fff"/>
+                <circle cx="50" cy="50" r="38.5" fill="none" stroke="rgba(255,255,255,.20)" stroke-width="2.2"/>
+                <circle cx="50" cy="50" r="20.5" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="3.6"/>
+                <ellipse cx="50" cy="50" rx="8.8" ry="20.5" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="3.6"/>
+                <ellipse cx="50" cy="50" rx="20.5" ry="7.8" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="3.6"/>
               </svg>
             </div>
           </div>
           <div class="cc-label"><div class="hint">轻点开关 · 长按展开</div></div>
         </div>
       </div>
-      <div class="caption"><b>收起状态</b><span>轻点开启 / 再次轻点关闭</span></div>
+      <div class="caption"><b>未连接</b><span>不铺底色，图案直接浮在控制中心上</span></div>
     </div>
 
     <div class="device-wrap">
@@ -303,7 +290,7 @@
           <div class="p-foot">轻点切换 · 上下滑动浏览</div>
         </div>
       </div>
-      <div class="caption"><b>长按展开</b><span>上下滑动选择，鲜明的高对比面板</span></div>
+      <div class="caption"><b>长按展开</b><span>最多 4 行，可上下滑动，点外部收起</span></div>
     </div>
   </div>
 </body>

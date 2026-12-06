@@ -15,12 +15,14 @@ TILE_X = (W - TILE) // 2
 TILE_Y = 50 * SS
 CX = TILE_X + TILE / 2
 CY = TILE_Y + TILE / 2
+TCX = TILE / 2
+TCY = TILE / 2
 GLYPH = 345.6 * SS
 ORBIT = GLYPH * 0.385
 GLOBE = GLYPH * 0.205
-TAIL_WIDTH = GLYPH * 0.052
-DOT = GLYPH * 0.072
-HALO = int(GLYPH * 0.32)
+TAIL_WIDTH = GLYPH * 0.060
+DOT = GLYPH * 0.078
+HALO = int(GLYPH * 0.235)
 REST = -0.84
 SPAN = 2.20
 
@@ -67,44 +69,51 @@ def background():
 
 
 def tile_base(on_t):
-    """on_t: 0=未连接，1=已连接。返回带透明圆角的 tile。"""
+    """on_t: 0=未连接，1=已连接。未连接不铺底，图案用白色（深色控制中心）。"""
     tile = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     radius = int(TILE * 0.265)
 
-    # 背景渐变
-    grad = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
-    bottom = lerp((241, 245, 251), (234, 243, 255), on_t)
-    for i in range(TILE):
-        f = i / (TILE - 1)
-        c = lerp((255, 255, 255), bottom, f)
-        ImageDraw.Draw(grad).line([(0, i), (TILE, i)], fill=c + (255,))
-    mask = Image.new("L", (TILE, TILE), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, TILE - 1, TILE - 1), radius=radius, fill=255)
-    tile.paste(grad, (0, 0), mask)
+    if on_t > 0.001:
+        plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+        grad = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+        bottom = lerp((241, 245, 251), (234, 243, 255), on_t)
+        for i in range(TILE):
+            f = i / (TILE - 1)
+            c = lerp((255, 255, 255), bottom, f)
+            ImageDraw.Draw(grad).line([(0, i), (TILE, i)], fill=c + (255,))
+        mask = Image.new("L", (TILE, TILE), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, TILE - 1, TILE - 1), radius=radius, fill=255)
+        mask = mask.point(lambda v: int(v * on_t))
+        plate.paste(grad, (0, 0), mask)
 
-    d = ImageDraw.Draw(tile)
-    # 边框
-    border = over(lerp(INK, ACCENT, on_t), 0.06 + 0.09 * on_t)
-    d.rounded_rectangle((1, 1, TILE - 2, TILE - 2), radius=radius, outline=border, width=2)
+        d = ImageDraw.Draw(plate)
+        border = lerp(INK, ACCENT, on_t)
+        d.rounded_rectangle((1, 1, TILE - 2, TILE - 2), radius=radius,
+                            outline=border + (int(255 * (0.06 + 0.09 * on_t) * on_t),), width=2)
+        tile = Image.alpha_composite(tile, plate)
 
-    # 轨道底环
-    track = over(lerp(INK, ACCENT, on_t), 0.08 + 0.04 * on_t)
+    # 线条画在独立图层上再合成，PIL 直接往 RGBA 上画半透明色不会和底色混合。
+    glyph = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+    d = ImageDraw.Draw(glyph)
+
+    track = lerp((255, 255, 255), ACCENT, on_t)
+    track_a = int(255 * (0.20 - 0.08 * on_t))
     tw = max(2, int(round(GLYPH * 0.022)))
-    d.ellipse((CX - ORBIT, CY - ORBIT, CX + ORBIT, CY + ORBIT), outline=track, width=tw)
+    d.ellipse((TCX - ORBIT, TCY - ORBIT, TCX + ORBIT, TCY + ORBIT),
+              outline=track + (track_a,), width=tw)
 
-    # 地球
-    globe_stroke = over(lerp(INK, ACCENT, on_t), 0.82 + 0.18 * on_t)
-    globe_fill = over(ACCENT, 0.085 * on_t)
+    globe = lerp((255, 255, 255), ACCENT, on_t)
+    globe_a = int(255 * (0.92 + 0.08 * on_t))
     gw = max(2, int(round(GLYPH * 0.036)))
-    d.ellipse((CX - GLOBE, CY - GLOBE, CX + GLOBE, CY + GLOBE),
-              fill=globe_fill, outline=globe_stroke, width=gw)
+    d.ellipse((TCX - GLOBE, TCY - GLOBE, TCX + GLOBE, TCY + GLOBE),
+              fill=ACCENT + (int(255 * 0.085 * on_t),), outline=globe + (globe_a,), width=gw)
     mw = GLOBE * 0.86
-    d.ellipse((CX - mw / 2, CY - GLOBE, CX + mw / 2, CY + GLOBE),
-              outline=globe_stroke, width=gw)
+    d.ellipse((TCX - mw / 2, TCY - GLOBE, TCX + mw / 2, TCY + GLOBE),
+              outline=globe + (globe_a,), width=gw)
     eh = GLOBE * 0.76
-    d.ellipse((CX - GLOBE, CY - eh / 2, CX + GLOBE, CY + eh / 2),
-              outline=globe_stroke, width=gw)
-    return tile
+    d.ellipse((TCX - GLOBE, TCY - eh / 2, TCX + GLOBE, TCY + eh / 2),
+              outline=globe + (globe_a,), width=gw)
+    return Image.alpha_composite(tile, glyph)
 
 
 def halo_image():
@@ -117,9 +126,9 @@ def halo_image():
             if dist >= 1:
                 continue
             if dist < 0.42:
-                a = 190 * (1 - dist / 0.42) ** 1.4 + 54
+                a = 158 * (1 - dist / 0.42) ** 1.4 + 46
             else:
-                a = 54 * (1 - (dist - 0.42) / 0.58) ** 2
+                a = 46 * (1 - (dist - 0.42) / 0.58) ** 2
             px[xx, yy] = (BRIGHT[0], BRIGHT[1], BRIGHT[2], int(a))
     return img.filter(ImageFilter.GaussianBlur(2))
 
@@ -135,12 +144,18 @@ def draw_comet(tile, angle, opacity):
         f0, f1 = i / n, (i + 1) / n
         a0 = angle - SPAN * (1 - f0)
         a1 = angle - SPAN * (1 - f1)
-        p0 = (CX + ORBIT * math.cos(a0), CY + ORBIT * math.sin(a0))
-        p1 = (CX + ORBIT * math.cos(a1), CY + ORBIT * math.sin(a1))
-        alpha = int(255 * (0.06 + 0.94 * (f1 ** 1.25)))
+        p0 = (TCX + ORBIT * math.cos(a0), TCY + ORBIT * math.sin(a0))
+        p1 = (TCX + ORBIT * math.cos(a1), TCY + ORBIT * math.sin(a1))
+        if f1 < 0.18:
+            af = 0.30 * (f1 / 0.18)
+        elif f1 < 0.62:
+            af = 0.30 + 0.55 * (f1 - 0.18) / 0.44
+        else:
+            af = 0.85 + 0.15 * (f1 - 0.62) / 0.38
+        alpha = int(255 * af)
         color = lerp(ACCENT, BRIGHT, f1)
-        t0 = TAIL_WIDTH * (f0 ** 1.35)
-        t1 = TAIL_WIDTH * (f1 ** 1.35)
+        t0 = TAIL_WIDTH * (f0 ** 0.95)
+        t1 = TAIL_WIDTH * (f1 ** 0.95)
         width = max(1, int(round((t0 + t1) / 2)))
         d.line([p0, p1], fill=rgba(color, alpha), width=width)
         r = width / 2
@@ -151,7 +166,7 @@ def draw_comet(tile, angle, opacity):
     soft.putalpha(soft.getchannel("A").point(lambda v: int(v * 0.16)))
     layer = Image.alpha_composite(soft, layer)
 
-    head = (CX + ORBIT * math.cos(angle), CY + ORBIT * math.sin(angle))
+    head = (TCX + ORBIT * math.cos(angle), TCY + ORBIT * math.sin(angle))
     halo_pos = (int(head[0] - HALO / 2), int(head[1] - HALO / 2))
     layer.alpha_composite(HALO_IMG, halo_pos)
     d = ImageDraw.Draw(layer)
@@ -170,10 +185,10 @@ def draw_pulse(tile, progress):
         return tile
     layer = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    scale = 1 + 0.30 * (1 - (1 - progress) ** 3)
-    alpha = 0.55 * (1 - progress) ** 1.5
-    r = ORBIT * scale
-    d.ellipse((CX - r, CY - r, CX + r, CY + r),
+    scale = 1 + 0.72 * (1 - (1 - progress) ** 3)
+    alpha = 0.52 * (1 - progress) ** 1.5
+    r = (GLOBE + GLYPH * 0.036 * 0.9) * scale
+    d.ellipse((TCX - r, TCY - r, TCX + r, TCY + r),
               outline=rgba(BRIGHT, 255 * alpha), width=max(2, int(round(GLYPH * 0.010))))
     return Image.alpha_composite(tile, layer)
 
@@ -210,16 +225,17 @@ def frame(t, bg):
 
     tile = tile_base(on_t)
     tile = draw_comet(tile, angle, comet_opacity)
-    if 2.2 <= t <= 2.92:
-        tile = draw_pulse(tile, (t - 2.2) / 0.72)
+    if 2.2 <= t <= 2.82:
+        tile = draw_pulse(tile, (t - 2.2) / 0.62)
 
     # 阴影
     shadow = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow)
-    sd.rounded_rectangle((TILE_X + 8, TILE_Y + 18, TILE_X + TILE + 8, TILE_Y + TILE + 18),
-                         radius=int(TILE * 0.265), fill=(0, 0, 0, 120))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(26))
-    canvas = Image.alpha_composite(canvas, shadow)
+    if on_t > 0.01:
+        sd = ImageDraw.Draw(shadow)
+        sd.rounded_rectangle((TILE_X + 8, TILE_Y + 18, TILE_X + TILE + 8, TILE_Y + TILE + 18),
+                             radius=int(TILE * 0.265), fill=(0, 0, 0, int(120 * on_t)))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(26))
+        canvas = Image.alpha_composite(canvas, shadow)
     canvas.alpha_composite(tile, (TILE_X, TILE_Y))
 
     # 字幕
