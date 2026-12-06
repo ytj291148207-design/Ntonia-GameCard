@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -93,3 +93,15 @@ jobs:
           path: VPNControlCenter/dist/*.deb
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish test debs to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v0.3.4-test-${GITHUB_RUN_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" VPNControlCenter/dist/*.deb --clobber
+          else
+            gh release create "$TAG" VPNControlCenter/dist/*.deb               --title "VPN切换 0.3.4 测试 ${GITHUB_RUN_NUMBER}"               --notes "Rootless + RootHide 测试包（无根 / 隐根）"
+          fi
