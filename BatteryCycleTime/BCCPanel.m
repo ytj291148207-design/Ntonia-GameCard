@@ -8,48 +8,63 @@
 //    2. state.plist（tweak 被 Choicy 之类挡掉时的兜底，最多落后 30 秒）。
 //
 //  收起态是 1×1 的一格：只有一个 logo。
-//  单击整格（不是长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 百分比）
-//  + 一条通栏双色条。
+//  单击整格（不是长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 名称）
+//  + 一条「☀ 23% ▰▰▰▰ 77% ☾」通栏渐变条。
 //
-//  展开卡自己铺一块固定深色底：控制中心的系统 platter 会跟着深浅色变，浅色模式下
-//  是灰白毛玻璃，白字压上去就是「蒙蒙的」。自己铺深色板以后，两种模式下都是
-//  深底白字，对比度恒定，也和设置页那条深色卡片视觉统一。
+//  4.24.8 起不再自己铺任何底色：底板完全交给系统那层 platter 毛玻璃，
+//  它会跟着壁纸 / 背景取样，深浅和偏色都是系统在算，模糊透过来的颜色每处都不一样。
+//  文字随之改用动态色（labelColor 一族），浅色底转黑、深色底转白，不再靠暗化层
+//  硬压对比度。
 //
 
 #import "BCCPanel.h"
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 
 static NSString * const BCCStateFile = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static const CGFloat BCCExpandedHeight = 174.0;
 
 #pragma mark - 颜色
 
-// 展开卡固定铺一块深色底，所以文字一律纯白，不再跟随深浅模式。
-// 之前用动态色（浅色转近黑）是错的：这块卡片在两种模式下观感不一致，
-// 而且浅色毛玻璃 + 白字就是用户说的「蒙蒙的」。
-static UIColor *BCCPrimaryText(void)   { return [UIColor colorWithWhite:1.00 alpha:1.00]; }
-static UIColor *BCCSecondaryText(void) { return [UIColor colorWithWhite:1.00 alpha:0.93]; }
-static UIColor *BCCTertiaryText(void)  { return [UIColor colorWithWhite:1.00 alpha:0.78]; }
-static UIColor *BCCTrackColor(void)    { return [UIColor colorWithWhite:1.00 alpha:0.16]; }
-static UIColor *BCCOrange(void) {
-    return [UIColor colorWithRed:1.00 green:0.66 blue:0.13 alpha:1.0];
+// 展开卡不再铺深色底，文字必须跟着系统毛玻璃的深浅走：
+// 浅色 platter 用近黑字，深色 platter 用白字，模糊透上来的偏色不会把字吃掉。
+static UIColor *BCCPrimaryText(void)   { return [UIColor labelColor]; }
+static UIColor *BCCSecondaryText(void) { return [UIColor secondaryLabelColor]; }
+static UIColor *BCCTertiaryText(void)  { return [UIColor tertiaryLabelColor]; }
+static UIColor *BCCTrackColor(void)    { return [UIColor colorWithWhite:0.5 alpha:0.16]; }
+
+// 图标与渐变的色标固定在「亮黄→橙」「亮蓝→靛蓝」这一段，
+// 两段一暖一冷，在浅色和深色毛玻璃上都分得开。
+static UIColor *BCCSunTint(void) {
+    return [UIColor colorWithRed:1.00 green:0.72 blue:0.10 alpha:1.0];
 }
-static UIColor *BCCBlue(void) {
-    return [UIColor colorWithRed:0.32 green:0.53 blue:1.00 alpha:1.0];
+static UIColor *BCCMoonTint(void) {
+    return [UIColor colorWithRed:0.30 green:0.50 blue:1.00 alpha:1.0];
 }
+static UIColor *BCCOrange(void) { return BCCSunTint(); }
+static UIColor *BCCBlue(void)   { return BCCMoonTint(); }
 static UIColor *BCCGreen(void) {
     return [UIColor colorWithRed:0.20 green:0.80 blue:0.36 alpha:1.0];
 }
 
-
-// 文字统一纯白，靠下面那层「暗化」把底板压深，白字才有对比度。
-// 不用描边：白字加黑边在浅色底上会变成空心字，比发灰更难看。
-static void BCCApplyText(UILabel *label) {
-    if (label.attributedText.length) label.text = label.attributedText.string;
+// 渐变条的四个端点。CGColor 不会跟着 traitCollection 走，深浅切换时要手动重设。
+static void BCCApplyRingColors(CAGradientLayer *sun, CAGradientLayer *night,
+                               UITraitCollection *traits) {
+    BOOL dark = (traits.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *sunA = dark ? [UIColor colorWithRed:1.00 green:0.84 blue:0.36 alpha:1]
+                         : [UIColor colorWithRed:1.00 green:0.80 blue:0.27 alpha:1];
+    UIColor *sunB = dark ? [UIColor colorWithRed:1.00 green:0.64 blue:0.10 alpha:1]
+                         : [UIColor colorWithRed:0.98 green:0.58 blue:0.02 alpha:1];
+    UIColor *nightA = dark ? [UIColor colorWithRed:0.52 green:0.68 blue:1.00 alpha:1]
+                           : [UIColor colorWithRed:0.42 green:0.60 blue:1.00 alpha:1];
+    UIColor *nightB = dark ? [UIColor colorWithRed:0.24 green:0.42 blue:0.96 alpha:1]
+                           : [UIColor colorWithRed:0.15 green:0.30 blue:0.85 alpha:1];
+    sun.colors   = @[(id)sunA.CGColor, (id)sunB.CGColor];
+    night.colors = @[(id)nightA.CGColor, (id)nightB.CGColor];
 }
 
 static void BCCSetText(UILabel *label, NSString *text) {
-    label.text = text;
+    if (![label.text isEqualToString:text]) label.text = text;
 }
 
 #pragma mark - 数据
@@ -161,24 +176,28 @@ static NSString *BCCPercentText(double part, double total) {
 @end
 
 @implementation BCCPanelView {
-    // 展开态的「暗化层」：铺在系统毛玻璃上，只压深亮度、不盖掉模糊，
-    // 为的是把白字的对比度从 1.5:1 拉到 4:1 以上。收起态不显示。
-    UIView *_dimmer;
-
     // 收起态（1×1）：只有一枚 logo，没有时间、没有进度条。
     UIImageView *_compactIcon;
 
-    // 展开态：标题行 + 三列（图标 / 时长 / 百分比）+ 通栏双色条 + 脚注。
+    // 展开态：标题行 + 三列（图标 / 时长 / 名称）+ 渐变比例条 + 脚注。
     UILabel *_headerLabel;
     UILabel *_stateLabel;
     UIView *_stateDot;
     NSMutableArray<UIView *> *_statBoxes;
     NSMutableArray<UIImageView *> *_statIcons;
     NSMutableArray<UILabel *> *_statValues;
-    NSMutableArray<UILabel *> *_statPercents;
+    NSMutableArray<UILabel *> *_statCaptions;
+
+    // 比例条两端：☀ 23% ▰▰▰▰▰ 77% ☾
+    UIImageView *_sunIcon;
+    UIImageView *_moonIcon;
+    UILabel *_onPercentLabel;
+    UILabel *_offPercentLabel;
     UIView *_barTrack;
     UIView *_barOn;
     UIView *_barOff;
+    CAGradientLayer *_barOnGrad;
+    CAGradientLayer *_barOffGrad;
     UILabel *_footerLabel;
 
     // refresh 算好比例先存着，等 layoutSubviews 拿到真实宽度再画条。
@@ -250,16 +269,9 @@ static NSString *BCCPercentText(double part, double total) {
     tap.cancelsTouchesInView = NO;
     [self addGestureRecognizer:tap];
 
-    // ---- 暗化层（只展开态可见）----
-    // 系统 platter 在浅色模式是灰白毛玻璃，白字压上去只有 1.5:1。
-    // 这里叠 45% 黑：模糊、透色、圆角都还是系统那层，只是整体沉一档。
-    _dimmer = [UIView new];
-    _dimmer.userInteractionEnabled = NO;
-    _dimmer.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.52];
-    _dimmer.layer.masksToBounds = YES;
-    _dimmer.layer.cornerCurve = kCACornerCurveContinuous;
-    _dimmer.hidden = YES;
-    [self addSubview:_dimmer];
+    // ---- 暗化层已去掉 ----
+    // 4.24.8：展开卡不再铺 52% 黑底。系统 platter 自己会按身后的壁纸做毛玻璃，
+    // 颜色、模糊、圆角都由系统算，深浅模式下自动跟着变，不再需要自己压暗。
 
     // ---- 收起态（1×1）----
     _compactIcon = [[UIImageView alloc] initWithImage:[self moduleLogo]];
@@ -292,60 +304,92 @@ static NSString *BCCPercentText(double part, double total) {
     _statBoxes = [NSMutableArray array];
     _statIcons = [NSMutableArray array];
     _statValues = [NSMutableArray array];
-    _statPercents = [NSMutableArray array];
-    // 三列的标题不再写字，直接用太阳 / 月牙 / 时钟三个符号。
+    _statCaptions = [NSMutableArray array];
+    // 三列用太阳 / 月牙 / 时钟三个符号，下面各配一行中文名。
     NSArray *symbols = @[@"sun.max.fill", @"moon.fill", @"clock.fill"];
     NSArray *tints = @[BCCOrange(), BCCBlue(), BCCSecondaryText()];
+    NSArray *captions = @[@"亮屏", @"息屏", @"合计"];
     for (NSUInteger index = 0; index < symbols.count; index++) {
         UIView *box = [UIView new];
-        (void)box;
-        // 图标比上一版大一圈：13pt 在 1×1 展开的卡上几乎看不见。
         // 图标按 26pt 出图，layout 时再按实际可用高度重建一次，避免放大糊掉。
         UIImageView *icon = [self makeSymbol:symbols[index] tint:tints[index] size:26];
-        // 白色时钟压在浅色毛玻璃上几乎没有轮廓，补一层很淡的暗影当描边。
-        icon.layer.shadowColor = [UIColor blackColor].CGColor;
-        icon.layer.shadowOpacity = 0.55;
-        icon.layer.shadowRadius = 1.6;
-        icon.layer.shadowOffset = CGSizeZero;
         UILabel *val = [self makeLabel:@"0:00:00" size:20 weight:UIFontWeightSemibold mono:YES];
         val.textColor = BCCPrimaryText();
-        // 第三列会写「电量 68%」，带中文，不能用等宽西文字体。
-        UILabel *pct = [self makeLabel:@"—" size:11.5 weight:UIFontWeightMedium mono:(index < 2)];
-        pct.textColor = BCCSecondaryText();
+        UILabel *cap = [self makeLabel:captions[index] size:10.5 weight:UIFontWeightMedium mono:NO];
+        cap.textColor = BCCTertiaryText();
         [box addSubview:icon];
         [box addSubview:val];
-        [box addSubview:pct];
+        [box addSubview:cap];
         [self addSubview:box];
         [_statBoxes addObject:box];
         [_statIcons addObject:icon];
         [_statValues addObject:val];
-        [_statPercents addObject:pct];
+        [_statCaptions addObject:cap];
     }
 
-    // 通栏双色条：轨道透明，两段各自带圆角，中间留一道缝——和设置页那条一致。
+    // 比例条：☀ 23% ▰▰▰▰▰ 77% ☾
+    // 两段各自横向渐变（亮黄→琥珀、亮蓝→靛蓝），中间留 2pt 缝，
+    // 图标与百分比贴在两端，和设置页顶部那条是同一套语言。
+    _sunIcon = [self makeSymbol:@"sun.max.fill" tint:BCCSunTint() size:17];
+    [self addSubview:_sunIcon];
+
+    _moonIcon = [self makeSymbol:@"moon.fill" tint:BCCMoonTint() size:17];
+    [self addSubview:_moonIcon];
+
+    _onPercentLabel = [self makeLabel:@"—" size:12 weight:UIFontWeightSemibold mono:YES];
+    _onPercentLabel.textColor = BCCSecondaryText();
+    _onPercentLabel.textAlignment = NSTextAlignmentLeft;
+    [self addSubview:_onPercentLabel];
+
+    _offPercentLabel = [self makeLabel:@"—" size:12 weight:UIFontWeightSemibold mono:YES];
+    _offPercentLabel.textColor = BCCSecondaryText();
+    _offPercentLabel.textAlignment = NSTextAlignmentRight;
+    [self addSubview:_offPercentLabel];
+
     _barTrack = [UIView new];
     _barTrack.backgroundColor = [UIColor clearColor];
+    _barTrack.userInteractionEnabled = NO;
+
     _barOn = [UIView new];
     _barOn.backgroundColor = BCCOrange();
+    _barOn.clipsToBounds = YES;
+    _barOn.layer.cornerCurve = kCACornerCurveContinuous;
+    _barOnGrad = [CAGradientLayer layer];
+    _barOnGrad.startPoint = CGPointMake(0, 0.5);
+    _barOnGrad.endPoint   = CGPointMake(1, 0.5);
+    [_barOn.layer insertSublayer:_barOnGrad atIndex:0];
+
     _barOff = [UIView new];
     _barOff.backgroundColor = BCCBlue();
+    _barOff.clipsToBounds = YES;
+    _barOff.layer.cornerCurve = kCACornerCurveContinuous;
+    _barOffGrad = [CAGradientLayer layer];
+    _barOffGrad.startPoint = CGPointMake(0, 0.5);
+    _barOffGrad.endPoint   = CGPointMake(1, 0.5);
+    [_barOff.layer insertSublayer:_barOffGrad atIndex:0];
+
     [_barTrack addSubview:_barOn];
     [_barTrack addSubview:_barOff];
     [self addSubview:_barTrack];
+
+    BCCApplyRingColors(_barOnGrad, _barOffGrad, self.traitCollection);
 
     _footerLabel = [self makeLabel:@"" size:10.5 weight:UIFontWeightRegular mono:NO];
     _footerLabel.textColor = BCCTertiaryText();
     _footerLabel.textAlignment = NSTextAlignmentLeft;
     [self addSubview:_footerLabel];
 
-    for (UILabel *label in @[_headerLabel, _stateLabel, _footerLabel,
-                             _statValues[0], _statValues[1], _statValues[2],
-                             _statPercents[0], _statPercents[1], _statPercents[2]]) {
-        BCCApplyText(label);
-    }
-
     [self setExpanded:NO];
     return self;
+}
+
+// 深浅切换时 CGColor 不会自己跟着 UIColor 变，得手动重设一次渐变。
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    BCCApplyRingColors(_barOnGrad, _barOffGrad, self.traitCollection);
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)gesture {
@@ -355,9 +399,10 @@ static NSString *BCCPercentText(double part, double total) {
 
 - (void)setExpanded:(BOOL)expanded {
     _expanded = expanded;
-    _dimmer.hidden = !expanded;
     _compactIcon.hidden = expanded;
-    NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot, _barTrack, _footerLabel];
+    NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot,
+                               _sunIcon, _moonIcon, _onPercentLabel, _offPercentLabel,
+                               _barTrack, _footerLabel];
     for (UIView *view in expandedViews) view.hidden = !expanded;
     for (UIView *box in _statBoxes) box.hidden = !expanded;
     [self setNeedsLayout];
@@ -385,18 +430,17 @@ static NSString *BCCPercentText(double part, double total) {
     BCCSetText(_statValues[1], hasData ? BCCTimeLong(off) : @"--:--");
     BCCSetText(_statValues[2], hasData ? BCCTimeLong(total) : @"--:--");
 
-    BCCSetText(_statPercents[0], hasData ? BCCPercentText(on, total) : @"—");
-    BCCSetText(_statPercents[1], hasData ? BCCPercentText(off, total) : @"—");
-    BCCSetText(_statPercents[2], s.percent > 0 ? [NSString stringWithFormat:@"电量 %ld%%", (long)s.percent] : @"");
+    BCCSetText(_onPercentLabel, hasData ? BCCPercentText(on, total) : @"—");
+    BCCSetText(_offPercentLabel, hasData ? BCCPercentText(off, total) : @"—");
 
     if (s.active) {
         _stateDot.backgroundColor = BCCGreen();
         BCCSetText(_stateLabel, @"进行中");
     } else if (s.hasStarted) {
-        _stateDot.backgroundColor = BCCTertiaryText();
+        _stateDot.backgroundColor = [UIColor systemGrayColor];
         BCCSetText(_stateLabel, @"已结束");
     } else {
-        _stateDot.backgroundColor = BCCTertiaryText();
+        _stateDot.backgroundColor = [UIColor systemGrayColor];
         BCCSetText(_stateLabel, @"未开始");
     }
 
@@ -407,16 +451,22 @@ static NSString *BCCPercentText(double part, double total) {
         formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
         formatter.dateFormat = @"M月d日 HH:mm";
     });
+    // 脚注：电量并进这一行，给上面的三列腾出空间。
+    NSString *period = nil;
     if (s.start && s.active) {
-        BCCSetText(_footerLabel, [NSString stringWithFormat:@"本轮开始于 %@", [formatter stringFromDate:s.start]]);
+        period = [NSString stringWithFormat:@"开始于 %@", [formatter stringFromDate:s.start]];
     } else if (s.start && s.end) {
-        BCCSetText(_footerLabel, [NSString stringWithFormat:@"%@ – %@",
-                                  [formatter stringFromDate:s.start], [formatter stringFromDate:s.end]]);
+        period = [NSString stringWithFormat:@"%@ – %@",
+                  [formatter stringFromDate:s.start], [formatter stringFromDate:s.end]];
     } else if (s.hasStarted) {
-        BCCSetText(_footerLabel, @"本轮已结束");
+        period = @"本轮已结束";
     } else {
-        BCCSetText(_footerLabel, @"充满拔线后开始记录");
+        period = @"充满拔线后开始记录";
     }
+    NSString *battery = s.percent > 0
+        ? [NSString stringWithFormat:@"电量 %ld%%", (long)s.percent]
+        : nil;
+    BCCSetText(_footerLabel, battery ? [NSString stringWithFormat:@"%@ · %@", battery, period] : period);
 
     _pendingOn = on;
     _pendingOff = off;
@@ -431,7 +481,7 @@ static NSString *BCCPercentText(double part, double total) {
     [self setNeedsLayout];
 }
 
-// 展开态：通栏条，两段胶囊之间留 3pt 缝，缝隙露出底板（就是截图里那条）。
+// 展开态：两段渐变胶囊，中间留 2pt 缝；渐变层跟着各自的 bounds 铺满。
 - (void)layoutExpandedBar {
     CGSize size = _barTrack.bounds.size;
     if (size.width <= 0 || size.height <= 0) return;
@@ -440,7 +490,7 @@ static NSString *BCCPercentText(double part, double total) {
     _barOn.layer.cornerRadius = radius;
     _barOff.layer.cornerRadius = radius;
 
-    const CGFloat gap = 3.0;
+    const CGFloat gap = 2.0;
 
     if (_pendingTotal <= 0.001) {
         // 没有数据就只画一条空轨道，别让两段色条凭空出现。
@@ -448,37 +498,35 @@ static NSString *BCCPercentText(double part, double total) {
         _barTrack.layer.cornerRadius = radius;
         _barOn.frame = CGRectZero;
         _barOff.frame = CGRectZero;
-        return;
-    }
-    _barTrack.backgroundColor = [UIColor clearColor];
-    _barTrack.layer.cornerRadius = 0;
-
-    CGFloat onWidth = size.width * (_pendingOn / _pendingTotal);
-    CGFloat offWidth = size.width - onWidth;
-
-    if (onWidth < 0.5) {
-        _barOn.frame = CGRectZero;
-        _barOff.frame = CGRectMake(0, 0, size.width, size.height);
-    } else if (offWidth < 0.5) {
-        _barOn.frame = CGRectMake(0, 0, size.width, size.height);
-        _barOff.frame = CGRectZero;
     } else {
-        _barOn.frame = CGRectMake(0, 0, MAX(0, onWidth - gap / 2.0), size.height);
-        _barOff.frame = CGRectMake(onWidth + gap / 2.0, 0,
-                                   MAX(0, size.width - onWidth - gap / 2.0), size.height);
+        _barTrack.backgroundColor = [UIColor clearColor];
+        _barTrack.layer.cornerRadius = 0;
+
+        CGFloat onWidth = size.width * (_pendingOn / _pendingTotal);
+        CGFloat offWidth = size.width - onWidth;
+
+        if (onWidth < 0.5) {
+            _barOn.frame = CGRectZero;
+            _barOff.frame = CGRectMake(0, 0, size.width, size.height);
+        } else if (offWidth < 0.5) {
+            _barOn.frame = CGRectMake(0, 0, size.width, size.height);
+            _barOff.frame = CGRectZero;
+        } else {
+            _barOn.frame = CGRectMake(0, 0, MAX(0, onWidth - gap / 2.0), size.height);
+            _barOff.frame = CGRectMake(onWidth + gap / 2.0, 0,
+                                       MAX(0, size.width - onWidth - gap / 2.0), size.height);
+        }
     }
+
+    // 渐变层不会自动跟着父视图改尺寸；关掉隐式动画，逐帧刷新才不会抖。
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _barOnGrad.frame = _barOn.bounds;
+    _barOffGrad.frame = _barOff.bounds;
+    [CATransaction commit];
 }
 
 #pragma mark 布局
-
-// 外面那层 platter 的圆角，探测不到就给 26（CC 模块常见值）。
-- (CGFloat)platterCornerRadius {
-    UIView *view = self.superview;
-    for (NSInteger depth = 0; view && depth < 8; depth++, view = view.superview) {
-        if (view.layer.cornerRadius > 1.0) return view.layer.cornerRadius;
-    }
-    return 26.0;
-}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -487,78 +535,94 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat height = self.bounds.size.height;
     if (width <= 1 || height <= 1) return;
 
-    _dimmer.frame = self.bounds;
-    _dimmer.layer.cornerRadius = [self platterCornerRadius];
-
     if (!self.expanded) {
         // 收起态只有一枚 logo，位置交给约束，这里不用管。
         return;
     }
 
     // 展开高度由 CC 给，可能比 preferredExpandedContentHeight 小（实测约 163pt）。
-    // 所以全部按 bounds 的实际高度排：底部先定，三列在中间剩余空间里居中，
-    // 再也不写死 y 坐标，避免「百分比压住进度条、脚注被条盖住」。
+    // 所以全部按 bounds 的实际高度排：底部先定，三列在中间剩余空间里居中。
     BOOL narrow = width < 300.0;
     CGFloat pad = narrow ? 12.0 : 15.0;
 
-    // 底部：脚注 + 通栏条
+    // 底部：脚注
     CGFloat footerHeight = 12.0;
-    CGFloat footerBottom = 12.0;
+    CGFloat footerBottom = 11.0;
     CGFloat footerY = height - footerBottom - footerHeight;
     _footerLabel.frame = CGRectMake(pad, footerY, width - pad * 2, footerHeight);
 
+    // 比例条整行：☀ 23% ▰▰▰▰ 77% ☾
+    CGFloat ringHeight = 24.0;
+    CGFloat ringY = footerY - 9.0 - ringHeight;
     CGFloat barHeight = narrow ? 10.0 : 12.0;
-    CGFloat barY = footerY - 10.0 - barHeight;
-    _barTrack.frame = CGRectMake(pad, barY, width - pad * 2, barHeight);
+    CGFloat iconSide = narrow ? 15.0 : 17.0;
+    CGFloat percentWidth = narrow ? 32.0 : 36.0;
+    const CGFloat iconGap = 5.0;   // 图标 → 百分比
+    const CGFloat barGap = 6.0;    // 百分比 → 条
+
+    _sunIcon.frame = CGRectMake(pad, ringY + (ringHeight - iconSide) / 2.0, iconSide, iconSide);
+    _moonIcon.frame = CGRectMake(width - pad - iconSide,
+                                 ringY + (ringHeight - iconSide) / 2.0, iconSide, iconSide);
+
+    _onPercentLabel.frame = CGRectMake(CGRectGetMaxX(_sunIcon.frame) + iconGap,
+                                       ringY, percentWidth, ringHeight);
+    _offPercentLabel.frame = CGRectMake(CGRectGetMinX(_moonIcon.frame) - iconGap - percentWidth,
+                                        ringY, percentWidth, ringHeight);
+
+    CGFloat barX = CGRectGetMaxX(_onPercentLabel.frame) + barGap;
+    CGFloat barRight = CGRectGetMinX(_offPercentLabel.frame) - barGap;
+    _barTrack.frame = CGRectMake(barX, ringY + (ringHeight - barHeight) / 2.0,
+                                 MAX(0, barRight - barX), barHeight);
 
     // 顶部：标题行
-    CGFloat titleY = narrow ? 11.0 : 13.0;
+    CGFloat titleY = narrow ? 10.0 : 12.0;
     CGFloat titleHeight = 17.0;
     _headerLabel.frame = CGRectMake(pad, titleY, width - pad * 2 - 72, titleHeight);
     _stateLabel.frame = CGRectMake(width - pad - 60, titleY, 60, titleHeight);
     _stateDot.frame = CGRectMake(CGRectGetMinX(_stateLabel.frame) - 11,
                                  titleY + (titleHeight - 6.0) / 2.0, 6.0, 6.0);
 
-    // 中间三列：在标题和条之间居中；空间不够就先压图标，文字不缩。
-    CGFloat regionTop = titleY + titleHeight + 6.0;
-    CGFloat regionBottom = barY - 6.0;
+    // 中间三列：在标题和比例条之间居中；空间不够就先压图标，文字不缩。
+    CGFloat regionTop = titleY + titleHeight + 4.0;
+    CGFloat regionBottom = ringY - 5.0;
     CGFloat regionHeight = MAX(regionBottom - regionTop, 40.0);
 
-    CGFloat gap = narrow ? 4.0 : 8.0;
-    CGFloat columnWidth = (width - pad * 2 - gap * 2) / 3.0;
+    CGFloat columnGap = narrow ? 4.0 : 8.0;
+    CGFloat columnWidth = (width - pad * 2 - columnGap * 2) / 3.0;
 
     // 字号固定在 init 里：改成 attributedText 之后 layout 里再改 font 不会生效，
     // 窄屏交给 adjustsFontSizeToFitWidth 自动缩。
     CGFloat valueSize = 20.0;
-    CGFloat percentSize = 11.5;
+    CGFloat captionSize = 10.5;
     CGFloat valueHeight = valueSize + 7.0;
-    CGFloat percentHeight = percentSize + 5.0;
+    CGFloat captionHeight = captionSize + 3.0;
 
-    CGFloat iconMax = narrow ? 19.0 : 26.0;
-    CGFloat iconSide = MAX(12.0, MIN(iconMax, regionHeight - valueHeight - percentHeight - 3.0));
-    CGFloat stackHeight = iconSide + 3.0 + valueHeight + percentHeight;
+    CGFloat iconMax = narrow ? 18.0 : 21.0;
+    CGFloat iconSideValue = MAX(12.0, MIN(iconMax, regionHeight - valueHeight - captionHeight - 2.0));
+    CGFloat stackHeight = iconSideValue + 2.0 + valueHeight + captionHeight;
     CGFloat stackY = regionTop + MAX((regionHeight - stackHeight) / 2.0, 0.0);
 
     // 图标尺寸稳定时不要反复重建 symbol（每次 layout 都建图会掉帧）。
-    if (fabs(_iconPointSize - iconSide) > 0.5) {
-        _iconPointSize = iconSide;
+    if (fabs(_iconPointSize - iconSideValue) > 0.5) {
+        _iconPointSize = iconSideValue;
         UIImageSymbolConfiguration *config =
-            [UIImageSymbolConfiguration configurationWithPointSize:iconSide
+            [UIImageSymbolConfiguration configurationWithPointSize:iconSideValue
                                                            weight:UIImageSymbolWeightSemibold];
         for (UIImageView *icon in _statIcons) icon.preferredSymbolConfiguration = config;
     }
 
     for (NSUInteger index = 0; index < _statBoxes.count; index++) {
         UIView *box = _statBoxes[index];
-        box.frame = CGRectMake(pad + index * (columnWidth + gap), stackY, columnWidth, stackHeight);
+        box.frame = CGRectMake(pad + index * (columnWidth + columnGap), stackY,
+                               columnWidth, stackHeight);
 
         UIImageView *icon = _statIcons[index];
         UILabel *value = _statValues[index];
-        UILabel *percent = _statPercents[index];
+        UILabel *caption = _statCaptions[index];
 
-        icon.frame = CGRectMake((columnWidth - iconSide) / 2.0, 0, iconSide, iconSide);
-        value.frame = CGRectMake(0, iconSide + 3.0, columnWidth, valueHeight);
-        percent.frame = CGRectMake(0, iconSide + 3.0 + valueHeight, columnWidth, percentHeight);
+        icon.frame = CGRectMake((columnWidth - iconSideValue) / 2.0, 0, iconSideValue, iconSideValue);
+        value.frame = CGRectMake(0, iconSideValue + 2.0, columnWidth, valueHeight);
+        caption.frame = CGRectMake(0, iconSideValue + 2.0 + valueHeight, columnWidth, captionHeight);
     }
 
     [self layoutExpandedBar];
