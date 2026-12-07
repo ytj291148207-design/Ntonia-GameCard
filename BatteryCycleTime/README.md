@@ -687,3 +687,5 @@ GitHub Actions 会在 `battery-cycle-time` 分支收到 `BatteryCycleTime/**` �
 - **亮屏一直是 0**：看「采样状态」那行。`来源 backlight` / `displayStatus` 正常；`lockstate` 属降级，锁屏亮屏会被算成息屏；`unknown` 表示三路都没拿到，此时不会累计任何时间。
 - **数字不跳**：确认「统计状态」为「正在统计」，且页面停留时未被系统挂起；滑动时秒数应继续跳动（已加入 common modes）。
 - **数据对不上**：核对接入充电器的时间点，插电会结束本轮。
+
+<!-- 3.4 build trigger -->
