@@ -1,7 +1,7 @@
 Package: com.brkr1.tweaks.betterccvpn
 Name: VPN切换
 Depends: mobilesubstrate, com.opa334.ccsupport, firmware (>= 15.0)
-Version: 0.4.2
+Version: 0.4.3
 Architecture: iphoneos-arm
 Description: 控制中心 VPN 开关：轻点连接/断开，长按展开列表切换，支持上下滑动与动效。
 Maintainer: Ntonia

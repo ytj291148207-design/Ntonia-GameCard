@@ -296,14 +296,14 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
         [_scrollView.topAnchor constraintEqualToAnchor:_divider.bottomAnchor constant:4.0],
         [_scrollView.leadingAnchor constraintEqualToAnchor:_panelView.leadingAnchor constant:kBCVPanelSideInset],
-        [_scrollView.trailingAnchor constraintEqualToAnchor:_panelView.trailingAnchor constant:-kBCVPanelSideInset],
+        // 右侧多留 8pt：滚动指示器落在卡片外的空白里，不再压在列表上。
+        [_scrollView.trailingAnchor constraintEqualToAnchor:_panelView.trailingAnchor constant:-4.0],
         [_scrollView.bottomAnchor constraintEqualToAnchor:_footerLabel.topAnchor constant:-4.0],
 
         [_rowsStack.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor],
         [_rowsStack.leadingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.leadingAnchor],
-        [_rowsStack.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor],
+        [_rowsStack.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor constant:-8.0],
         [_rowsStack.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor],
-        [_rowsStack.widthAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.widthAnchor],
 
         [_emptyView.centerXAnchor constraintEqualToAnchor:_scrollView.centerXAnchor],
         [_emptyView.centerYAnchor constraintEqualToAnchor:_scrollView.centerYAnchor],

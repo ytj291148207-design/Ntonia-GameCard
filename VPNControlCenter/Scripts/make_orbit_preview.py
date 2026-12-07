@@ -71,29 +71,42 @@ def background():
 def tile_base(on_t):
     """on_t: 0=未连接，1=已连接。
 
-    磁贴背景由 ControlCenterUIKit 的原生 platter 提供（providesOwnPlatter = NO），
-    这里只模拟那块深色玻璃底；状态差异只体现在地球和细环的颜色上。
+    未连接：ControlCenterUIKit 的原生深色 platter；
+    已连接：和“方向旋转锁”一样换成透白玻璃底。
     """
     tile = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     radius = int(TILE * 0.275)
 
     plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     pd = ImageDraw.Draw(plate)
+    top = lerp((26, 40, 56), (250, 252, 255), on_t)
+    bottom = lerp((18, 30, 44), (238, 244, 252), on_t)
+    plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+    grad = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    for y in range(TILE):
+        f = y / (TILE - 1)
+        c = tuple(int(round(top[i] + (bottom[i] - top[i]) * f)) for i in range(3))
+        gd.line([(0, y), (TILE, y)], fill=c + (int(228 + 17 * on_t),))
+    mask = Image.new("L", (TILE, TILE), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((2, 2, TILE - 3, TILE - 3),
+                                           radius=radius, fill=255)
+    plate.paste(grad, (0, 0), mask)
+
+    pd = ImageDraw.Draw(plate)
+    border = lerp((255, 255, 255, 30), (10, 108, 255, 40), on_t)
     pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
-                         fill=(24, 38, 54, 228))
-    pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
-                         outline=(255, 255, 255, 30), width=2)
+                         outline=tuple(int(v) for v in border), width=2)
     tile = Image.alpha_composite(tile, plate)
 
     glyph = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     d = ImageDraw.Draw(glyph)
 
-    # 地球：未连接白色 → 已连接浅蓝
-    globe = lerp((255, 255, 255), (90, 184, 255), on_t)
+    # 地球：未连接白色 → 已连接饱和蓝（白底上要够深）
+    globe = lerp((255, 255, 255), (10, 102, 250), on_t)
     gw = max(2, int(round(GLYPH * 0.036)))
     d.ellipse((TCX - GLOBE, TCY - GLOBE, TCX + GLOBE, TCY + GLOBE),
-              fill=lerp((255, 255, 255), (90, 184, 255), on_t) + (int(38 * on_t),),
-              outline=globe + (255,), width=gw)
+              fill=globe + (int(26 * on_t),), outline=globe + (255,), width=gw)
     mw = GLOBE * 0.86
     d.ellipse((TCX - mw / 2, TCY - GLOBE, TCX + mw / 2, TCY + GLOBE),
               outline=globe + (255,), width=gw)
@@ -101,9 +114,9 @@ def tile_base(on_t):
     d.ellipse((TCX - GLOBE, TCY - eh / 2, TCX + GLOBE, TCY + eh / 2),
               outline=globe + (255,), width=gw)
 
-    # B 方案：外圈细环常驻，未连接白 0.36 → 已连接蓝 0.60
-    ring = lerp((255, 255, 255), (120, 196, 255), on_t)
-    ring_a = int(255 * (0.36 + 0.24 * on_t))
+    # B 方案：外圈细环常驻，未连接白 0.36 → 已连接蓝 0.52
+    ring = globe
+    ring_a = int(255 * (0.36 + 0.16 * on_t))
     tw = max(1, int(round(GLYPH * 0.014)))
     d.ellipse((TCX - ORBIT, TCY - ORBIT, TCX + ORBIT, TCY + ORBIT),
               outline=ring + (ring_a,), width=tw)

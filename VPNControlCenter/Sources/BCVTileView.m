@@ -39,6 +39,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 @end
 
 @implementation BCVTileView {
+    UIVisualEffectView *_highlightGlass;
+    UIView *_highlightTint;
     UIView *_shakeHost;
     UIView *_pressView;
     UIView *_glyphView;
@@ -82,6 +84,22 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     self.layer.borderWidth = 0.0;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.motionEnabled = YES;
+
+    // 开启态：和“方向旋转锁”那类系统模块一样，铺一层原生透白玻璃。
+    // 未连接时完全透明，露出 ControlCenterUIKit 画的深色 platter。
+    _highlightGlass = [[UIVisualEffectView alloc] initWithEffect:
+                       [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialLight]];
+    _highlightGlass.userInteractionEnabled = NO;
+    _highlightGlass.layer.masksToBounds = YES;
+    _highlightGlass.layer.cornerCurve = kCACornerCurveContinuous;
+    _highlightGlass.alpha = 0.0;
+    [self insertSubview:_highlightGlass atIndex:0];
+
+    _highlightTint = [[UIView alloc] initWithFrame:self.bounds];
+    _highlightTint.userInteractionEnabled = NO;
+    _highlightTint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30];
+    _highlightTint.alpha = 0.0;
+    [self insertSubview:_highlightTint atIndex:1];
 
     _shakeHost = [[UIView alloc] initWithFrame:self.bounds];
     _shakeHost.userInteractionEnabled = NO;
@@ -408,23 +426,38 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     // 背景完全交给 ControlCenterUIKit（providesOwnPlatter = NO）。
     // 这里只画地球：未连接白色，连上蓝色；连接中临时出现彗星。
+    // 开启后底变成透白，地球改用饱和蓝（浅蓝在白底上看不清）。
     UIColor *ink = on
-        ? [UIColor colorWithRed:0.35 green:0.72 blue:1.0 alpha:1.0]
+        ? [UIColor colorWithRed:0.04 green:0.40 blue:0.98 alpha:1.0]
         : [UIColor colorWithWhite:1.0 alpha:0.95];
     UIColor *accent = BCVAccentColor();
     UIColor *bright = [UIColor colorWithRed:0.38 green:0.70 blue:1.0 alpha:1.0];
 
     BCVSetLayerValue(_globe, @"strokeColor", BCVCGColor(ink.CGColor), animated, 0.32);
     BCVSetLayerValue(_globeFill, @"fillColor",
-                     BCVCGColor((on ? [bright colorWithAlphaComponent:0.16] : [UIColor clearColor]).CGColor),
+                     BCVCGColor((on ? [ink colorWithAlphaComponent:0.10] : [UIColor clearColor]).CGColor),
                      animated, 0.32);
     // B 方案：外圈细环常驻。未连接白色淡环，连上后跟随地球变蓝并稍微提亮；
     // 连接中再亮一档，作为彗星轨道的底环。
     UIColor *ringColor = on
-        ? [bright colorWithAlphaComponent:busy ? 0.85 : 0.55]
+        ? [ink colorWithAlphaComponent:busy ? 0.85 : 0.52]
         : [[UIColor whiteColor] colorWithAlphaComponent:busy ? 0.62 : 0.36];
     BCVSetLayerValue(_orbitTrack, @"strokeColor", BCVCGColor(ringColor.CGColor), animated, 0.28);
     BCVSetLayerValue(_orbitTrack, @"opacity", @1.0, animated, 0.20);
+
+    // 开启 = 原生透白玻璃；关闭/断开过程淡出，露出系统深色 platter。
+    CGFloat glassAlpha = on ? 1.0 : 0.0;
+    if (animated) {
+        [UIView animateWithDuration:0.28 delay:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            self->_highlightGlass.alpha = glassAlpha;
+            self->_highlightTint.alpha = glassAlpha;
+        } completion:nil];
+    } else {
+        _highlightGlass.alpha = glassAlpha;
+        _highlightTint.alpha = glassAlpha;
+    }
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
