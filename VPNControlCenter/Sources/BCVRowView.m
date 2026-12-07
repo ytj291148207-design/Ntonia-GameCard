@@ -161,23 +161,24 @@
     UIColor *accent = connected ? BCVGlassGreenTextColor()
                                 : (selected ? BCVGlassBlueTextColor() : BCVGlassGrayTextColor());
     _iconView.tintColor = accent;
-    _iconWrap.backgroundColor = [accent colorWithAlphaComponent:connected ? 0.12 : (selected ? 0.12 : 0.07)];
+    // Q2：绿/蓝更不透明（透明度减少 = alpha 升高），状态色更实、更醒目。
+    _iconWrap.backgroundColor = [accent colorWithAlphaComponent:connected ? 0.20 : (selected ? 0.20 : 0.07)];
     _accentBar.backgroundColor = accent;
     _accentBar.hidden = !(connected || selected);
 
-    // 行卡背景：已连接用绿、选中用蓝的淡色调，普通行中性玻璃，一眼区分状态。
+    // 行卡背景：已连接绿、当前配置蓝更浓（alpha 升高），普通行中性玻璃不变。
     if (connected) {
-        _baseColor = [BCVSuccessColor() colorWithAlphaComponent:0.13];
+        _baseColor = [BCVSuccessColor() colorWithAlphaComponent:0.24];
     } else if (selected) {
-        _baseColor = [BCVAccentColor() colorWithAlphaComponent:0.12];
+        _baseColor = [BCVAccentColor() colorWithAlphaComponent:0.22];
     } else {
         _baseColor = BCVGlassRowColor();
     }
     _highlightColor = BCVGlassRowPressedColor();
     self.backgroundColor = _baseColor;
 
-    UIColor *border = connected ? [BCVGlassGreenTextColor() colorWithAlphaComponent:0.85]
-                                 : (selected ? [BCVGlassBlueTextColor() colorWithAlphaComponent:0.85]
+    UIColor *border = connected ? [BCVGlassGreenTextColor() colorWithAlphaComponent:1.0]
+                                 : (selected ? [BCVGlassBlueTextColor() colorWithAlphaComponent:1.0]
                                              : BCVGlassBorderColor());
     [CATransaction begin];
     [CATransaction setDisableActions:YES];

@@ -39,10 +39,10 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 @end
 
 @implementation BCVTileView {
-    UIView *_highlightGlass;   // MTMaterialView（系统控制中心材质）或 UIVisualEffectView 回退
     UIView *_shakeHost;
     UIView *_pressView;
     UIView *_glyphView;
+    UIImageView *_customGlyphView;   // Q5-c：用户自定义地球主体 PNG（存在才显示）
 
     CAShapeLayer *_orbitTrack;
     CAShapeLayer *_pulseRing;
@@ -84,16 +84,9 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.motionEnabled = YES;
 
-    // 未开启：背景完全交给系统 platter（providesOwnPlatter = NO），不在这里自绘底色。
-    // 开启：用 MaterialKit 的 MTMaterialView（recipe 8 = ControlCenterModulesSheer），
-    // 即系统控制中心模块那层随壁纸变色的原生浅色毛玻璃——和系统开关模块开启态同一套
-    // 材质，而不是手叠 UIVisualEffectView。
-    _highlightGlass = [self bcv_makeHighlightMaterial];
-    _highlightGlass.userInteractionEnabled = NO;
-    _highlightGlass.layer.cornerCurve = kCACornerCurveContinuous;
-    _highlightGlass.layer.masksToBounds = YES;
-    _highlightGlass.alpha = 0.0;
-    [self insertSubview:_highlightGlass atIndex:0];
+    // Q1=A：背景完全交给系统 platter（providesOwnPlatter = NO）。
+    // 开/关的白/深色由 BCVContentViewController 的 setSelected: 驱动系统画，
+    // 这里不再自绘任何材质层（2.0 自绘 MTMaterialView 导致实机黑色，已删除）。
 
     _shakeHost = [[UIView alloc] initWithFrame:self.bounds];
     _shakeHost.userInteractionEnabled = NO;
@@ -106,6 +99,14 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _glyphView = [[UIView alloc] initWithFrame:CGRectZero];
     _glyphView.userInteractionEnabled = NO;
     [_pressView addSubview:_glyphView];
+
+    // Q5-c：自定义地球主体。加载外部透明底 PNG（存在才显示），
+    // 外圈细环 / 彗星 / 涟漪仍由矢量代码绘制。
+    _customGlyphView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    _customGlyphView.contentMode = UIViewContentModeScaleAspectFit;
+    _customGlyphView.userInteractionEnabled = NO;
+    _customGlyphView.hidden = YES;
+    [_pressView addSubview:_customGlyphView];
 
     _orbitTrack = [CAShapeLayer layer];
     _orbitTrack.fillColor = [UIColor clearColor].CGColor;
@@ -173,38 +174,38 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     _headCore.cornerRadius = 0.75;
     [_cometLayer addSublayer:_headCore];
 
+    // Q5-c：所有层建好后再加载自定义素材（会切换矢量地球的 hidden）。
+    [self bcv_loadCustomGlyphImage];
     [self bcv_applyPaletteAnimated:NO];
     [self setNeedsLayout];
 }
 
-// 系统控制中心的模块背景由 MaterialKit 的 MTMaterialView 绘制。
-// recipe 8 = MTMaterialRecipeControlCenterModulesSheer：控制中心模块的浅色/更轻材质，
-// 就是系统开关模块开启态那层随壁纸变色的原生毛玻璃。运行时获取，找不到才回退。
-- (UIView *)bcv_makeHighlightMaterial {
-    Class mtClass = NSClassFromString(@"MTMaterialView");
-    if (mtClass) {
-        SEL sel = NSSelectorFromString(@"materialViewWithRecipe:configuration:");
-        if ([mtClass respondsToSelector:sel]) {
-            NSMethodSignature *sig = [mtClass methodSignatureForSelector:sel];
-            if (sig) {
-                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-                [inv setTarget:mtClass];
-                [inv setSelector:sel];
-                NSInteger recipe = 8;         // MTMaterialRecipeControlCenterModulesSheer（浅色）
-                NSInteger configuration = 2;  // 浅色变体
-                [inv setArgument:&recipe atIndex:2];
-                [inv setArgument:&configuration atIndex:3];
-                [inv invoke];
-                UIView * __unsafe_unretained material = nil;
-                [inv getReturnValue:&material];
-                if (material) return material;
-            }
+// Q5-c：自定义素材路径。无根 /var/jb、隐根 /Library 都试，
+// 用户放一张透明底 PNG（建议 120×120 以上）即可替换地球主体。
+// 外环/彗星/涟漪保持矢量动画不变。
+- (void)bcv_loadCustomGlyphImage {
+    NSArray<NSString *> *paths = @[
+        @"/var/jb/Library/Application Support/VPNControlCenter/glyph.png",
+        @"/Library/Application Support/VPNControlCenter/glyph.png",
+    ];
+    UIImage *image = nil;
+    for (NSString *path in paths) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            image = [UIImage imageWithContentsOfFile:path];
+            if (image) break;
         }
     }
-    // 回退：系统浅色材质（比 SystemChromeMaterialLight 更柔和、更透，随壁纸变色）。
-    UIVisualEffectView *fallback = [[UIVisualEffectView alloc] initWithEffect:
-                                    [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
-    return fallback;
+    if (image) {
+        _customGlyphView.image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        _customGlyphView.hidden = NO;
+        _globeFill.hidden = YES;   // 隐藏矢量地球，保留外环/彗星/涟漪
+        _globe.hidden = YES;
+    } else {
+        _customGlyphView.image = nil;
+        _customGlyphView.hidden = YES;
+        _globeFill.hidden = NO;
+        _globe.hidden = NO;
+    }
 }
 
 #pragma mark - 布局
@@ -222,7 +223,6 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     [CATransaction setDisableActions:YES];
     [CATransaction commit];
 
-    _highlightGlass.frame = bounds;
     _shakeHost.frame = bounds;
     _pressView.frame = _shakeHost.bounds;
 
@@ -242,8 +242,14 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     if (side <= 0.0) return;
     CGPoint center = CGPointMake(size.width / 2.0, size.height / 2.0);
 
-    CGFloat globeRadius = side * 0.209;
-    CGFloat orbitRadius = side * 0.272;   // B：外圈细环，约 1.30×地球半径
+    // Q5-b 默认 A：地球直径放大 6pt（半径 +3pt），外环同比外扩 3pt 保持间距不变。
+    CGFloat globeRadius = side * 0.209 + 3.0;
+    CGFloat orbitRadius = side * 0.272 + 3.0;   // B：外圈细环，与地球间距恒定
+
+    // Q5-c：自定义地球主体图片铺在地球区域（略放大以容纳留白），坐标在 pressView 下。
+    CGFloat customSide = globeRadius * 2.2;
+    _customGlyphView.bounds = CGRectMake(0, 0, customSide, customSide);
+    _customGlyphView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 
     _globe.lineWidth = MAX(1.4, side * 0.028);
     _orbitTrack.lineWidth = MAX(0.7, side * 0.0115);  // 细环
@@ -449,17 +455,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     BOOL on = _connected;
     BOOL busy = _busy;
 
-    // 开启 = 系统原生毛玻璃（随壁纸变色，白色透亮）；关闭/断开淡出，露出系统深色 platter。
-    CGFloat glassAlpha = on ? 1.0 : 0.0;
-    if (animated) {
-        [UIView animateWithDuration:0.28 delay:0.0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-            self->_highlightGlass.alpha = glassAlpha;
-        } completion:nil];
-    } else {
-        _highlightGlass.alpha = glassAlpha;
-    }
+    // Q1=A：背景交系统 platter（由 VC 的 setSelected: 驱动），这里不再自绘材质层。
 
     // 这里只画地球：未连接白色，连上蓝色；连接中临时出现彗星。
     UIColor *ink = on
@@ -659,8 +655,12 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     [super didMoveToWindow];
     if (!self.window) {
         [self bcv_stopOrbitAnimations];
-    } else if (self.connected && !self.busy && self.motionEnabled) {
-        [self bcv_startIdleOrbit];
+    } else {
+        // Q5-c：控制中心每次出现时重载一次，用户放入/替换 PNG 后无需重启进程。
+        [self bcv_loadCustomGlyphImage];
+        if (self.connected && !self.busy && self.motionEnabled) {
+            [self bcv_startIdleOrbit];
+        }
     }
 }
 

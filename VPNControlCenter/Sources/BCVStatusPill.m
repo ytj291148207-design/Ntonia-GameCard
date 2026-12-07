@@ -74,12 +74,12 @@
         case BCVStatusPillStateOn:
             textColor = BCVGlassGreenTextColor();
             dotColor = BCVColor(0x1B9E3A, 1.0);
-            background = [BCVSuccessColor() colorWithAlphaComponent:0.14];
+            background = [BCVSuccessColor() colorWithAlphaComponent:0.24];
             break;
         case BCVStatusPillStateBusy:
             textColor = BCVGlassBlueTextColor();
             dotColor = BCVGlassBlueTextColor();
-            background = [BCVAccentColor() colorWithAlphaComponent:0.12];
+            background = [BCVAccentColor() colorWithAlphaComponent:0.22];
             break;
         default:
             textColor = BCVGlassGrayTextColor();

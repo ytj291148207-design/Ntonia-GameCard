@@ -12,7 +12,8 @@ static const CGFloat kBCVHeaderHeight = 88.0;
 static const CGFloat kBCVRowHeight = 56.0;
 static const CGFloat kBCVRowGap = 8.0;
 static const CGFloat kBCVChromeHeight = 130.0;
-static const CGFloat kBCVPanelSideInset = 12.0;
+// Q4：列表左右留边 12pt → 16pt，列表总宽再收窄 8pt，仍居中。
+static const CGFloat kBCVPanelSideInset = 16.0;
 
 // 列表滚动与控制中心收起手势的交接：
 // - 列表能滚时，让祖先 pan 等待列表 pan；
@@ -638,6 +639,17 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
 
 - (void)bcv_updateHeaderWithConnected:(BOOL)connected {
     BCVVPNStore *store = [BCVVPNStore sharedStore];
+
+    // Q1=A：把连接状态同步给系统按钮模块基类。providesOwnPlatter = NO 时，
+    // 系统根据 selected 画收起态 platter：selected=YES 是系统原生白色材质，
+    // selected=NO 是深色玻璃。去掉自绘材质后，背景完全交给系统这一层。
+    if ([self isKindOfClass:[CCUIButtonModuleViewController class]]) {
+        @try {
+            [self setSelected:connected];
+        } @catch (NSException *exception) {
+            // 私有基类在自定义 view 层级下若抛异常，忽略即可，不能拖垮控制中心。
+        }
+    }
 
     if (_busy) {
         _titleLabel.text = @"正在切换…";
