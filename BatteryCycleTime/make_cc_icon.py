@@ -56,14 +56,19 @@ def build():
 
 def main():
     big = build()
-    for scale, name in ((1, "icon.png"), (2, "icon@2x.png"), (3, "icon@3x.png")):
+    # 大小写各存一份：iOS 的 APFS 区分大小写，而 CCSupport / 系统取图标时
+    # 有的走 CFBundleIconFile（Icon），有的直接拼 "icon.png"，两套都放才稳。
+    for scale in (1, 2, 3):
         size = 64 * scale
         out = big.resize((size, size), Image.LANCZOS)
-        out.save(f"/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCResources/{name}")
-        print(name, size)
+        suffix = "" if scale == 1 else f"@{scale}x"
+        for stem in ("icon", "Icon"):
+            name = f"{stem}{suffix}.png"
+            out.save(f"/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCResources/{name}")
+            print(name, size)
     big.resize((512, 512), Image.LANCZOS).save(
         "/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCIconPreview.png")
-    print("icon-512.png 512")
+    print("CCIconPreview.png 512")
 
 
 if __name__ == "__main__":

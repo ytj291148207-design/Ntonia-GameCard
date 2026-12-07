@@ -7,8 +7,8 @@
 //       gState，5 秒采样一次，永远是最新的）；
 //    2. state.plist（tweak 被 Choicy 之类挡掉时的兜底，最多落后 30 秒）。
 //
-//  展开时机由系统控制：点一下 platter 就展开，再点空白处收起。这里只负责两件事——
-//  告诉系统展开后多高（preferredExpandedContentHeight），以及在两种尺寸下把内容排好。
+//  收起态是 1×1 的一格：模块图标 + 亮屏时长 + 一条极细的双色条。
+//  点一下platter 就展开，展开后是三列（图标 / 时长 / 百分比）+ 一条通栏双色条。
 //
 
 #import "BCCPanel.h"
@@ -19,11 +19,37 @@ static const CGFloat BCCExpandedHeight = 190.0;
 
 #pragma mark - 颜色
 
+// 浅色模式下系统的 secondaryLabel 压在毛玻璃底板上会发灰、看不清，
+// 这里统一改成自己算的实色：浅色底用深灰，深色底用浅灰。
+static UIColor *BCCSecondaryText(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
+            return [UIColor colorWithWhite:0.28 alpha:1.0];
+        }
+        return [UIColor colorWithWhite:0.82 alpha:1.0];
+    }];
+}
+static UIColor *BCCTertiaryText(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
+            return [UIColor colorWithWhite:0.40 alpha:1.0];
+        }
+        return [UIColor colorWithWhite:0.64 alpha:1.0];
+    }];
+}
+static UIColor *BCCTrackColor(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
+            return [UIColor colorWithWhite:0.55 alpha:0.26];
+        }
+        return [UIColor colorWithWhite:1.00 alpha:0.18];
+    }];
+}
 static UIColor *BCCOrange(void) {
     // 浅色底上 1.0/0.69 的橙太淡，压深一档；深色底保持原来的暖黄。
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithRed:0.78 green:0.45 blue:0.02 alpha:1.0];
+            return [UIColor colorWithRed:0.87 green:0.56 blue:0.04 alpha:1.0];
         }
         return [UIColor colorWithRed:1.00 green:0.69 blue:0.24 alpha:1.0];
     }];
@@ -32,7 +58,7 @@ static UIColor *BCCBlue(void) {
     // 夜里那一半用偏靛的蓝，和亮屏的暖黄拉开，深色/浅色底上都站得住。
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithRed:0.24 green:0.33 blue:0.78 alpha:1.0];
+            return [UIColor colorWithRed:0.17 green:0.31 blue:0.86 alpha:1.0];
         }
         return [UIColor colorWithRed:0.36 green:0.51 blue:0.98 alpha:1.0];
     }];
@@ -129,7 +155,7 @@ static NSString *BCCTimeLong(double value) {
             (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
 }
 
-// 收起态只有一格宽，小时位后面的秒省掉，读起来更快。
+// 一寸宽的地方放不下「时:分:秒」，超过一小时只留时和分。
 static NSString *BCCTimeShort(double value) {
     NSInteger seconds = MAX(0, (NSInteger)value);
     if (seconds >= 3600) {
@@ -154,26 +180,23 @@ static NSString *BCCPercentText(double part, double total) {
 @end
 
 @implementation BCCPanelView {
-    // 收起态：一列，垂直居中。
+    // 收起态（1×1）：图标 + 时长 + 细条。
     UIStackView *_compactStack;
-    UILabel *_compactCaption;
+    UIImageView *_compactIcon;
     UILabel *_compactValue;
-    UILabel *_compactFoot;
     UIView *_compactBarHolder;
     UIView *_compactTrack;
     UIView *_compactOnBar;
     UIView *_compactOffBar;
 
-    // 展开态：标题行 + 三列 + 一条比例条 + 脚注。
+    // 展开态：标题行 + 三列（图标 / 时长 / 百分比）+ 通栏双色条 + 脚注。
     UILabel *_headerLabel;
     UILabel *_stateLabel;
     UIView *_stateDot;
     NSMutableArray<UIView *> *_statBoxes;
-    NSMutableArray<UILabel *> *_statCaptions;
+    NSMutableArray<UIImageView *> *_statIcons;
     NSMutableArray<UILabel *> *_statValues;
     NSMutableArray<UILabel *> *_statPercents;
-    UIView *_dividerA;
-    UIView *_dividerB;
     UIView *_barTrack;
     UIView *_barOn;
     UIView *_barOff;
@@ -195,22 +218,53 @@ static NSString *BCCPercentText(double part, double total) {
     return label;
 }
 
+- (UIImageView *)makeSymbol:(NSString *)name tint:(UIColor *)tint size:(CGFloat)size {
+    UIImageSymbolConfiguration *config =
+        [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightSemibold];
+    UIImage *image = [UIImage systemImageNamed:name withConfiguration:config];
+    UIImageView *view = [[UIImageView alloc] initWithImage:image];
+    view.tintColor = tint;
+    view.contentMode = UIViewContentModeScaleAspectFit;
+    return view;
+}
+
+// 模块图标用的是 bundle 里的 icon.png（和「添加控件」列表里显示的是同一张）。
+- (UIImage *)moduleIcon {
+    static UIImage *icon = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSBundle *bundle = [NSBundle bundleForClass:[BCCPanelView class]];
+        icon = [UIImage imageNamed:@"icon" inBundle:bundle compatibleWithTraitCollection:nil];
+        if (!icon) {
+            NSString *path = [bundle pathForResource:@"icon" ofType:@"png"];
+            if (path) icon = [UIImage imageWithContentsOfFile:path];
+        }
+    });
+    return icon;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return self;
     self.backgroundColor = [UIColor clearColor];
+    // 面板自己不吃触摸：单击要穿透到 CC 的 platter 上，才会立刻展开，
+    // 而不是等长按（面板铺满整格时 tap 会被它吞掉）。
+    self.userInteractionEnabled = NO;
 
-    // ---- 收起态 ----
-    _compactCaption = [self makeLabel:@"亮屏" size:10 weight:UIFontWeightMedium mono:NO];
-    _compactCaption.textColor = [UIColor secondaryLabelColor];
+    // ---- 收起态（1×1）----
+    _compactIcon = [[UIImageView alloc] initWithImage:[self moduleIcon]];
+    _compactIcon.contentMode = UIViewContentModeScaleAspectFit;
+    [_compactIcon.widthAnchor constraintEqualToConstant:28].active = YES;
+    [_compactIcon.heightAnchor constraintEqualToConstant:28].active = YES;
 
-    _compactValue = [self makeLabel:@"0:00" size:26 weight:UIFontWeightSemibold mono:YES];
+    _compactValue = [self makeLabel:@"0:00" size:15 weight:UIFontWeightSemibold mono:YES];
     _compactValue.textColor = [UIColor labelColor];
 
     _compactBarHolder = [UIView new];
     [_compactBarHolder.heightAnchor constraintEqualToConstant:4].active = YES;
+    [_compactBarHolder.widthAnchor constraintEqualToConstant:48].active = YES;
     _compactTrack = [UIView new];
-    _compactTrack.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.18];
+    _compactTrack.backgroundColor = BCCTrackColor();
     _compactTrack.layer.cornerRadius = 2;
     _compactTrack.layer.masksToBounds = YES;
     _compactOnBar = [UIView new];
@@ -221,29 +275,20 @@ static NSString *BCCPercentText(double part, double total) {
     [_compactTrack addSubview:_compactOffBar];
     [_compactBarHolder addSubview:_compactTrack];
 
-    _compactFoot = [self makeLabel:@"息屏 0:00" size:9 weight:UIFontWeightRegular mono:NO];
-    _compactFoot.textColor = [UIColor secondaryLabelColor];
-    _compactFoot.adjustsFontSizeToFitWidth = YES;
-    _compactFoot.minimumScaleFactor = 0.7;
-
-    _compactStack = [[UIStackView alloc] initWithArrangedSubviews:@[_compactCaption, _compactValue,
-                                                                  _compactBarHolder, _compactFoot]];
+    _compactStack = [[UIStackView alloc] initWithArrangedSubviews:@[_compactIcon, _compactValue, _compactBarHolder]];
     _compactStack.axis = UILayoutConstraintAxisVertical;
-    _compactStack.alignment = UIStackViewAlignmentFill;
-    _compactStack.spacing = 1;
-    [_compactStack setCustomSpacing:9 afterView:_compactValue];
-    [_compactStack setCustomSpacing:7 afterView:_compactBarHolder];
-    // 用约束而不是手算 frame：2×2 的格子在不同机型上宽高并不固定，
-    // 让 stack 自己按内容定高、按左右边距定宽，居中由 centerY 保证。
+    _compactStack.alignment = UIStackViewAlignmentCenter;
+    _compactStack.spacing = 3;
+    [_compactStack setCustomSpacing:5 afterView:_compactValue];
     _compactStack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:_compactStack];
     [NSLayoutConstraint activateConstraints:@[
-        [_compactStack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:15],
-        [_compactStack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-15],
+        [_compactStack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [_compactStack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_compactStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.leadingAnchor constant:6],
+        [_compactStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-6],
     ]];
 
-    // 条跟着 holder 走，holder 的宽度由 stack 的 fill 对齐决定。
     _compactTrack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _compactTrack.frame = _compactBarHolder.bounds;
 
@@ -259,49 +304,38 @@ static NSString *BCCPercentText(double part, double total) {
     [self addSubview:_stateDot];
 
     _stateLabel = [self makeLabel:@"进行中" size:11 weight:UIFontWeightMedium mono:NO];
-    _stateLabel.textColor = [UIColor secondaryLabelColor];
+    _stateLabel.textColor = BCCSecondaryText();
     _stateLabel.textAlignment = NSTextAlignmentRight;
     [self addSubview:_stateLabel];
 
     _statBoxes = [NSMutableArray array];
-    _statCaptions = [NSMutableArray array];
+    _statIcons = [NSMutableArray array];
     _statValues = [NSMutableArray array];
     _statPercents = [NSMutableArray array];
-    NSArray *captions = @[@"亮屏", @"息屏", @"合计"];
-    NSUInteger column = 0;
-    for (NSString *caption in captions) {
+    // 三列的标题不再写字，直接用太阳 / 月牙 / 时钟三个符号。
+    NSArray *symbols = @[@"sun.max.fill", @"moon.fill", @"clock.fill"];
+    NSArray *tints = @[BCCOrange(), BCCBlue(), BCCTertiaryText()];
+    for (NSUInteger index = 0; index < symbols.count; index++) {
         UIView *box = [UIView new];
-        UILabel *cap = [self makeLabel:caption size:11 weight:UIFontWeightMedium mono:NO];
-        cap.textColor = [UIColor secondaryLabelColor];
-        UILabel *val = [self makeLabel:@"0:00:00" size:19 weight:UIFontWeightSemibold mono:YES];
+        UIImageView *icon = [self makeSymbol:symbols[index] tint:tints[index] size:13];
+        UILabel *val = [self makeLabel:@"0:00:00" size:20 weight:UIFontWeightSemibold mono:YES];
         val.textColor = [UIColor labelColor];
         // 第三列会写「电量 68%」，带中文，不能用等宽西文字体。
-        UILabel *pct = [self makeLabel:@"—" size:10.5 weight:UIFontWeightRegular mono:(column < 2)];
-        pct.textColor = [UIColor tertiaryLabelColor];
-        [box addSubview:cap];
+        UILabel *pct = [self makeLabel:@"—" size:10.5 weight:UIFontWeightMedium mono:(index < 2)];
+        pct.textColor = BCCTertiaryText();
+        [box addSubview:icon];
         [box addSubview:val];
         [box addSubview:pct];
         [self addSubview:box];
         [_statBoxes addObject:box];
-        [_statCaptions addObject:cap];
+        [_statIcons addObject:icon];
         [_statValues addObject:val];
         [_statPercents addObject:pct];
-        column++;
-    }
-    _statCaptions[0].textColor = BCCOrange();
-    _statCaptions[1].textColor = BCCBlue();
-
-    _dividerA = [UIView new];
-    _dividerB = [UIView new];
-    for (UIView *divider in @[_dividerA, _dividerB]) {
-        divider.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.13];
-        [self addSubview:divider];
     }
 
+    // 通栏双色条：轨道透明，两段各自带圆角，中间留一道缝——和设置页那条一致。
     _barTrack = [UIView new];
-    _barTrack.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.18];
-    _barTrack.layer.cornerRadius = 3;
-    _barTrack.layer.masksToBounds = YES;
+    _barTrack.backgroundColor = [UIColor clearColor];
     _barOn = [UIView new];
     _barOn.backgroundColor = BCCOrange();
     _barOff = [UIView new];
@@ -311,7 +345,7 @@ static NSString *BCCPercentText(double part, double total) {
     [self addSubview:_barTrack];
 
     _footerLabel = [self makeLabel:@"" size:10 weight:UIFontWeightRegular mono:NO];
-    _footerLabel.textColor = [UIColor tertiaryLabelColor];
+    _footerLabel.textColor = BCCTertiaryText();
     _footerLabel.textAlignment = NSTextAlignmentLeft;
     [self addSubview:_footerLabel];
 
@@ -322,8 +356,7 @@ static NSString *BCCPercentText(double part, double total) {
 - (void)setExpanded:(BOOL)expanded {
     _expanded = expanded;
     _compactStack.hidden = expanded;
-    NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot, _barTrack, _footerLabel,
-                               _dividerA, _dividerB];
+    NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot, _barTrack, _footerLabel];
     for (UIView *view in expandedViews) view.hidden = !expanded;
     for (UIView *box in _statBoxes) box.hidden = !expanded;
     [self setNeedsLayout];
@@ -348,14 +381,6 @@ static NSString *BCCPercentText(double part, double total) {
 
     // ---- 收起态 ----
     _compactValue.text = hasData ? BCCTimeShort(on) : @"--:--";
-    _compactCaption.text = s.active ? @"亮屏" : (hasData ? @"亮屏 · 已结束" : @"亮屏");
-
-    if (hasData) {
-        _compactFoot.text = [NSString stringWithFormat:@"息屏 %@ · 合计 %@",
-                             BCCTimeShort(off), BCCTimeShort(total)];
-    } else {
-        _compactFoot.text = @"等待拔线开始";
-    }
 
     // ---- 展开态 ----
     [_statValues[0] setText:hasData ? BCCTimeLong(on) : @"--:--"];
@@ -370,10 +395,10 @@ static NSString *BCCPercentText(double part, double total) {
         _stateDot.backgroundColor = [UIColor systemGreenColor];
         _stateLabel.text = @"进行中";
     } else if (s.hasStarted) {
-        _stateDot.backgroundColor = [UIColor tertiaryLabelColor];
+        _stateDot.backgroundColor = BCCTertiaryText();
         _stateLabel.text = @"已结束";
     } else {
-        _stateDot.backgroundColor = [UIColor tertiaryLabelColor];
+        _stateDot.backgroundColor = BCCTertiaryText();
         _stateLabel.text = @"未开始";
     }
 
@@ -395,7 +420,9 @@ static NSString *BCCPercentText(double part, double total) {
         _footerLabel.text = @"充满拔线后开始记录";
     }
 
-    [self layoutBarsWithOn:on off:off total:total];
+    _pendingOn = on;
+    _pendingOff = off;
+    _pendingTotal = total;
 
     // 无障碍：把整块面板读成一句话。
     self.accessibilityLabel = hasData
@@ -406,28 +433,62 @@ static NSString *BCCPercentText(double part, double total) {
     [self setNeedsLayout];
 }
 
-- (void)layoutBarsWithOn:(double)on off:(double)off total:(double)total {
-    // 条宽依赖布局结果，等 layoutSubviews 排完再落，避免用上一次的宽度画错。
-    _pendingOn = on;
-    _pendingOff = off;
-    _pendingTotal = total;
-}
-
-- (void)layoutBarTrack:(UIView *)track on:(UIView *)onBar off:(UIView *)offBar
-                  size:(CGSize)size on:(double)on off:(double)off total:(double)total
-                radius:(CGFloat)radius {
-    track.layer.cornerRadius = radius;
+// 收起态：细条有轨道，两段紧挨着填满。
+- (void)layoutCompactBar {
+    _compactTrack.layer.cornerRadius = 2;
+    CGSize size = _compactTrack.bounds.size;
     if (size.width <= 0 || size.height <= 0) return;
-    if (total <= 0.001) {
-        onBar.frame = CGRectMake(0, 0, size.width, size.height);
-        onBar.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.22];
-        offBar.frame = CGRectZero;
+
+    if (_pendingTotal <= 0.001) {
+        _compactOnBar.frame = CGRectMake(0, 0, size.width, size.height);
+        _compactOnBar.backgroundColor = BCCTrackColor();
+        _compactOffBar.frame = CGRectZero;
         return;
     }
-    onBar.backgroundColor = BCCOrange();
-    CGFloat onWidth = (CGFloat)(size.width * (on / total));
-    onBar.frame = CGRectMake(0, 0, onWidth, size.height);
-    offBar.frame = CGRectMake(onWidth, 0, size.width - onWidth, size.height);
+    _compactOnBar.backgroundColor = BCCOrange();
+    CGFloat onWidth = round(size.width * (_pendingOn / _pendingTotal));
+    _compactOnBar.frame = CGRectMake(0, 0, onWidth, size.height);
+    _compactOffBar.frame = CGRectMake(onWidth, 0, size.width - onWidth, size.height);
+}
+
+// 展开态：通栏条，两段胶囊之间留 3pt 缝，缝隙露出底板（就是截图里那条）。
+- (void)layoutExpandedBar {
+    CGSize size = _barTrack.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+
+    CGFloat radius = size.height / 2.0;
+    _barOn.layer.cornerRadius = radius;
+    _barOff.layer.cornerRadius = radius;
+    _barOn.layer.masksToBounds = YES;
+    _barOff.layer.masksToBounds = YES;
+
+    const CGFloat gap = 3.0;
+
+    if (_pendingTotal <= 0.001) {
+        // 没有数据就只画一条空轨道，别让两段色条凭空出现。
+        _barTrack.backgroundColor = BCCTrackColor();
+        _barTrack.layer.cornerRadius = radius;
+        _barOn.frame = CGRectZero;
+        _barOff.frame = CGRectZero;
+        return;
+    }
+    _barTrack.backgroundColor = [UIColor clearColor];
+    _barTrack.layer.cornerRadius = 0;
+
+    CGFloat onWidth = size.width * (_pendingOn / _pendingTotal);
+    CGFloat offWidth = size.width - onWidth;
+
+    if (onWidth < 0.5) {
+        _barOn.frame = CGRectZero;
+        _barOff.frame = CGRectMake(0, 0, size.width, size.height);
+    } else if (offWidth < 0.5) {
+        _barOn.frame = CGRectMake(0, 0, size.width, size.height);
+        _barOff.frame = CGRectZero;
+    } else {
+        _barOn.frame = CGRectMake(0, 0, MAX(0, onWidth - gap / 2.0), size.height);
+        _barOff.frame = CGRectMake(onWidth + gap / 2.0, 0,
+                                   MAX(0, size.width - onWidth - gap / 2.0), size.height);
+    }
 }
 
 #pragma mark 布局
@@ -439,46 +500,53 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat height = self.bounds.size.height;
     if (width <= 1 || height <= 1) return;
 
-    CGFloat pad = 15.0;
+    CGFloat pad = 16.0;
 
     if (!self.expanded) {
-        // 父视图进 layoutSubviews 时 Auto Layout 已经解完，holder 的宽度就是最终宽度。
         _compactTrack.frame = _compactBarHolder.bounds;
-        [self layoutBarTrack:_compactTrack on:_compactOnBar off:_compactOffBar
-                        size:_compactTrack.bounds.size
-                          on:_pendingOn off:_pendingOff total:_pendingTotal radius:2];
+        [self layoutCompactBar];
         return;
     }
 
+    // 展开后可能被压窄（1×1 模块在某些界面下给的是单格宽），
+    // 用宽度反推可用字号，别让三列互相挤。
+    BOOL narrow = width < 300.0;
     CGFloat headerY = 15.0;
     _headerLabel.frame = CGRectMake(pad, headerY, width - pad * 2 - 76, 18);
     _stateLabel.frame = CGRectMake(width - pad - 66, headerY + 1, 66, 16);
     _stateDot.frame = CGRectMake(CGRectGetMinX(_stateLabel.frame) - 12, headerY + 6, 6, 6);
 
-    CGFloat gap = 8.0;
+    CGFloat gap = narrow ? 4.0 : 8.0;
     CGFloat columnWidth = (width - pad * 2 - gap * 2) / 3.0;
-    CGFloat columnY = 45.0;
-    CGFloat columnHeight = 82.0;
+    CGFloat columnY = narrow ? 40.0 : 46.0;
+    CGFloat columnHeight = narrow ? 66.0 : 76.0;
     for (NSUInteger index = 0; index < _statBoxes.count; index++) {
         UIView *box = _statBoxes[index];
         box.frame = CGRectMake(pad + index * (columnWidth + gap), columnY, columnWidth, columnHeight);
-        UILabel *caption = _statCaptions[index];
+
+        UIImageView *icon = _statIcons[index];
         UILabel *value = _statValues[index];
         UILabel *percent = _statPercents[index];
-        caption.frame = CGRectMake(0, 0, columnWidth, 14);
-        value.frame = CGRectMake(0, 18, columnWidth, 46);
-        percent.frame = CGRectMake(0, 50, columnWidth, 13);
+
+        CGFloat iconSide = narrow ? 11.0 : 13.0;
+        icon.frame = CGRectMake((columnWidth - iconSide) / 2.0, 0, iconSide, iconSide);
+        CGFloat valueY = narrow ? 20.0 : 22.0;
+        CGFloat valueH = narrow ? 26.0 : 32.0;
+        value.frame = CGRectMake(0, valueY, columnWidth, valueH);
+        value.font = [UIFont monospacedDigitSystemFontOfSize:(narrow ? 16.0 : 20.0)
+                                                      weight:UIFontWeightSemibold];
+        percent.frame = CGRectMake(0, valueY + valueH + 2, columnWidth, 13);
     }
-    _dividerA.frame = CGRectMake(pad + columnWidth + gap / 2.0, columnY + 4, 1.0 / [UIScreen mainScreen].scale, columnHeight - 8);
-    _dividerB.frame = CGRectMake(pad + columnWidth * 2 + gap * 1.5, columnY + 4, 1.0 / [UIScreen mainScreen].scale, columnHeight - 8);
 
-    CGFloat barY = 138.0;
-    _barTrack.frame = CGRectMake(pad, barY, width - pad * 2, 6);
-    _footerLabel.frame = CGRectMake(pad, barY + 16, width - pad * 2, 13);
+    // 条和脚注贴着底部排，展开高度变了也不会飘。
+    CGFloat barHeight = 8.0;
+    CGFloat footerHeight = 13.0;
+    CGFloat footerBottom = 15.0;
+    CGFloat footerY = height - footerBottom - footerHeight;
+    _footerLabel.frame = CGRectMake(pad, footerY, width - pad * 2, footerHeight);
+    _barTrack.frame = CGRectMake(pad, footerY - 11 - barHeight, width - pad * 2, barHeight);
 
-    [self layoutBarTrack:_barTrack on:_barOn off:_barOff
-                    size:_barTrack.bounds.size
-                      on:_pendingOn off:_pendingOff total:_pendingTotal radius:3];
+    [self layoutExpandedBar];
 }
 
 @end
