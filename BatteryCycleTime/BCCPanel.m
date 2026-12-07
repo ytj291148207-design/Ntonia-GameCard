@@ -12,11 +12,21 @@
 //  长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 名称）
 //  + 一条「☀ 23% ▰▰▰▰ 77% ☾」通栏渐变条。
 //
-//  单击整格（TouchUpInside）→ 展开 / 收起；长按 → 打开设置 App 的「电池周期」完整页。
-//  4.5 起磁贴改用整格 UIButton：系统长按接管时自动取消按钮触摸（TouchCancel），
-//  TouchUpInside 只在正常点击时触发，单击 / 长按由系统原生触摸跟踪天然分开，
-//  比 4.4 的手势 + 手工计时更跟手。长按另挂 UILongPressGestureRecognizer（0.4s，
-//  略早于系统，抢在编辑 / 拖拽之前）识别即打开设置页。
+//  ==== 3.4 三项并版 ====
+//  A) 长按进完整页（前几版一直失败，这次换层重做）：
+//    - 手势 UILongPressGestureRecognizer 挂在面板上，cancelsTouchesInView=NO，
+//      delegate 允许与系统长按「同时识别」，不再和系统手势互斥竞争落败；
+//    - 系统接管产生的 TouchCancel 不再是「清零放弃」，而是「长按成立」的确认信号
+//      （按够 0.30s 即触发），另配 token 化硬计时兜底，三条路径去重触发一次；
+//    - 打开动作不再赌 prefs:root= 自定义标识（PreferenceLoader 根本不解析它），
+//      改为多候选 URL 降级 + 发 Darwin 通知由 SpringBoard 主 tweak 硬拉起 Preferences。
+//  B) R7 修「展开卡片后点卡片冻屏」：整格 _tileButton + 长按识别器只在【收起态】
+//     生效；展开态两者全关，改由 _expandedTapButton 接一个纯 TouchUpInside 轻点 →
+//     进「电池周期」完整页（Q2 用户选定），不收起卡片、不碰模块容器、不带任何
+//     长按 / 硬计时 / 手势协商。收起态：单击展开 / 长按进设置页 / 快滑不误触不变。
+//  C) R8「拔电电量」：脚注一行显示「拔电 87% → 现 54%」，数据来自本轮
+//     BCStartCycle 写入的 cycleStartPercent（桥接短键 startPercent），
+//     无数据时退化成「电量 X%」或占位，绝不出现 -1% / 0%。
 //  展开改由容器的 setExpanded:animated: 同步触发，抬手就进转场动画，不再等
 //  requestExpandModule 的异步派发；内容用 alpha 淡入淡出跟着 platter 形变走。
 //
@@ -29,6 +39,7 @@
 #import "BCCPanel.h"
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
+#import <notify.h>
 #import <math.h>
 
 static NSString * const BCCStateFile = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
@@ -66,19 +77,94 @@ static NSInteger BCCSpinSecondsValue(void) {
     return seconds;
 }
 
-// 长按磁贴 → 打开设置 App 的「电池周期」完整页（PreferenceLoader 偏好页）。
-// PreferenceLoader 的 prefs:root=<identifier>，identifier 是它在
-// /Library/PreferenceLoader/Preferences/ 下 entry plist 的文件名（去扩展名）。
-// 本项目该文件是 BatteryCycleTimeSettings.plist，所以 identifier 就是
-// BatteryCycleTimeSettings，指向完整页 BatteryCycleTimeSettingsController。
-// 之前第一顺位误用了 bundle 的 CFBundleIdentifier（com.netskao.batterycycletime.settings），
-// PreferenceLoader 匹配不到，长按就落不到完整页。
-static void BCCOpenBatterySettings(void) {
+// 长按磁贴 → 打开设置 App 的「电池周期」完整页。
+//
+// 前几版一直失败的真正原因（查过 PreferenceLoader / CCSupport 源码后确认）：
+//   1. prefs:root=<自定义标识> 不是系统 Settings.app 认识的 root。PreferenceLoader
+//      只 hook 了「设置首页 PrefsListController -specifiers」注入入口，根本没有解析
+//      prefs: URL 的代码；iOS 10 起第三方进程调用 prefs: 还被额外限制。所以
+//      prefs:root=BatteryCycleTimeSettings 最多开到设置首页，甚至毫无反应。
+//   2. 控制中心模块的 openURL 上下文不一定有启动 App 的权限。
+//
+// 这次换成「降级链 + 换进程」两招，不再依赖任何单一假设：
+//   - 依次尝试多个候选 URL，靠 openURL 的 completion 判断成功与否，失败就换下一个；
+//   - 同时发 Darwin 通知，交给明确注入 com.apple.springboard 的主 tweak，
+//     由 SpringBoard 进程用 LSApplicationWorkspace 硬拉起 Preferences 兜底；
+//   - 最坏情况也至少能打开「设置」App，不会再停在控制中心只展开卡片。
+static NSString * const BCCOpenSettingsNote = @"com.netskao.batterycycletime.openSettings";
+
+static NSArray<NSString *> *BCCPrefsURLCandidates(void) {
+    static NSArray<NSString *> *list = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        list = @[
+            // PreferenceLoader entry plist 名 / App-prefs 变体 / bundle id，按成功率排序
+            @"prefs:root=BatteryCycleTimeSettings",
+            @"App-prefs:root=BatteryCycleTimeSettings",
+            @"prefs:root=com.netskao.batterycycletime.settings",
+            @"App-prefs:root=com.netskao.batterycycletime.settings",
+            // 兜底：至少落到插件列表 / 设置首页，用户能一眼找到「电池周期」
+            @"prefs:root=Tweaks",
+            @"prefs:root=General",
+            @"prefs:",
+        ];
+    });
+    return list;
+}
+
+// 最终兜底：用 LSApplicationWorkspace 直接按 bundle id 拉起设置 App。
+// 全部走运行时动态解析，不硬链接任何私有框架，避免编译 / 加载失败。
+static void BCCLaunchPreferencesFallback(void) {
+    Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+    if (!wsClass) return;
+    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
+    if (![wsClass respondsToSelector:defaultSel]) return;
+    id ws = ((id (*)(id, SEL))objc_msgSend)(wsClass, defaultSel);
+    if (!ws) return;
+    SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if ([ws respondsToSelector:openSel]) {
+        ((id (*)(id, SEL, id))objc_msgSend)(ws, openSel, @"com.apple.Preferences");
+        return;
+    }
+    SEL openURLSel = NSSelectorFromString(@"openURL:");
+    if ([ws respondsToSelector:openURLSel]) {
+        ((id (*)(id, SEL, id))objc_msgSend)(ws, openURLSel,
+                                            [NSURL URLWithString:@"prefs:"]);
+    }
+}
+
+static void BCCTryOpenPrefsChain(NSArray<NSString *> *urls, NSUInteger index) {
+    if (index >= urls.count) {
+        BCCLaunchPreferencesFallback();
+        return;
+    }
     UIApplication *app = [UIApplication sharedApplication];
-    if (!app) return;
-    NSURL *url = [NSURL URLWithString:@"prefs:root=BatteryCycleTimeSettings"];
-    if (!url) return;
-    [app openURL:url options:@{} completionHandler:nil];
+    NSURL *url = [NSURL URLWithString:urls[index]];
+    if (!app || !url) {
+        BCCLaunchPreferencesFallback();
+        return;
+    }
+    [app openURL:url options:@{} completionHandler:^(BOOL success) {
+        if (success) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BCCTryOpenPrefsChain(urls, index + 1);
+        });
+    }];
+}
+
+static void BCCRequestOpenBatterySettings(void) {
+    // 主路径：通知 SpringBoard 主 tweak（它无条件硬拉起设置 + 尽力直达完整页）。
+    notify_post(BCCOpenSettingsNote.UTF8String);
+    // 本地也按降级链尽力直达「电池周期」完整页；链走到底会掉进
+    // BCCLaunchPreferencesFallback 把设置 App 拉起。
+    BCCTryOpenPrefsChain(BCCPrefsURLCandidates(), 0);
+    // prefs: 常返回 success=YES 却没有真正导航（假阳性），所以额外兜底一次，
+    // 保证长按绝不会停在控制中心只展开卡片。
+    // 必须「延迟」：若立即用不带 root 的 openApplicationWithBundleID: 拉起，
+    // 会把上面带 prefs:root= 的 URL 直达覆盖成设置首页。延迟到 URL 转场结束后
+    // 再执行，此时设置已在前台，重复激活幂等、不会重置页面栈。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.50 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ BCCLaunchPreferencesFallback(); });
 }
 
 #pragma mark - 颜色
@@ -137,6 +223,8 @@ static void BCCSetText(UILabel *label, NSString *text) {
 @property (nonatomic) BOOL charging;
 @property (nonatomic) BOOL lastTickScreenOn;
 @property (nonatomic) NSInteger percent;
+// R8：本轮拔线（开始放电）那一刻的电量。0 = 无有效数据。
+@property (nonatomic) NSInteger startPercent;
 @property (nonatomic, strong) NSDate *start;
 @property (nonatomic, strong) NSDate *end;
 @property (nonatomic, strong) NSDate *lastTick;
@@ -188,6 +276,10 @@ static NSDate *BCCDate(id value) {
     s.charging = BCCBool(raw[@"charging"]);
     s.lastTickScreenOn = BCCBool(raw[@"lastTickScreenOn"]);
     s.percent  = (NSInteger)BCCDouble(raw[@"percent"] ?: raw[@"lastBatteryPercent"]);
+    // R8：tweak 桥用短键 startPercent，state.plist 用长键 cycleStartPercent；
+    // -1 / 0 / 越界都是脏值，一律归 0（卡片显示占位，不出现 -1%、0%）。
+    NSInteger startPct = (NSInteger)BCCDouble(raw[@"startPercent"] ?: raw[@"cycleStartPercent"]);
+    s.startPercent = (startPct > 0 && startPct <= 100) ? startPct : 0;
     s.start    = BCCDate(raw[@"start"] ?: raw[@"cycleStart"]);
     s.end      = BCCDate(raw[@"end"] ?: raw[@"cycleEnd"]);
     s.lastTick = BCCDate(raw[@"lastTick"]);
@@ -222,7 +314,7 @@ static NSString *BCCPercentText(double part, double total) {
 
 #pragma mark - 面板
 
-@interface BCCPanelView : UIView
+@interface BCCPanelView : UIView <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) BCCSnapshot *snapshot;
 @property (nonatomic) BOOL expanded;
 // 进/出窗口时回调，控制器据此开关秒表（CC 容器不一定会走 viewWillAppear）。
@@ -245,9 +337,15 @@ static NSString *BCCPercentText(double part, double total) {
     UIImageView *_sunView;
     UIImageView *_moonView;
 
-    // 整格 UIButton：用系统原生触摸跟踪区分单击/长按（长按被系统接管时走
-    // TouchCancel，而不是 TouchUpInside），比手势 + 手工计时更跟手可靠。
+    // 整格 UIButton（收起态专用）：用系统原生触摸跟踪区分单击/长按（长按被系统
+    // 接管时走 TouchCancel，而不是 TouchUpInside），比手势 + 手工计时更跟手可靠。
+    // R7：展开态把它 userInteractionEnabled 关掉，彻底让位给系统 platter。
     UIButton *_tileButton;
+    // R7：展开态专用的安全轻点，只接 TouchUpInside，不带任何长按 / 硬计时 /
+    // 手势协商。点一下 = 打开「电池周期」完整设置页，不碰模块容器、不收起卡片。
+    UIButton *_expandedTapButton;
+    // 长按识别器存成 ivar：展开态要 enabled=NO，杜绝与系统 platter 手势打架。
+    UILongPressGestureRecognizer *_longPressRecognizer;
 
     // 展开态：标题行 + 三列（图标 / 时长 / 名称）+ 渐变比例条 + 脚注。
     UILabel *_headerLabel;
@@ -276,11 +374,12 @@ static NSString *BCCPercentText(double part, double total) {
     // 上一次给 SF Symbol 出图的尺寸；变了才重建，避免每帧新建 image。
     CGFloat _iconPointSize;
 
-    // 本次触摸按下的时刻：TouchUpInside 已经排除长按，这里只再按一次时长过滤，
-    // 防止「按住稍久但系统长按还没接管」的那一下也被当成单击。
+    // 按下时刻；每次 TouchDown 递增 _pressToken，让上一次挂起的硬计时自动作废。
     CFTimeInterval _touchDownTime;
-    // 长按已经触发过一次（跳设置页），抬手时据此吞掉这次的 TouchUpInside，
-    // 避免「长按跳设置 + 又展开卡片」两件事同时发生。
+    NSUInteger _pressToken;
+    // 手指是否仍按在磁贴上（TouchDown 置 YES，抬手 / 被系统接管置 NO）。
+    BOOL _fingerDown;
+    // 本次按下是否已经触发过长按（跳设置页），用来去重、并吞掉之后的抬手。
     BOOL _longPressFired;
 }
 
@@ -350,16 +449,17 @@ static NSString *BCCPercentText(double part, double total) {
     if (!self) return self;
     self.backgroundColor = [UIColor clearColor];
 
-    // 整格 UIButton 承接单击。UIButtonTypeCustom 不消费长按：系统长按接管时会
-    // 取消它的触摸（走 TouchCancel），TouchUpInside 只在「正常点击」时触发，
-    // 单击 / 长按由系统原生触摸跟踪天然分开，比手势 + 手工计时更跟手。
+    // 整格 UIButton 只承接「单击」。长按完全交给下面挂在面板上的
+    // UILongPressGestureRecognizer，两者职责分开，不再互相抢判定。
     _tileButton = [UIButton buttonWithType:UIButtonTypeCustom];
     _tileButton.backgroundColor = [UIColor clearColor];
     _tileButton.translatesAutoresizingMaskIntoConstraints = NO;
     [_tileButton addTarget:self action:@selector(tileTouchDown)
           forControlEvents:UIControlEventTouchDown];
     [_tileButton addTarget:self action:@selector(tileTouchCancel)
-          forControlEvents:UIControlEventTouchCancel | UIControlEventTouchUpOutside];
+          forControlEvents:UIControlEventTouchCancel];
+    [_tileButton addTarget:self action:@selector(tileTouchUpOutside)
+          forControlEvents:UIControlEventTouchUpOutside];
     [_tileButton addTarget:self action:@selector(tileTapped)
           forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_tileButton];
@@ -371,10 +471,35 @@ static NSString *BCCPercentText(double part, double total) {
     ]];
 
     // 长按 → 打开设置 App 的「电池周期」完整页。
-    // 不用 UILongPressGestureRecognizer：控制中心系统容器对模块长按有更高优先级的
-    // 手势（识别后走「展开卡片」），我们的手势在竞争里会输，长按就只展开、不跳设置。
-    // 改为在 TouchDown 时用 dispatch_after 硬计时 0.35s：只要手指仍按着就判定长按，
-    // 不受系统手势竞争影响，抢在系统约 0.5s 的展开动作之前打开设置页。
+    //
+    // 4.5 的 UILongPressGestureRecognizer 没生效，是因为默认 cancelsTouchesInView=YES
+    // 且没有声明「允许与系统手势同时识别」：控制中心容器自带的长按手势优先级更高，
+    // 两个手势互斥竞争，我们的识别器被系统判为失败，长按就只剩「展开卡片」。
+    // 这里两处关键设置：
+    //   - cancelsTouchesInView = NO：不抢按钮的触摸跟踪，单击照常由 UIButton 处理；
+    //   - delegate 的 shouldRecognizeSimultaneously 返回 YES：与系统长按「并存」而非
+    //     「竞争」，系统手势识别与否都不影响我们收到 Began，从根上绕开竞争落败。
+    // allowableMovement 让「下拉/滑动关闭控制中心」自动不构成长按，避免误触。
+    _longPressRecognizer =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                    action:@selector(tileLongPressed:)];
+    _longPressRecognizer.minimumPressDuration = 0.35;
+    _longPressRecognizer.allowableMovement = 12.0;
+    _longPressRecognizer.cancelsTouchesInView = NO;
+    _longPressRecognizer.delegate = self;
+    [self addGestureRecognizer:_longPressRecognizer];
+
+    // R7 展开态轻点：铺满整卡，但默认关闭，只有 setExpanded:YES 才启用。
+    // 只挂 TouchUpInside 一个事件，不接 TouchDown、不接长按识别器、不参与
+    // shouldRecognizeSimultaneously，因此不会与系统 platter 的下拉/收起手势竞争，
+    // 也不会在展开态误触发「长按 → 打开设置 App」把两个转场撞在一起（冻屏根因）。
+    // 注意必须加在 _contentView 之上（后 addSubview），否则被内容层挡住收不到点击。
+    _expandedTapButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _expandedTapButton.backgroundColor = [UIColor clearColor];
+    _expandedTapButton.translatesAutoresizingMaskIntoConstraints = NO;
+    _expandedTapButton.userInteractionEnabled = NO;   // 收起态禁用
+    [_expandedTapButton addTarget:self action:@selector(expandedTapped)
+                 forControlEvents:UIControlEventTouchUpInside];
 
     // ---- 暗化层已去掉 ----
     // 4.24.8：展开卡不再铺 52% 黑底。系统 platter 自己会按身后的壁纸做毛玻璃，
@@ -511,6 +636,17 @@ static NSString *BCCPercentText(double part, double total) {
     _footerLabel.textAlignment = NSTextAlignmentLeft;
     [_contentView addSubview:_footerLabel];
 
+    // R7：展开态轻点按钮必须最后 addSubview，压在所有内容之上才能收到点击
+    // （_contentView / _compactContainer 及所有 label 都是 userInteractionEnabled=NO）。
+    // 铺满整卡：展开后点卡片任意位置都能进「电池周期」完整页。
+    [self addSubview:_expandedTapButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [_expandedTapButton.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_expandedTapButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_expandedTapButton.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [_expandedTapButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    ]];
+
     [self setExpanded:NO];
     return self;
 }
@@ -525,47 +661,113 @@ static NSString *BCCPercentText(double part, double total) {
 }
 
 - (void)tileTouchDown {
+    // R7 双保险：展开态 _tileButton 已禁用，理论收不到；万一收到也直接忽略，
+    // 绝不启动长按硬计时（展开态长按链 = 冻屏根因）。
+    if (self.expanded) return;
     _touchDownTime = CACurrentMediaTime();
+    _fingerDown = YES;
     _longPressFired = NO;
-    [self scheduleLongPressCheck];
+    NSUInteger token = ++_pressToken;
+    [self scheduleLongPressCheck:token];
 }
 
+// 系统手势（长按展开 / 下拉关闭 / 编辑）接管时会取消按钮触摸。
+// 4.5.2 在这里把 _touchDownTime 清零，结果硬计时块第一句就直接 return ——
+// 长按判定被自己取消，这正是连续几版「只展开卡片、不进设置页」的根因。
+// 现在反过来：系统接管 + 按够久 = 一次长按成立的可靠信号，直接触发；
+// 接管但很快（下拉滑动、轻扫）才作废，避免误触打开设置。
 - (void)tileTouchCancel {
+    // R7 双保险：展开态绝不因系统 platter 手势接管而判定长按。
+    if (self.expanded) {
+        _fingerDown = NO;
+        _touchDownTime = 0;
+        _pressToken++;
+        return;
+    }
+    _fingerDown = NO;
+    CFTimeInterval held = _touchDownTime > 0 ? CACurrentMediaTime() - _touchDownTime : 0;
+    if (held >= 0.30) {
+        [self fireLongPress];
+    } else {
+        _touchDownTime = 0;
+        _pressToken++;
+    }
+}
+
+// 手指滑出按钮外抬手：明确不是长按，作废一切挂起判定。
+- (void)tileTouchUpOutside {
+    if (self.expanded) return;   // R7：展开态不参与收起态的触摸跟踪
+    _fingerDown = NO;
     _touchDownTime = 0;
+    _pressToken++;
 }
 
 - (void)tileTapped {
-    // 长按已经触发过（跳设置页）：这次抬手不再当作单击，避免又展开卡片。
+    // R7 双保险：展开态 _tileButton 已禁用，理论收不到；万一收到也绝不能走
+    // toggleExpansion（那会重复命令模块容器，正是「点卡片冻屏」的另一 half）。
+    // 展开态的点击一律交给 _expandedTapButton → expandedTapped。
+    if (self.expanded) return;
+    // 本次长按已触发（跳设置页）：吞掉这次抬手，不要又展开卡片。
     if (_longPressFired) {
         _longPressFired = NO;
+        _fingerDown = NO;
+        _touchDownTime = 0;
+        _pressToken++;
         return;
     }
-
     CFTimeInterval downAt = _touchDownTime;
+    _fingerDown = NO;
     _touchDownTime = 0;
+    _pressToken++;                       // 作废硬计时兜底
 
-    // TouchUpInside 已经把长按排除（长按会走 TouchCancel），这里再按一次时长
-    // 过滤：按住稍久但系统长按还没接管就抬手，也不当作单击。
+    // 按住稍久但系统/手势还没判定就抬手，也不当作单击。
     if (downAt > 0 && CACurrentMediaTime() - downAt > 0.45) return;
-
     if (self.tapHandler) self.tapHandler();
 }
 
-// 长按硬计时：TouchDown 时调度，0.35s 后若手指仍按着（_touchDownTime 没被清零）
-// 就判定为长按。不依赖手势识别器，避免与系统「长按展开卡片」的手势竞争落败。
-- (void)scheduleLongPressCheck {
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        // 已抬手 / 被系统取消 / 已经触发过，都不再处理。
-        if (strongSelf->_touchDownTime <= 0) return;
-        if (strongSelf->_longPressFired) return;
+// 识别器主路径：与系统长按「并存」，不受竞争落败影响。
+- (void)tileLongPressed:(UILongPressGestureRecognizer *)gesture {
+    if (self.expanded) return;   // R7 双保险：展开态识别器已 disabled，再挡一层
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    [self fireLongPress];
+}
 
-        strongSelf->_longPressFired = YES;
-        strongSelf->_touchDownTime = 0;
-        if (strongSelf.longPressHandler) strongSelf.longPressHandler();
+// R7 / Q2：点已展开的卡片 → 进入「电池周期」完整设置页（长按之外的第二入口）。
+// 只由 _expandedTapButton 的 TouchUpInside 触发，一次抬手一次；不收起卡片、
+// 不走 toggleExpansion、不命令模块容器，从根上避开连续几版「点卡片冻屏」。
+- (void)expandedTapped {
+    if (self.longPressHandler) self.longPressHandler();
+}
+
+// 关键：允许与控制中心容器自带的长按 / 平移手势同时识别。
+// 4.5 的手势没实现这个，默认互斥竞争下被系统判为失败，长按永远只展开卡片。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
+}
+
+// 三条路径（识别器 Began / TouchCancel 判定 / 硬计时兜底）统一在这里去重触发一次。
+- (void)fireLongPress {
+    if (self.expanded) return;   // R7 双保险：展开态长按链一律不成立
+    if (_longPressFired) return;
+    _longPressFired = YES;
+    _pressToken++;
+    if (self.longPressHandler) self.longPressHandler();
+}
+
+// 兜底：万一识别器在某些系统版本上仍被系统手势吃掉，仍按时间独立判定一次。
+// token 让「已抬手 / 已触发 / 已作废」的按下自动失效；TouchCancel 不再清零计时。
+- (void)scheduleLongPressCheck:(NSUInteger)token {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        if (s.expanded) return;   // R7 双保险：转场到展开态后硬计时直接作废
+        if (token != s->_pressToken) return;
+        if (s->_longPressFired) return;
+        if (s->_touchDownTime <= 0) return;
+        [s fireLongPress];
     });
 }
 
@@ -578,6 +780,24 @@ static NSString *BCCPercentText(double part, double total) {
 // 这就是「过渡不自然」的来源。现在两类内容互相淡入淡出，跟着形变走。
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
     _expanded = expanded;
+
+    // R7 核心：按状态切换承接触摸的层，两者职责完全分开，杜绝冻屏。
+    //   收起态：_tileButton 生效（单击展开 + 三重长按判定进设置页），
+    //            _longPressRecognizer 生效，_expandedTapButton 关闭；
+    //   展开态：_tileButton 关闭、_longPressRecognizer 关闭（不再与系统 platter
+    //            手势竞争 / 不再误触发打开设置 App），只留 _expandedTapButton
+    //            接一个安全轻点 → 进设置页，绝不碰模块容器、绝不收起卡片。
+    _tileButton.userInteractionEnabled = !expanded;
+    _longPressRecognizer.enabled = !expanded;
+    _expandedTapButton.userInteractionEnabled = expanded;
+    // 切到收起态时把展开态残留的按下状态清干净，避免跨转场误判。
+    if (!expanded) {
+        _fingerDown = NO;
+        _touchDownTime = 0;
+        _longPressFired = NO;
+        _pressToken++;
+    }
+
     _compactContainer.hidden = NO;
     _contentView.hidden = NO;
 
@@ -691,9 +911,20 @@ static NSString *BCCPercentText(double part, double total) {
     } else {
         period = @"充满拔线后开始记录";
     }
-    NSString *battery = s.percent > 0
-        ? [NSString stringWithFormat:@"电量 %ld%%", (long)s.percent]
-        : nil;
+    // R8 方案 A：一行同时给出「拔电起始电量 → 当前电量」，不新增行、不挤布局。
+    //   - 两者都有：拔电 87% → 现 54%
+    //   - 只有起始：拔电 87%（当前电量尚未读到）
+    //   - 只有当前：电量 54%（旧数据 / 本轮还没写起始）
+    //   - 都没有：只留时间段，绝不出现 -1%、0% 之类脏值。
+    NSString *battery = nil;
+    if (s.startPercent > 0 && s.percent > 0) {
+        battery = [NSString stringWithFormat:@"拔电 %ld%% → 现 %ld%%",
+                   (long)s.startPercent, (long)s.percent];
+    } else if (s.startPercent > 0) {
+        battery = [NSString stringWithFormat:@"拔电 %ld%%", (long)s.startPercent];
+    } else if (s.percent > 0) {
+        battery = [NSString stringWithFormat:@"电量 %ld%%", (long)s.percent];
+    }
     BCCSetText(_footerLabel, battery ? [NSString stringWithFormat:@"%@ · %@", battery, period] : period);
 
     _pendingOn = on;
@@ -902,9 +1133,9 @@ static NSString *BCCPercentText(double part, double total) {
     self.panel.tapHandler = ^{
         [weakSelf toggleExpansion];
     };
-    // 长按整格 = 打开设置 App 的「电池周期」完整页（调旋转速度等）。
+    // 长按整格 = 发通知让 SpringBoard 主 tweak 打开设置 App 的「电池周期」完整页。
     self.panel.longPressHandler = ^{
-        BCCOpenBatterySettings();
+        BCCRequestOpenBatterySettings();
     };
     self.view = self.panel;
 }

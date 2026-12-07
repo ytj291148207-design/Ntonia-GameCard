@@ -1476,6 +1476,13 @@ static void BCStartTracker(void) {
     info[@"screenOn"] = @(gScreenOn == 1);
     info[@"charging"] = @(gCharging);
     info[@"percent"] = @(BCBatteryPercent());
+    // R8「拔电电量」：本轮拔线（开始放电）那一刻的电量，供 CC 卡片脚注显示
+    // 「拔电 X% → 现 Y%」。BCStartCycle 写入 cycleStartPercent；读不到（-1 / 0）
+    // 时用 BCSample 补写的 firstPercentAfterStart 兜底。脏值统一写成 0，
+    // 卡片端据此显示占位 / 退化成只显示当前电量，绝不出现 -1%、0%。
+    double startPct = BCNumber(@"cycleStartPercent");
+    if (startPct <= 0) startPct = BCNumber(@"firstPercentAfterStart");
+    info[@"startPercent"] = @(startPct > 0 ? startPct : 0);
     info[@"lastTickScreenOn"] = @(BCFlag(@"lastTickScreenOn"));
     if (BCDate(@"cycleStart")) info[@"start"] = BCDate(@"cycleStart");
     if (BCDate(@"cycleEnd")) info[@"end"] = BCDate(@"cycleEnd");
@@ -1486,8 +1493,82 @@ static void BCStartTracker(void) {
 
 @end
 
+#pragma mark - 控制中心长按 → 打开「电池周期」完整设置页
+
+// 控制中心模块（BatteryCycleTimeCC.bundle）长按后发 Darwin 通知，最终落到这里。
+// 前几版把「打开设置页」放在 CC 模块里，赌 prefs:root= 能被解析、赌 CC 进程有
+// 启动 App 的权限 —— 两个都不成立，所以连续几版长按都没反应。
+// 本 tweak 明确注入 com.apple.springboard，SpringBoard 自己拥有完整的
+// launchapplications 权限，由它拉起 Preferences 最可靠。
+// 仍然多候选 URL 逐级降级，全部失败再用 LSApplicationWorkspace 按 bundle id
+// 硬拉起，保证至少能进「设置」，不会再停在控制中心只展开卡片。
+static int gOpenSettingsToken = 0;
+
+static void BCOpenPrefsURLChain(NSArray<NSString *> *urls, NSUInteger index);
+
+static void BCSpringBoardLaunchPreferences(void) {
+    Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+    if (wsClass) {
+        SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
+        if ([wsClass respondsToSelector:defaultSel]) {
+            id ws = ((id (*)(id, SEL))objc_msgSend)(wsClass, defaultSel);
+            SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
+            if (ws && [ws respondsToSelector:openSel]) {
+                ((id (*)(id, SEL, id))objc_msgSend)(ws, openSel, @"com.apple.Preferences");
+                return;
+            }
+        }
+    }
+    // 再退一步：prefs: 直接打开设置首页（SpringBoard 进程内权限足够）。
+    UIApplication *app = [UIApplication sharedApplication];
+    NSURL *home = [NSURL URLWithString:@"prefs:"];
+    if (app && home) [app openURL:home options:@{} completionHandler:nil];
+}
+
+static void BCOpenPrefsURLChain(NSArray<NSString *> *urls, NSUInteger index) {
+    if (index >= urls.count) {
+        BCSpringBoardLaunchPreferences();
+        return;
+    }
+    UIApplication *app = [UIApplication sharedApplication];
+    NSURL *url = [NSURL URLWithString:urls[index]];
+    if (!app || !url) {
+        BCSpringBoardLaunchPreferences();
+        return;
+    }
+    [app openURL:url options:@{} completionHandler:^(BOOL success) {
+        if (success) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BCOpenPrefsURLChain(urls, index + 1);
+        });
+    }];
+}
+
+static void BCOpenBatterySettingsFromSpringBoard(void) {
+    static NSArray<NSString *> *urls = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        urls = @[
+            // PreferenceLoader entry plist 名 / App-prefs 变体 / bundle id，按成功率排序
+            @"prefs:root=BatteryCycleTimeSettings",
+            @"App-prefs:root=BatteryCycleTimeSettings",
+            @"prefs:root=com.netskao.batterycycletime.settings",
+            @"App-prefs:root=com.netskao.batterycycletime.settings",
+            // 兜底：插件列表 / 通用，用户能一眼找到「电池周期」
+            @"prefs:root=Tweaks",
+            @"prefs:root=General",
+        ];
+    });
+    BCOpenPrefsURLChain(urls, 0);
+}
+
 %ctor {
     @autoreleasepool {
+        // 控制中心模块长按 → 打开设置页。Darwin 通知同进程/跨进程都可靠。
+        notify_register_dispatch("com.netskao.batterycycletime.openSettings",
+                                 &gOpenSettingsToken,
+                                 dispatch_get_main_queue(),
+                                 ^(int token) { BCOpenBatterySettingsFromSpringBoard(); });
         dispatch_async(dispatch_get_main_queue(), ^{ BCStartTracker(); });
     }
 }
