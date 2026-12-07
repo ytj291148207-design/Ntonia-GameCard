@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.23</string>
+	<string>4.24.1</string>
 	<key>CFBundleVersion</key>
-	<string>4.23</string>
+	<string>4.24.1</string>
 	<key>NSPrincipalClass</key>
 	<string>BCCModule</string>
 </dict>

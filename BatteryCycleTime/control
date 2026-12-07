@@ -1,10 +1,10 @@
 Package: com.netskao.batterycycletime
 Name: 电池周期
-Version: 4.24
+Version: 4.24.1
 Architecture: iphoneos-arm64
-Description: 此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航与app耗电是否有正常；新增充电记录详情，调取MiniWatts的检测方法，取纳实用功能简化内容；4.24 新增控制中心模块，单击展开可查看本轮亮屏 / 息屏 / 合计时长。
+Description: 此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航与app耗电是否有正常；新增充电记录详情，调取MiniWatts的检测方法，取纳实用功能简化内容；4.24 新增控制中心模块，单击展开可查看本轮亮屏 / 息屏 / 合计时长；4.24.1 修正控制中心模块的 CCSupport 依赖包名。
 Maintainer: Huayuarc
 Author: Ntonia
 Section: Tweaks
-Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), ccsupport
+Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), com.opa334.ccsupport
 Icon: https://cdn.jsdelivr.net/gh/ytj291148207-design/Ntonia-GameCard@e4a9c27fbfbbacf6dfa24833b64a1b9e043741c7/BatteryCycleTime/icon/icon-sileo.png

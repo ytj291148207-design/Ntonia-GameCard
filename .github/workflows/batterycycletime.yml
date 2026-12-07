@@ -53,21 +53,25 @@ jobs:
       - name: Build Rootless package
         run: |
           set -euo pipefail
+          VERSION="$(grep -m1 '^Version:' BatteryCycleTime/control | awk '{print $2}' | tr -d '\r')"
+          test -n "$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building $VERSION"
           make -C BatteryCycleTime clean || true
           make -C BatteryCycleTime package THEOS_PACKAGE_SCHEME=rootless THEOS_PLATFORM_DEB_COMPRESSION_TYPE=xz FINALPACKAGE=1 DEBUG=0
           mkdir -p dist/batterycycletime
-          cp BatteryCycleTime/packages/*.deb dist/batterycycletime/BatteryCycleTime_rootless.deb
+          cp BatteryCycleTime/packages/*.deb dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb
           work="$(mktemp -d)"
-          dpkg-deb -R dist/batterycycletime/BatteryCycleTime_rootless.deb "$work/pkg"
-          rm -f dist/batterycycletime/BatteryCycleTime_rootless.deb
+          dpkg-deb -R dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb "$work/pkg"
+          rm -f dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb
           mkdir -p "$work/pkg/var/jb/Library/PreferenceLoader/Preferences"
           cp BatteryCycleTime/layout/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist "$work/pkg/var/jb/Library/PreferenceLoader/Preferences/"
           chmod 0644 "$work/pkg/var/jb/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
-          dpkg-deb -Zxz --root-owner-group -b "$work/pkg" dist/batterycycletime/BatteryCycleTime_rootless.deb
+          dpkg-deb -Zxz --root-owner-group -b "$work/pkg" dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb
           rm -rf "$work"
-          dpkg-deb -I dist/batterycycletime/BatteryCycleTime_rootless.deb
-          dpkg-deb -c dist/batterycycletime/BatteryCycleTime_rootless.deb
-          dpkg-deb -x dist/batterycycletime/BatteryCycleTime_rootless.deb /tmp/battery-rootless
+          dpkg-deb -I dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb
+          dpkg-deb -c dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb
+          dpkg-deb -x dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb /tmp/battery-rootless
           test -x /tmp/battery-rootless/var/jb/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings
           test -f /tmp/battery-rootless/var/jb/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/Info.plist
           test -f /tmp/battery-rootless/var/jb/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist
@@ -75,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x BatteryCycleTime/build-roothide.sh
-          BatteryCycleTime/build-roothide.sh dist/batterycycletime/BatteryCycleTime_rootless.deb dist/batterycycletime/BatteryCycleTime_roothide.deb
+          BatteryCycleTime/build-roothide.sh dist/batterycycletime/BatteryCycleTime_${VERSION}_rootless.deb dist/batterycycletime/BatteryCycleTime_${VERSION}_roothide.deb
           shasum -a 256 dist/batterycycletime/*.deb
       - name: Publish DEBs to artifacts branch
         run: |
