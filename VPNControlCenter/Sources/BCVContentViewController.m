@@ -354,34 +354,39 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 // 展开时列表要独占上下滑；控制中心外层的“下拉收起”pan 会和它抢。
 // 列表能滚就临时关掉外层 pan，收起改为点卡片外。
-- (void)bcv_updateAncestorPanGestures {
-    BOOL shouldBlock = _expanded;
-    if (!shouldBlock && _panBlockActive && _expanded) return;
-    if (shouldBlock == _panBlockActive) {
-        if (shouldBlock) {
-            for (UIGestureRecognizer *gesture in _blockedAncestorPans) {
-                if (gesture.enabled) gesture.enabled = NO;
-            }
-        }
-        return;
-    }
-    _panBlockActive = shouldBlock;
+- (BOOL)bcv_isDragGesture:(UIGestureRecognizer *)gesture {
+    if ([gesture isKindOfClass:[UIPanGestureRecognizer class]]) return YES;
+    NSString *name = NSStringFromClass([gesture class]);
+    return [name containsString:@"Pan"] || [name containsString:@"Drag"] ||
+           [name containsString:@"Sheet"] || [name containsString:@"Dismiss"];
+}
 
-    if (shouldBlock) {
-        _blockedAncestorPans = [NSMutableArray array];
-        for (UIView *view = self.view.superview; view; view = view.superview) {
-            for (UIGestureRecognizer *gesture in [view.gestureRecognizers copy]) {
-                if ([gesture isKindOfClass:[UIPanGestureRecognizer class]] && gesture.enabled) {
-                    gesture.enabled = NO;
-                    [_blockedAncestorPans addObject:gesture];
-                }
-            }
-        }
-    } else {
+// 展开后内容会被移动到新的容器里，手势也跟着换了一批。
+// 所以不能只在展开时扫一次：每次布局都重新扫，把外层所有拖拽类手势
+// 设成“必须等列表手势失败”，并直接关掉，避免整张卡片跟着手指走。
+- (void)bcv_updateAncestorPanGestures {
+    if (!_expanded) {
         for (UIGestureRecognizer *gesture in _blockedAncestorPans) {
             gesture.enabled = YES;
         }
         [_blockedAncestorPans removeAllObjects];
+        _panBlockActive = NO;
+        return;
+    }
+
+    if (!_blockedAncestorPans) _blockedAncestorPans = [NSMutableArray array];
+    _panBlockActive = YES;
+
+    for (UIView *view = self.view.superview; view; view = view.superview) {
+        for (UIGestureRecognizer *gesture in [view.gestureRecognizers copy]) {
+            if (gesture == _listPan || gesture == _scrollView.panGestureRecognizer) continue;
+            if (![self bcv_isDragGesture:gesture]) continue;
+            if (![_blockedAncestorPans containsObject:gesture]) {
+                [_blockedAncestorPans addObject:gesture];
+            }
+            if (_listPan) [gesture requireGestureRecognizerToFail:_listPan];
+            if (gesture.enabled) gesture.enabled = NO;
+        }
     }
 }
 
@@ -1013,6 +1018,15 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     if (didTransition) {
         [self.view layoutIfNeeded];
         [self bcv_updateAncestorPanGestures];
+        __weak typeof(self) weakSelf = self;
+        for (NSNumber *delay in @[@0.12, @0.35, @0.8]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                BCVContentViewController *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (strongSelf->_expanded) [strongSelf bcv_updateAncestorPanGestures];
+            });
+        }
         [self bcv_animateContentIn];
         [_scrollView flashScrollIndicators];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),
