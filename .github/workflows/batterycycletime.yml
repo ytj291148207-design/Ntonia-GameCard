@@ -100,3 +100,6 @@ jobs:
           path: dist/batterycycletime/*.deb
           if-no-files-found: error
           retention-days: 30
+
+# 3.4 retrigger: 长按进完整页 + 修点卡片冻屏 + 脚注拔电电量
+
