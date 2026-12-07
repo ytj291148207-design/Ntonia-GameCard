@@ -60,7 +60,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 }
 @end
 
-@interface BCVContentViewController ()
+@interface BCVContentViewController () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) BCVTileView *tileView;
 @property (nonatomic, strong) BCVPanelView *panelView;
 @end
@@ -103,8 +103,9 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     UIPanGestureRecognizer *_listPan;
     CGFloat _listPanStartOffset;
-    BOOL _dragSelectMode;
-    __weak BCVRowView *_dragRow;
+    CADisplayLink *_scrollLink;
+    CGFloat _scrollVelocity;
+    BOOL _scrollInertia;
 }
 
 #pragma mark - 生命周期
@@ -130,6 +131,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 }
 
 - (void)dealloc {
+    [_scrollLink invalidate];
     [_pollTimer invalidate];
     [_settleTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -233,7 +235,8 @@ static const CGFloat kBCVPanelSideInset = 12.0;
                                                        action:@selector(bcv_handleListPan:)];
     _listPan.maximumNumberOfTouches = 1;
     _listPan.cancelsTouchesInView = YES;
-    [_panelView addGestureRecognizer:_listPan];
+    _listPan.delegate = self;
+    [_scrollView addGestureRecognizer:_listPan];
 
     _rowsStack = [[UIStackView alloc] initWithFrame:CGRectZero];
     _rowsStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -392,60 +395,108 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
 #pragma mark - 手指跟随
 
-- (BCVRowView *)bcv_rowAtPoint:(CGPoint)point {
-    for (BCVRowView *row in _rows) {
-        CGPoint local = [row convertPoint:point fromView:_scrollView];
-        if (CGRectContainsPoint(row.bounds, local)) return row;
+static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat dimension) {
+    if (dimension <= 0.0) return offset;
+    if (offset < min) {
+        CGFloat over = min - offset;
+        return min - (1.0 - 1.0 / (over * 0.55 / dimension + 1.0)) * dimension;
     }
-    return nil;
+    if (offset > max) {
+        CGFloat over = offset - max;
+        return max + (1.0 - 1.0 / (over * 0.55 / dimension + 1.0)) * dimension;
+    }
+    return offset;
 }
 
-- (void)bcv_setDragRow:(BCVRowView *)row {
-    if (_dragRow == row) return;
-    _dragRow.highlighted = NO;
-    _dragRow = row;
-    _dragRow.highlighted = YES;
-    if (row) BCVHapticSelection();
+- (void)bcv_scrollRangeMin:(CGFloat *)minOut max:(CGFloat *)maxOut {
+    UIScrollView *scrollView = _scrollView;
+    CGFloat minY = -scrollView.contentInset.top;
+    CGFloat maxY = scrollView.contentSize.height + scrollView.contentInset.bottom -
+                   CGRectGetHeight(scrollView.bounds);
+    if (maxY < minY) maxY = minY;
+    if (minOut) *minOut = minY;
+    if (maxOut) *maxOut = maxY;
+}
+
+- (void)bcv_stopScrollInertia {
+    _scrollInertia = NO;
+    [_scrollLink invalidate];
+    _scrollLink = nil;
+    _scrollVelocity = 0.0;
+}
+
+- (void)bcv_scrollTick:(CADisplayLink *)link {
+    if (!_scrollInertia) return;
+    CGFloat minY = 0.0, maxY = 0.0;
+    [self bcv_scrollRangeMin:&minY max:&maxY];
+
+    CGFloat dt = MIN(link.duration, 1.0 / 30.0);
+    CGFloat y = _scrollView.contentOffset.y + _scrollVelocity * dt;
+    _scrollVelocity *= exp(-3.4 * dt);
+
+    if (y < minY || y > maxY) {
+        y = BCVRubberBand(y, minY, maxY, CGRectGetHeight(_scrollView.bounds));
+        _scrollView.contentOffset = CGPointMake(0, y);
+        [self bcv_stopScrollInertia];
+        [self bcv_scrollBackToBounds];
+        return;
+    }
+
+    _scrollView.contentOffset = CGPointMake(0, y);
+    if (fabs(_scrollVelocity) < 18.0) {
+        [self bcv_stopScrollInertia];
+    }
+}
+
+- (void)bcv_scrollBackToBounds {
+    CGFloat minY = 0.0, maxY = 0.0;
+    [self bcv_scrollRangeMin:&minY max:&maxY];
+    CGFloat y = _scrollView.contentOffset.y;
+    CGFloat target = MAX(minY, MIN(maxY, y));
+    if (fabs(target - y) < 0.5) return;
+    [_scrollView setContentOffset:CGPointMake(0, target) animated:YES];
 }
 
 - (void)bcv_handleListPan:(UIPanGestureRecognizer *)pan {
     if (!_expanded) return;
     UIScrollView *scrollView = _scrollView;
-    CGFloat minY = -scrollView.contentInset.top;
-    CGFloat maxY = MAX(minY, scrollView.contentSize.height + scrollView.contentInset.bottom -
-                              CGRectGetHeight(scrollView.bounds));
-    CGPoint point = [pan locationInView:scrollView];
+    CGFloat minY = 0.0, maxY = 0.0;
+    [self bcv_scrollRangeMin:&minY max:&maxY];
 
     switch (pan.state) {
-        case UIGestureRecognizerStateBegan:
-            _listPanStartOffset = scrollView.contentOffset.y;
-            _dragSelectMode = (maxY - minY <= 1.0);
-            _dragRow = nil;
-            if (_dragSelectMode) [self bcv_setDragRow:[self bcv_rowAtPoint:point]];
+        case UIGestureRecognizerStateBegan: {
+            [self bcv_stopScrollInertia];
+            // UIPan 有约 10pt 起始死区，这里补掉，避免一开始跳一下。
+            CGPoint translation = [pan translationInView:scrollView];
+            _listPanStartOffset = scrollView.contentOffset.y + translation.y;
             break;
+        }
 
-        case UIGestureRecognizerStateChanged:
-            if (_dragSelectMode) {
-                [self bcv_setDragRow:[self bcv_rowAtPoint:point]];
-            } else {
-                CGFloat y = _listPanStartOffset - [pan translationInView:scrollView].y;
-                y = MAX(minY, MIN(maxY, y));
-                [scrollView setContentOffset:CGPointMake(0, y) animated:NO];
-            }
+        case UIGestureRecognizerStateChanged: {
+            if (maxY - minY <= 0.5) break;
+            CGPoint translation = [pan translationInView:scrollView];
+            CGFloat raw = _listPanStartOffset - translation.y;
+            CGFloat y = BCVRubberBand(raw, minY, maxY,
+                                      CGRectGetHeight(scrollView.bounds));
+            scrollView.contentOffset = CGPointMake(0, y);
             break;
+        }
 
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled: {
-            if (_dragSelectMode) {
-                BCVRowView *row = _dragRow;
-                [self bcv_setDragRow:nil];
-                if (row) [self bcv_rowTapped:row];
-            } else {
-                CGFloat velocity = [pan velocityInView:scrollView].y;
-                CGFloat y = scrollView.contentOffset.y - velocity * 0.16;
-                y = MAX(minY, MIN(maxY, y));
-                [scrollView setContentOffset:CGPointMake(0, y) animated:YES];
+            CGFloat velocity = -[pan velocityInView:scrollView].y;
+            CGFloat y = scrollView.contentOffset.y;
+            if (y < minY - 0.5 || y > maxY + 0.5) {
+                [self bcv_scrollBackToBounds];
+                break;
             }
+            [scrollView flashScrollIndicators];
+            if (fabs(velocity) < 40.0) break;
+            [self bcv_stopScrollInertia];
+            _scrollInertia = YES;
+            _scrollVelocity = velocity;
+            _scrollLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(bcv_scrollTick:)];
+            [_scrollLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
             break;
         }
 
@@ -528,8 +579,17 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     [self bcv_startPolling];
 }
 
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == _listPan) {
+        CGPoint velocity = [_listPan velocityInView:_scrollView];
+        if (fabs(velocity.x) > fabs(velocity.y) * 1.2) return NO;
+    }
+    return YES;
+}
+
 - (void)bcv_ccBecameHidden {
     _ccVisible = NO;
+    [self bcv_stopScrollInertia];
     _expanded = NO;
     _panBlockActive = NO;
     [self bcv_updateAncestorPanGestures];
