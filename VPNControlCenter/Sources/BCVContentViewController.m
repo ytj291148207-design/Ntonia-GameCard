@@ -646,7 +646,7 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
     if ([self isKindOfClass:[CCUIButtonModuleViewController class]]) {
         @try {
             [self setSelected:connected];
-        } @catch (NSException *exception) {
+        } @catch (__unused NSException *exception) {
             // 私有基类在自定义 view 层级下若抛异常，忽略即可，不能拖垮控制中心。
         }
     }

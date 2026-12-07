@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <ControlCenterUIKit/CCUIContentModuleContentViewController-Protocol.h>
 #import <ControlCenterUIKit/CCUIButtonModuleViewController.h>
 
 NS_ASSUME_NONNULL_BEGIN
