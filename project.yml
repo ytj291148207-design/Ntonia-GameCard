@@ -1,0 +1,78 @@
+name: NtoniaFiles
+options:
+  bundleIdPrefix: com.ntonia
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGNING_ALLOWED: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.19
+targets:
+  NtoniaFiles:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ntonia.files
+        PRODUCT_NAME: NtoniaFiles
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    dependencies:
+      - package: ZIPFoundation
+  NtoniaFilesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ntonia.files.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: NtoniaFiles
+      - package: ZIPFoundation
+  NtoniaFilesUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ntonia.files.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: NtoniaFiles
+    dependencies:
+      - target: NtoniaFiles
+schemes:
+  NtoniaFiles:
+    build:
+      targets:
+        NtoniaFiles: all
+        NtoniaFilesTests: [test]
+        NtoniaFilesUITests: [test]
+    test:
+      gatherCoverageData: true
+      targets:
+        - name: NtoniaFilesTests
+        - name: NtoniaFilesUITests

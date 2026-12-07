@@ -1,0 +1,61 @@
+name: Ntonia Files IPA
+on:
+  push:
+    branches: [ntonia-files-ipa]
+    paths:
+      - App/**
+      - Tests/**
+      - UITests/**
+      - Scripts/**
+      - project.yml
+      - .github/workflows/ntonia-files.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ntonia-files-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build IPA and run simulator regression tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare Xcode project
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build arm64 iOS 15+ app
+        run: |
+          set -o pipefail
+          mkdir -p build-logs
+          xcodebuild -project NtoniaFiles.xcodeproj -scheme NtoniaFiles -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build 2>&1 | tee build-logs/device-build.log
+      - name: Package unsigned IPA and verify metadata
+        run: bash Scripts/package.sh
+      - name: Run storage, archive safety and UI tests
+        run: bash Scripts/test.sh
+      - name: Upload IPA
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: NtoniaFiles-1.0.0-unsigned-IPA
+          path: |
+            dist/*.ipa
+            dist/*.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload test results and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: NtoniaFiles-tests-and-build-logs
+          path: |
+            build-logs
+            test-results
+          if-no-files-found: warn
+          retention-days: 14
