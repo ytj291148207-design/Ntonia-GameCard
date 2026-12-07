@@ -176,56 +176,46 @@ def gradient_background(size):
     return Image.fromarray(img, "RGB").convert("RGBA")
 
 
-GLOBE = Image.open(os.path.join(ART, "Globe-1024.png")).convert("RGBA")
-INK_SOFT = (17, 22, 31, 255)
-
-
-def _solid_globe(size, color):
-    """把线稿地球染成指定颜色，保留抗锯齿 alpha。"""
-    glyph = GLOBE.resize((size, size), Image.Resampling.LANCZOS)
-    layer = Image.new("RGBA", glyph.size, color)
-    layer.putalpha(glyph.getchannel("A"))
-    return layer
-
-
-def white_icon(size, glyph_ratio=0.64, radius_ratio=0.0):
-    """白底 + 黑色地球线稿。Sileo 图标不切圆角，让 Sileo 自己裁。"""
-    ss = 2
+def wire_globe(size, color=INK, margin_ratio=0.12):
+    """图里那种线稿地球：外圆 + 一条经线椭圆 + 一条纬线椭圆，无背景。"""
+    ss = 4
     W = size * ss
-    canvas = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-    d = ImageDraw.Draw(canvas)
-    if radius_ratio > 0:
-        d.rounded_rectangle((0, 0, W - 1, W - 1), radius=int(W * radius_ratio),
-                            fill=(255, 255, 255, 255))
-    else:
-        d.rectangle((0, 0, W, W), fill=(255, 255, 255, 255))
-    gs = int(W * glyph_ratio)
-    canvas.alpha_composite(_solid_globe(gs, INK_SOFT), ((W - gs) // 2, (W - gs) // 2))
-    return canvas.resize((size, size), Image.Resampling.LANCZOS)
+    img = Image.new("RGBA", (W, W), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    radius = int(W * (0.5 - margin_ratio))
+    cx = cy = W // 2
+    lw = max(2, int(round(radius * 0.13)))
+    d.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
+              outline=color, width=lw)
+    rx = int(radius * 0.46)
+    d.ellipse((cx - rx, cy - radius, cx + rx, cy + radius),
+              outline=color, width=lw)
+    ry = int(radius * 0.40)
+    d.ellipse((cx - radius, cy - ry, cx + radius, cy + ry),
+              outline=color, width=lw)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def sileo_icon(size=1024):
-    return white_icon(size, glyph_ratio=0.62).convert("RGB")
+    """透明底 + 深色线稿地球（不带任何底板）。"""
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(wire_globe(size, INK, 0.10))
+    return canvas
 
 
 def rounded_tile(size, radius_ratio=0.235, scale_glyph=1.0):
-    return white_icon(size, glyph_ratio=0.62 * scale_glyph, radius_ratio=radius_ratio)
+    # 保留函数签名给旧调用，实际不再画圆角底。
+    return wire_globe(size, INK, 0.12 / max(0.5, scale_glyph))
 
 
 def module_icon(width, height):
-    """CC 模块列表图标：白色圆角方块，垂直居中放进 35×48 的画布。"""
     ss = 4
     W, H = width * ss, height * ss
-    side = W
-    tile = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(tile)
-    top = (H - side) // 2
-    d.rounded_rectangle((0, top, side - 1, top + side - 1),
-                        radius=int(side * 0.235), fill=(255, 255, 255, 255))
-    gs = int(side * 0.62)
-    tile.alpha_composite(_solid_globe(gs, INK_SOFT),
-                         ((W - gs) // 2, top + (side - gs) // 2))
-    return tile.resize((width, height), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    side = min(W, H)
+    g = wire_globe(side, INK, 0.10)
+    canvas.alpha_composite(g, ((W - side) // 2, (H - side) // 2))
+    return canvas.resize((width, height), Image.Resampling.LANCZOS)
 
 
 def save(image, path):
@@ -249,9 +239,8 @@ def main():
     save(big.resize((512, 512), Image.Resampling.LANCZOS),
          os.path.join(ART, "RepoIcon.png"))
 
-    glyph = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-    glyph.alpha_composite(_solid_globe(900, (255, 255, 255, 255)), (62, 62))
-    save(glyph, os.path.join(ART, "Glyph-1024.png"))
+    save(wire_globe(1024, (255, 255, 255, 255), 0.10),
+         os.path.join(ART, "Glyph-1024.png"))
 
 
 if __name__ == "__main__":

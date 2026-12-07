@@ -528,32 +528,14 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
 }
 
 - (BOOL)providesOwnPlatter {
-    return YES;
+    // 关键：让 ControlCenterUIKit 画原生模块背景（深色玻璃磁贴 / 展开浅色玻璃），
+    // 不再自己画一层“差不多颜色”的背景。
+    return NO;
 }
 
 - (CGRect)bcv_panelFrameForBounds:(CGRect)bounds {
-    if (!_expanded) return bounds;
-    UIView *host = self.view.superview;
-    if (!host) return bounds;
-
-    // 部分系统版本会把 content view 内缩进 platter 里，这里按实际内缩量
-    // 反向补出去，保证展开背景真正铺满 platter，不露出一圈灰边。
-    CGRect hostRect = [self.view convertRect:host.bounds fromView:host];
-    CGFloat left = -CGRectGetMinX(hostRect);
-    CGFloat top = -CGRectGetMinY(hostRect);
-    CGFloat right = CGRectGetMaxX(hostRect) - CGRectGetMaxX(bounds);
-    CGFloat bottom = CGRectGetMaxY(hostRect) - CGRectGetMaxY(bounds);
-    const CGFloat maxBleed = 28.0;
-    BOOL sane = left >= -0.5 && top >= -0.5 && right >= -0.5 && bottom >= -0.5 &&
-                left <= maxBleed && top <= maxBleed && right <= maxBleed && bottom <= maxBleed;
-    if (!sane) return bounds;
-
-    CGFloat width = MIN(CGRectGetWidth(bounds) + left + right, [self preferredExpandedContentWidth]);
-    CGFloat height = MIN(CGRectGetHeight(bounds) + top + bottom, [self preferredExpandedContentHeight]);
-    CGFloat originX = CGRectGetMidX(bounds) - width / 2.0;
-    CGFloat originY = CGRectGetMinY(bounds) - top;
-    // 垂直方向的 bleed 保留（部分系统会把 content view 内缩），水平方向不再撑满。
-    return CGRectMake(originX, originY, width, height);
+    // 内容直接铺在系统 platter 里，不需要再向外补边。
+    return bounds;
 }
 
 #pragma mark - 状态同步
