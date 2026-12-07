@@ -1,0 +1,12 @@
+.build/
+dist/
+build-logs/
+test-results/
+*.xcodeproj/
+*.xcworkspace/
+.DS_Store
+*.p12
+*.mobileprovision
+*.pem
+*.key
+*.ipa
