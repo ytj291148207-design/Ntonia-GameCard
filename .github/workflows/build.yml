@@ -1,7 +1,7 @@
 name: Ntonia Files IPA
 on:
   push:
-    branches: [ntonia-files-ipa]
+    branches: [ntonia-files-ipa, ntonia-files-build]
     paths:
       - App/**
       - Tests/**

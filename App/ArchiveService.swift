@@ -98,7 +98,7 @@ final class ArchiveService {
             count += 1; pathBytes += path.utf8.count
             guard count <= Self.maximumEntries, pathBytes <= 2 * 1024 * 1024 else { throw StorageError("ZIP 超过 10,000 个条目或名称总长度上限。") }
             if node.isDirectory {
-                try archive.addEntry(with: path + "/", type: .directory, uncompressedSize: 0,
+                try archive.addEntry(with: path + "/", type: .directory, uncompressedSize: Int64(0),
                                      modificationDate: node.modified, permissions: 0o755, provider: { _, _ in Data() })
                 for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: []) {
                     try append(child, path: path + "/" + child.lastPathComponent)
