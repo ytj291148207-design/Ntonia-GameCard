@@ -13,8 +13,8 @@
 //
 //  4.24.8 起不再自己铺任何底色：底板完全交给系统那层 platter 毛玻璃，
 //  它会跟着壁纸 / 背景取样，深浅和偏色都是系统在算，模糊透过来的颜色每处都不一样。
-//  文字随之改用动态色（labelColor 一族），浅色底转黑、深色底转白，不再靠暗化层
-//  硬压对比度。
+//  真机实测这块 platter 连浅色模式下也是深灰玻璃，所以文字固定纯白，
+//  不跟系统外观走——动态色在浅色模式下会把字写成近黑，压在深玻璃上直接看不见。
 //
 
 #import "BCCPanel.h"
@@ -26,12 +26,12 @@ static const CGFloat BCCExpandedHeight = 174.0;
 
 #pragma mark - 颜色
 
-// 展开卡不再铺深色底，文字必须跟着系统毛玻璃的深浅走：
-// 浅色 platter 用近黑字，深色 platter 用白字，模糊透上来的偏色不会把字吃掉。
-static UIColor *BCCPrimaryText(void)   { return [UIColor labelColor]; }
-static UIColor *BCCSecondaryText(void) { return [UIColor secondaryLabelColor]; }
-static UIColor *BCCTertiaryText(void)  { return [UIColor tertiaryLabelColor]; }
-static UIColor *BCCTrackColor(void)    { return [UIColor colorWithWhite:0.5 alpha:0.16]; }
+// 控制中心的 platter 不分深浅模式都是一块深灰玻璃（浅色模式实测也是），
+// 所以文字一律纯白，靠透明度分层级，浅色模式下也不会变成黑字消失。
+static UIColor *BCCPrimaryText(void)   { return [UIColor colorWithWhite:1.00 alpha:1.00]; }
+static UIColor *BCCSecondaryText(void) { return [UIColor colorWithWhite:1.00 alpha:0.88]; }
+static UIColor *BCCTertiaryText(void)  { return [UIColor colorWithWhite:1.00 alpha:0.70]; }
+static UIColor *BCCTrackColor(void)    { return [UIColor colorWithWhite:1.0 alpha:0.18]; }
 
 // 图标与渐变的色标固定在「亮黄→橙」「亮蓝→靛蓝」这一段，
 // 两段一暖一冷，在浅色和深色毛玻璃上都分得开。
@@ -176,6 +176,9 @@ static NSString *BCCPercentText(double part, double total) {
 @end
 
 @implementation BCCPanelView {
+    // 展开态的所有内容都放在这一层里：布局按整卡尺寸算，最后整体缩到 90%。
+    UIView *_contentView;
+
     // 收起态（1×1）：只有一枚 logo，没有时间、没有进度条。
     UIImageView *_compactIcon;
 
@@ -273,6 +276,16 @@ static NSString *BCCPercentText(double part, double total) {
     // 4.24.8：展开卡不再铺 52% 黑底。系统 platter 自己会按身后的壁纸做毛玻璃，
     // 颜色、模糊、圆角都由系统算，深浅模式下自动跟着变，不再需要自己压暗。
 
+    // ---- 展开内容容器 ----
+    // 卡片内容整体缩到 90%：容器尺寸仍按整卡算，transform 等比缩小，
+    // 字号 / 图标 / 进度条一起变小，四周自然留出 5% 的边。
+    _contentView = [UIView new];
+    _contentView.backgroundColor = [UIColor clearColor];
+    _contentView.userInteractionEnabled = NO;
+    _contentView.clipsToBounds = NO;
+    _contentView.transform = CGAffineTransformMakeScale(0.9, 0.9);
+    [self addSubview:_contentView];
+
     // ---- 收起态（1×1）----
     _compactIcon = [[UIImageView alloc] initWithImage:[self moduleLogo]];
     _compactIcon.contentMode = UIViewContentModeScaleAspectFit;
@@ -289,17 +302,17 @@ static NSString *BCCPercentText(double part, double total) {
     _headerLabel = [self makeLabel:@"本轮续航" size:13.5 weight:UIFontWeightSemibold mono:NO];
     _headerLabel.textColor = BCCPrimaryText();
     _headerLabel.textAlignment = NSTextAlignmentLeft;
-    [self addSubview:_headerLabel];
+    [_contentView addSubview:_headerLabel];
 
     _stateDot = [UIView new];
     _stateDot.layer.cornerRadius = 3.5;
     _stateDot.backgroundColor = BCCGreen();
-    [self addSubview:_stateDot];
+    [_contentView addSubview:_stateDot];
 
     _stateLabel = [self makeLabel:@"进行中" size:11.5 weight:UIFontWeightMedium mono:NO];
     _stateLabel.textColor = BCCSecondaryText();
     _stateLabel.textAlignment = NSTextAlignmentRight;
-    [self addSubview:_stateLabel];
+    [_contentView addSubview:_stateLabel];
 
     _statBoxes = [NSMutableArray array];
     _statIcons = [NSMutableArray array];
@@ -320,7 +333,7 @@ static NSString *BCCPercentText(double part, double total) {
         [box addSubview:icon];
         [box addSubview:val];
         [box addSubview:cap];
-        [self addSubview:box];
+        [_contentView addSubview:box];
         [_statBoxes addObject:box];
         [_statIcons addObject:icon];
         [_statValues addObject:val];
@@ -331,20 +344,20 @@ static NSString *BCCPercentText(double part, double total) {
     // 两段各自横向渐变（亮黄→琥珀、亮蓝→靛蓝），中间留 2pt 缝，
     // 图标与百分比贴在两端，和设置页顶部那条是同一套语言。
     _sunIcon = [self makeSymbol:@"sun.max.fill" tint:BCCSunTint() size:17];
-    [self addSubview:_sunIcon];
+    [_contentView addSubview:_sunIcon];
 
     _moonIcon = [self makeSymbol:@"moon.fill" tint:BCCMoonTint() size:17];
-    [self addSubview:_moonIcon];
+    [_contentView addSubview:_moonIcon];
 
     _onPercentLabel = [self makeLabel:@"—" size:12 weight:UIFontWeightSemibold mono:YES];
     _onPercentLabel.textColor = BCCSecondaryText();
     _onPercentLabel.textAlignment = NSTextAlignmentLeft;
-    [self addSubview:_onPercentLabel];
+    [_contentView addSubview:_onPercentLabel];
 
     _offPercentLabel = [self makeLabel:@"—" size:12 weight:UIFontWeightSemibold mono:YES];
     _offPercentLabel.textColor = BCCSecondaryText();
     _offPercentLabel.textAlignment = NSTextAlignmentRight;
-    [self addSubview:_offPercentLabel];
+    [_contentView addSubview:_offPercentLabel];
 
     _barTrack = [UIView new];
     _barTrack.backgroundColor = [UIColor clearColor];
@@ -370,14 +383,14 @@ static NSString *BCCPercentText(double part, double total) {
 
     [_barTrack addSubview:_barOn];
     [_barTrack addSubview:_barOff];
-    [self addSubview:_barTrack];
+    [_contentView addSubview:_barTrack];
 
     BCCApplyRingColors(_barOnGrad, _barOffGrad, self.traitCollection);
 
     _footerLabel = [self makeLabel:@"" size:10.5 weight:UIFontWeightRegular mono:NO];
     _footerLabel.textColor = BCCTertiaryText();
     _footerLabel.textAlignment = NSTextAlignmentLeft;
-    [self addSubview:_footerLabel];
+    [_contentView addSubview:_footerLabel];
 
     [self setExpanded:NO];
     return self;
@@ -437,10 +450,10 @@ static NSString *BCCPercentText(double part, double total) {
         _stateDot.backgroundColor = BCCGreen();
         BCCSetText(_stateLabel, @"进行中");
     } else if (s.hasStarted) {
-        _stateDot.backgroundColor = [UIColor systemGrayColor];
+        _stateDot.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.45];
         BCCSetText(_stateLabel, @"已结束");
     } else {
-        _stateDot.backgroundColor = [UIColor systemGrayColor];
+        _stateDot.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.45];
         BCCSetText(_stateLabel, @"未开始");
     }
 
@@ -539,6 +552,10 @@ static NSString *BCCPercentText(double part, double total) {
         // 收起态只有一枚 logo，位置交给约束，这里不用管。
         return;
     }
+
+    // 展开内容容器：bounds 仍按整卡尺寸，transform 负责缩到 90%。
+    _contentView.bounds = CGRectMake(0, 0, width, height);
+    _contentView.center = CGPointMake(width / 2.0, height / 2.0);
 
     // 展开高度由 CC 给，可能比 preferredExpandedContentHeight 小（实测约 163pt）。
     // 所以全部按 bounds 的实际高度排：底部先定，三列在中间剩余空间里居中。

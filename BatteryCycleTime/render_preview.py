@@ -4,7 +4,7 @@
 
 不是真机截图，是按 BCCPanel.m 里的字号 / 间距 / 颜色复刻的排版稿。
 4.24.8 起展开卡不再铺任何底色：底板完全交给系统 platter 毛玻璃，
-文字改动态色（浅色近黑 / 深色纯白），比例条是两段渐变胶囊，
+文字固定纯白（真机 platter 浅色模式也是深玻璃），比例条是两段渐变胶囊，
 两端带 ☀ / ☾ 图标和百分比。
 """
 
@@ -43,6 +43,7 @@ THEMES = {
         label=WHITE,
         secondary=WHITE_2,
         tertiary=WHITE_3,
+        note=WHITE_3,
         sun_a=SUN_A,
         sun_b=SUN_B,
         moon_a=(133, 173, 255, 255),
@@ -51,11 +52,12 @@ THEMES = {
     "light": dict(
         bg=(198, 203, 214),
         bg2=(238, 240, 245),
-        # 系统浅色 platter：很浅的灰白毛玻璃，文字必须转近黑
-        platter=(248, 248, 250, 226),
-        label=INK,
-        secondary=INK_2,
-        tertiary=INK_3,
+        # 真机实测：浅色模式下 CC 的 platter 仍是一块深灰玻璃，白字才对
+        platter=(64, 66, 72, 208),
+        label=WHITE,
+        secondary=WHITE_2,
+        tertiary=WHITE_3,
+        note=INK_3,
         sun_a=SUN_A,
         sun_b=SUN_B,
         moon_a=MOON_A,
@@ -157,6 +159,15 @@ def expanded(img, d, ox, oy, t):
     # 不铺任何底色：只有系统那层半透明毛玻璃，颜色由身后壁纸决定。
     rounded_layer(img, (ox, oy, ox + w, oy + h), 26, t["platter"])
 
+    # 内容整体缩到 90%：先按整卡尺寸画一层，再等比缩放后居中贴回去。
+    layer = Image.new("RGBA", (int(px(w)), int(px(h))), (0, 0, 0, 0))
+    draw_expanded_content(layer, ImageDraw.Draw(layer), 0, 0, w, h, t)
+    k = 0.9
+    layer = layer.resize((int(px(w) * k), int(px(h) * k)), Image.LANCZOS)
+    img.alpha_composite(layer, (int(px(ox + w * (1 - k) / 2)), int(px(oy + h * (1 - k) / 2))))
+
+
+def draw_expanded_content(img, d, ox, oy, w, h, t):
     pad = 15.0
     footer_h = 12.0
     footer_y = h - 11.0 - footer_h
@@ -249,8 +260,8 @@ def build(theme_name):
     d.ellipse([px(330), px(220), px(700), px(600)], fill=t["bg2"] + (70,))
 
     label_font = font(FONT_CN_MED, 10)
-    text(d, (28, 22), "1×1 收起", label_font, t["tertiary"])
-    text(d, (128, 22), "单击展开（系统毛玻璃 + 动态字色 + 渐变比例条）", label_font, t["tertiary"])
+    text(d, (28, 22), "1×1 收起", label_font, t["note"])
+    text(d, (128, 22), "单击展开（系统毛玻璃 + 纯白字 + 渐变比例条）", label_font, t["note"])
 
     compact(img, d, 28, 44, t)
     expanded(img, d, 128, 44, t)
