@@ -67,18 +67,16 @@ static NSInteger BCCSpinSecondsValue(void) {
 }
 
 // 长按磁贴 → 打开设置 App 的「电池周期」完整页（PreferenceLoader 偏好页）。
-// PreferenceLoader 支持 prefs:root=<偏好 bundle 标识> 直达；不同系统版本对 root
-// 参数的匹配略有差异，逐级兜底：bundle 标识 → bundle 名 → 插件列表（保证能落到设置）。
+// PreferenceLoader 的 prefs:root=<identifier>，identifier 是它在
+// /Library/PreferenceLoader/Preferences/ 下 entry plist 的文件名（去扩展名）。
+// 本项目该文件是 BatteryCycleTimeSettings.plist，所以 identifier 就是
+// BatteryCycleTimeSettings，指向完整页 BatteryCycleTimeSettingsController。
+// 之前第一顺位误用了 bundle 的 CFBundleIdentifier（com.netskao.batterycycletime.settings），
+// PreferenceLoader 匹配不到，长按就落不到完整页。
 static void BCCOpenBatterySettings(void) {
-    NSArray<NSString *> *candidates = @[
-        @"prefs:root=com.netskao.batterycycletime.settings",
-        @"prefs:root=BatteryCycleTimeSettings",
-        @"prefs:root=Tweaks",
-    ];
     UIApplication *app = [UIApplication sharedApplication];
     if (!app) return;
-    // openURL 是异步的，只发第一条最可能直达的；真机上若没落到完整页再调顺序。
-    NSURL *url = [NSURL URLWithString:candidates.firstObject];
+    NSURL *url = [NSURL URLWithString:@"prefs:root=BatteryCycleTimeSettings"];
     if (!url) return;
     [app openURL:url options:@{} completionHandler:nil];
 }
@@ -580,19 +578,28 @@ static NSString *BCCPercentText(double part, double total) {
         _compactContainer.alpha = iconAlpha;
         _contentView.alpha = contentAlpha;
     }
-    [self updateSunSpin];
+    // 展开/收起不再动太阳旋转：太阳只在「控制中心整个关闭（离开窗口）」时才停，
+    // 这样展开卡片再收回，太阳还在原位继续转，不会从头再来。
     [self setNeedsLayout];
 }
 
-// 太阳旋转只在「在窗口内且收起态」时跑：展开或离开窗口都要停掉，避免后台空转。
+// 太阳旋转只在「在窗口内」时跑：离开窗口（控制中心整个关闭）才停。
+// 展开 / 收起卡片都不停，也不重置角度。
 - (void)updateSunSpin {
-    [self setSunSpinning:(self.window != nil) && !_expanded];
+    [self setSunSpinning:(self.window != nil)];
 }
 
 - (void)setSunSpinning:(BOOL)spinning {
-    // 先移除旧的，再按当前偏好重新挂；速度改完重进控制中心即用新值。
-    [_sunView.layer removeAnimationForKey:@"sunSpin"];
-    if (!spinning) return;
+    BOOL animating = [_sunView.layer animationForKey:@"sunSpin"] != nil;
+
+    if (!spinning) {
+        if (animating) [_sunView.layer removeAnimationForKey:@"sunSpin"];
+        return;
+    }
+
+    // 已经在转就保持原动画，不 remove 再 add——否则角度会从 0 重新开始，
+    // 展开再收回时太阳会「跳」回起点。
+    if (animating) return;
 
     NSInteger seconds = BCCSpinSecondsValue();
     if (seconds <= 0) return;
