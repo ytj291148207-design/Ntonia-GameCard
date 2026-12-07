@@ -11,6 +11,11 @@
 //  单击整格（不是长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 名称）
 //  + 一条「☀ 23% ▰▰▰▰ 77% ☾」通栏渐变条。
 //
+//  长按必须完整留给系统（进入编辑 / 拖动排序）。4.4 之前 tap 手势不看按压时长，
+//  手指按住一秒再抬起，只要没移动照样会被认成单击；这时 CC 已经在编辑态里，
+//  再补一条展开/收起命令就会把模块容器卡在动画中间，表现为整个控制中心点不动。
+//  现在按满 0.45 秒的触摸一律不当作单击，展开/收起也带状态机去重。
+//
 //  4.24.8 起不再自己铺任何底色：底板完全交给系统那层 platter 毛玻璃，
 //  它会跟着壁纸 / 背景取样，深浅和偏色都是系统在算，模糊透过来的颜色每处都不一样。
 //  真机实测这块 platter 连浅色模式下也是深灰玻璃，所以文字固定纯白，
@@ -208,6 +213,11 @@ static NSString *BCCPercentText(double part, double total) {
 
     // 上一次给 SF Symbol 出图的尺寸；变了才重建，避免每帧新建 image。
     CGFloat _iconPointSize;
+
+    // 本次触摸按下的时刻 / 是否被取消。UITapGestureRecognizer 没有「最长按压时间」，
+    // 长按抬手仍可能走 tap 回调，所以要自己按时间区分单击和长按。
+    CFTimeInterval _touchDownTime;
+    BOOL _touchCancelled;
 }
 
 - (UILabel *)makeLabel:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight mono:(BOOL)mono {
@@ -267,9 +277,12 @@ static NSString *BCCPercentText(double part, double total) {
     self.backgroundColor = [UIColor clearColor];
     // 整格自己接单击：不同系统版本把 tap 手势挂在 platter / 容器上的位置不一样，
     // 靠「不吃触摸、让给底板」并不可靠。这里由自己调 requestExpandModule 展开。
+    // cancelsTouchesInView 必须是 NO：否则 CC 自己的长按手势收不到完整触摸，
+    // 编辑模式会更难进；单击的时长判断在 handleTap: 里做。
     UITapGestureRecognizer *tap =
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
     tap.cancelsTouchesInView = NO;
+    tap.delaysTouchesEnded = NO;
     [self addGestureRecognizer:tap];
 
     // ---- 暗化层已去掉 ----
@@ -291,11 +304,13 @@ static NSString *BCCPercentText(double part, double total) {
     _compactIcon.contentMode = UIViewContentModeScaleAspectFit;
     _compactIcon.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:_compactIcon];
+    // 磁贴里的 logo 从 36pt 放到 42pt。Logo.png 自带约 12% 透明边，
+    // 42 正好让太阳/月牙的实体部分比原来大一圈，又不至于顶满格子。
     [NSLayoutConstraint activateConstraints:@[
         [_compactIcon.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [_compactIcon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-        [_compactIcon.widthAnchor constraintEqualToConstant:36],
-        [_compactIcon.heightAnchor constraintEqualToConstant:36],
+        [_compactIcon.widthAnchor constraintEqualToConstant:42],
+        [_compactIcon.heightAnchor constraintEqualToConstant:42],
     ]];
 
     // ---- 展开态 ----
@@ -405,8 +420,32 @@ static NSString *BCCPercentText(double part, double total) {
     BCCApplyRingColors(_barOnGrad, _barOffGrad, self.traitCollection);
 }
 
+// 记录触摸起点：UITapGestureRecognizer 只判断「有没有移动」，不判断按了多久。
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    _touchDownTime = CACurrentMediaTime();
+    _touchCancelled = NO;
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+    // 触摸被 CC 的长按 / 拖动接管：下一次 tap 回调一律作废。
+    _touchCancelled = YES;
+}
+
 - (void)handleTap:(UITapGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateEnded) return;
+
+    BOOL cancelled = _touchCancelled;
+    CFTimeInterval held = _touchDownTime > 0 ? CACurrentMediaTime() - _touchDownTime : 0;
+    _touchCancelled = NO;
+    _touchDownTime = 0;
+
+    if (cancelled) return;
+    // 按住超过 0.45 秒就是长按（编辑控制中心 / 拖动排序），交给系统，
+    // 绝不能再展开或收起——在编辑态里插命令会把整个网格卡住。
+    if (held > 0.45) return;
+
     if (self.tapHandler) self.tapHandler();
 }
 
@@ -657,9 +696,21 @@ static NSString *BCCPercentText(double part, double total) {
 - (void)expandOnce;
 - (void)collapseOnce;
 - (BOOL)commandContainerExpanded:(BOOL)want;
+- (BOOL)controlCenterIsEditing;
+- (NSArray<UIViewController *> *)candidateContainers;
+- (void)releaseCommandLockAfterDelay:(NSUInteger)token;
 @end
 
-@implementation BCCPanelViewController
+@implementation BCCPanelViewController {
+    // 展开 / 收起命令的状态机。
+    // CC 的 requestExpandModule 是异步的，外面又有一层 0.45 秒兜底；
+    // 两边同时下单会让容器重复执行 expandModule，转场动画卡在半路，
+    // 整个控制中心就点不动了。这里用 token + in-flight 保证同一时刻只有一条命令。
+    NSTimeInterval _lastCommandTime;
+    BOOL _commandInFlight;
+    BOOL _pendingExpand;
+    NSUInteger _commandToken;
+}
 
 - (void)loadView {
     self.panel = [[BCCPanelView alloc] initWithFrame:CGRectMake(0, 0, 160, 160)];
@@ -667,7 +718,9 @@ static NSString *BCCPercentText(double part, double total) {
     self.panel.windowChanged = ^(BOOL inWindow) {
         if (inWindow) {
             [weakSelf.panel refresh];
-            [weakSelf startTimerIfNeeded];
+            // 收起态只显示一枚 logo，不需要秒表；只在展开时开定时器，
+            // 免得 CC 停在编辑模式时后台还在每秒刷新布局。
+            if (weakSelf.expanded) [weakSelf startTimerIfNeeded];
         } else {
             [weakSelf stopTimer];
         }
@@ -697,9 +750,11 @@ static NSString *BCCPercentText(double part, double total) {
 }
 
 - (CGFloat)preferredExpandedContentWidth {
-    // 让展开卡左右各留 22pt，不贴边；窄屏最少 320。
-    CGFloat screenWidth = CGRectGetWidth([UIScreen mainScreen].bounds);
-    return MIN(MAX(320.0, screenWidth - 44.0), 430.0);
+    // iOS 15–17.3.1：优先用当前窗口宽度（横屏 / 分屏时 UIScreen 不一定准），
+    // 拿不到再退回 UIScreen。左右各留 22pt，窄屏最少 320，最宽 430。
+    CGFloat width = CGRectGetWidth(self.view.window.bounds);
+    if (width <= 0) width = CGRectGetWidth([UIScreen mainScreen].bounds);
+    return MIN(MAX(320.0, width - 44.0), 430.0);
 }
 
 - (BOOL)providesOwnPlatter {
@@ -714,8 +769,10 @@ static NSString *BCCPercentText(double part, double total) {
 #pragma mark 单击展开
 
 // 轻点就要展开，但 CC 原生只把「长按」当展开，第三方模块的轻点默认不做事。
-// 所以自己把这条链路走通：先问 CCUIContentModuleContext，不灵就直接命令模块容器。
+// 所以自己把这条链路走通：先问 CCUIContentModuleContext，不灵再命令模块容器。
 - (void)toggleExpansion {
+    // 编辑态（抖动 / 拖动排序）里不允许再发展开、收起命令。
+    if ([self controlCenterIsEditing]) return;
     if (self.expanded) {
         [self collapseOnce];
     } else {
@@ -723,32 +780,98 @@ static NSString *BCCPercentText(double part, double total) {
     }
 }
 
+// CC 的模块容器在编辑态下会自己 setEditing:，跟随这个状态最稳。
+// 15 / 16 / 17 上容器都继承自 UIViewController，isEditing 一定存在；
+// 没进编辑就是 NO，不会误伤正常单击。
+- (BOOL)controlCenterIsEditing {
+    for (UIViewController *vc in [self candidateContainers]) {
+        if ([NSStringFromClass([vc class]) rangeOfString:@"ModuleContainer"].location == NSNotFound) continue;
+        if (vc.isEditing) return YES;
+    }
+    return NO;
+}
+
 - (void)expandOnce {
+    if (self.expanded) return;
+
+    NSTimeInterval now = CACurrentMediaTime();
+    if (_commandInFlight || now - _lastCommandTime < 0.5) return;
+
+    _commandInFlight = YES;
+    _pendingExpand = YES;
+    _lastCommandTime = now;
+    NSUInteger token = ++_commandToken;
+
     id context = self.moduleContext;
-    BOOL asked = NO;
     if (context && [context respondsToSelector:@selector(requestExpandModule)]) {
         ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestExpandModule));
-        asked = YES;
+    } else {
+        // 没有 context 才直接找容器，且只找得到 ModuleContainer 才动手。
+        [self commandContainerExpanded:YES];
+        _commandInFlight = NO;
+        _pendingExpand = NO;
+        return;
     }
-    if (!asked) [self commandContainerExpanded:YES];
 
-    // context 那条路是异步的：0.3 秒还没收到 willTransition 回调，就绕过它直接下命令，
-    // 别让用户点第二下。
+    // context 那条路是异步的。0.55 秒还没收到 willTransition 回调，说明官方入口
+    // 没生效，才补一次容器命令；期间只要状态动过（token 变了）这条兜底立刻作废。
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf && !strongSelf.expanded) [strongSelf commandContainerExpanded:YES];
+        if (!strongSelf || strongSelf->_commandToken != token) return;
+        if (strongSelf.expanded) {
+            strongSelf->_commandInFlight = NO;
+            strongSelf->_pendingExpand = NO;
+            return;
+        }
+        if (strongSelf->_pendingExpand) [strongSelf commandContainerExpanded:YES];
+        strongSelf->_commandInFlight = NO;
+        strongSelf->_pendingExpand = NO;
     });
+    [self releaseCommandLockAfterDelay:token];
 }
 
 - (void)collapseOnce {
+    if (!self.expanded) return;
+
+    NSTimeInterval now = CACurrentMediaTime();
+    if (_commandInFlight || now - _lastCommandTime < 0.4) return;
+
+    _commandInFlight = YES;
+    _pendingExpand = NO;
+    _lastCommandTime = now;
+    NSUInteger token = ++_commandToken;
+
     id context = self.moduleContext;
     if (context && [context respondsToSelector:@selector(requestCollapseModule)]) {
         ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestCollapseModule));
+    } else {
+        [self commandContainerExpanded:NO];
+        _commandInFlight = NO;
         return;
     }
-    [self commandContainerExpanded:NO];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_commandToken != token) return;
+        if (strongSelf.expanded) [strongSelf commandContainerExpanded:NO];
+        strongSelf->_commandInFlight = NO;
+    });
+    [self releaseCommandLockAfterDelay:token];
+}
+
+// 兜底：0.9 秒后强制解除 in-flight，避免某次转场没回调把后续点击全吃掉。
+- (void)releaseCommandLockAfterDelay:(NSUInteger)token {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_commandToken != token) return;
+        strongSelf->_commandInFlight = NO;
+    });
 }
 
 // 所有可能是「模块容器」的 VC：parent 链 + nextResponder 链（有些版本不设 parent）。
@@ -766,15 +889,18 @@ static NSString *BCCPercentText(double part, double total) {
 }
 
 - (BOOL)commandContainerExpanded:(BOOL)want {
-    NSArray<UIViewController *> *containers = [self candidateContainers];
-    SEL single  = want ? NSSelectorFromString(@"expandModule") : NSSelectorFromString(@"collapseModule");
+    SEL single = want ? NSSelectorFromString(@"expandModule") : NSSelectorFromString(@"collapseModule");
     SEL animated = NSSelectorFromString(@"setExpanded:animated:");
     SEL privateAnimated = NSSelectorFromString(@"_setExpanded:animated:");
+    SEL plain = NSSelectorFromString(@"setExpanded:");
 
-    // 第一轮：类名明确是 CC 模块容器的，几个入口依次试。
-    for (UIViewController *vc in containers) {
-        NSString *name = NSStringFromClass([vc class]);
-        if ([name rangeOfString:@"ModuleContainer"].location == NSNotFound) continue;
+    // 只认类名里带 ModuleContainer 的容器。
+    // 4.4 之前的第二轮会沿 nextResponder 链把 setExpanded:animated: 发给任何
+    // 「碰巧实现」这个选择器的 VC（控制中心主控制器也可能实现），一旦命中的对象
+    // 不该展开，整个 CC 就卡在动画中间。找不到模块容器就老老实实放弃。
+    for (UIViewController *vc in [self candidateContainers]) {
+        if ([NSStringFromClass([vc class]) rangeOfString:@"ModuleContainer"].location == NSNotFound) continue;
+        if (vc.isEditing) return NO;
 
         if ([vc respondsToSelector:single]) {
             ((void (*)(id, SEL))objc_msgSend)(vc, single);
@@ -788,22 +914,9 @@ static NSString *BCCPercentText(double part, double total) {
             ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, privateAnimated, want, YES);
             return YES;
         }
-        // 容器一定有 setExpanded:，但普通 VC 也可能有，所以放在最后。
-        SEL plain = @selector(setExpanded:);
+        // 兜底的兜底：容器一定有 setExpanded:，不带动画也比什么都不做强。
         if ([vc respondsToSelector:plain]) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(vc, plain, want);
-            return YES;
-        }
-    }
-
-    // 第二轮：类名对不上，但只要会 expandModule / setExpanded:animated:，就是 CC 的容器。
-    for (UIViewController *vc in containers) {
-        if ([vc respondsToSelector:single]) {
-            ((void (*)(id, SEL))objc_msgSend)(vc, single);
-            return YES;
-        }
-        if ([vc respondsToSelector:animated]) {
-            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, animated, want, YES);
             return YES;
         }
     }
@@ -811,15 +924,22 @@ static NSString *BCCPercentText(double part, double total) {
 }
 
 - (void)willTransitionToExpandedContentMode:(BOOL)willTransition {
+    // 转场一开始就作废还在路上的兜底块，并把 in-flight 解开：
+    // 否则 0.55 秒的兜底会在 CC 已经展开后又调一次 expandModule。
+    _commandToken++;
+    _commandInFlight = NO;
+    _pendingExpand = NO;
+
     self.expanded = willTransition;
     [self.panel setExpanded:willTransition];
     [self.panel refresh];
-    [self startTimerIfNeeded];
+    if (willTransition) [self startTimerIfNeeded]; else [self stopTimer];
 }
 
 - (void)didTransitionToExpandedContentMode:(BOOL)didTransition {
     [self.panel refresh];
     [self.panel setNeedsLayout];
+    if (didTransition && self.expanded) [self startTimerIfNeeded];
 }
 
 #pragma mark 计时
@@ -827,17 +947,24 @@ static NSString *BCCPercentText(double part, double total) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.panel refresh];
-    [self startTimerIfNeeded];
+    if (self.expanded) [self startTimerIfNeeded];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    [self startTimerIfNeeded];
+    if (self.expanded) [self startTimerIfNeeded];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self stopTimer];
+    // 离开屏幕就把状态复位：下次打开 CC 还记着「展开中」的话，
+    // 第一次单击会先走收起，看起来像点了没反应。
+    _commandToken++;
+    _commandInFlight = NO;
+    _pendingExpand = NO;
+    self.expanded = NO;
+    [self.panel setExpanded:NO];
 }
 
 - (void)dealloc {
@@ -845,6 +972,8 @@ static NSString *BCCPercentText(double part, double total) {
 }
 
 - (void)startTimerIfNeeded {
+    // 收起态没有秒表可看，不空转定时器。
+    if (!self.expanded) return;
     if (self.timer) return;
     __weak typeof(self) weakSelf = self;
     self.timer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {

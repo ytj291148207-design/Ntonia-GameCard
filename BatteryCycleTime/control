@@ -1,10 +1,10 @@
 Package: com.netskao.batterycycletime
 Name: 电池周期
-Version: 4.4
+Version: 4.4.1
 Architecture: iphoneos-arm64
 Description: 此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航与app耗电是否有正常；新增充电记录详情，调取MiniWatts的检测方法，取纳实用功能简化内容。
 Maintainer: Huayuarc
 Author: Ntonia
 Section: Tweaks
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), com.opa334.ccsupport
-Icon: https://cdn.jsdelivr.net/gh/ytj291148207-design/Ntonia-GameCard@e4a9c27fbfbbacf6dfa24833b64a1b9e043741c7/BatteryCycleTime/icon/icon-sileo.png4.24.8 展开卡去掉 52% 暗化层，直接透出系统 platter 毛玻璃（颜色随背景变）；文字改动态色，浅色近黑、深色纯白；进度条改成设置页同款渐变胶囊（亮黄→琥珀 / 亮蓝→靛蓝），左右补上 ☀ / ☾ 图标与两端百分比；三列去掉重复百分比，改标「亮屏 / 息屏 / 合计」，电量并入脚注。
+Icon: https://cdn.jsdelivr.net/gh/ytj291148207-design/Ntonia-GameCard@e4a9c27fbfbbacf6dfa24833b64a1b9e043741c7/BatteryCycleTime/icon/icon-sileo.png
