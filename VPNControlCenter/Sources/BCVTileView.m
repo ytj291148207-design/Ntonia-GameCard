@@ -97,7 +97,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     _highlightTint = [[UIView alloc] initWithFrame:self.bounds];
     _highlightTint.userInteractionEnabled = NO;
-    _highlightTint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30];
+    _highlightTint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.88];
     _highlightTint.alpha = 0.0;
     [self insertSubview:_highlightTint atIndex:1];
 
@@ -217,12 +217,12 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     if (side <= 0.0) return;
     CGPoint center = CGPointMake(size.width / 2.0, size.height / 2.0);
 
-    CGFloat globeRadius = side * 0.272;
-    CGFloat orbitRadius = side * 0.354;   // B：外圈细环，约 1.30×地球半径
+    CGFloat globeRadius = side * 0.209;
+    CGFloat orbitRadius = side * 0.272;   // B：外圈细环，约 1.30×地球半径
 
-    _globe.lineWidth = MAX(1.8, side * 0.036);
-    _orbitTrack.lineWidth = MAX(0.8, side * 0.014);   // 细环
-    _pulseRing.lineWidth = MAX(0.8, side * 0.022);
+    _globe.lineWidth = MAX(1.4, side * 0.028);
+    _orbitTrack.lineWidth = MAX(0.7, side * 0.0115);  // 细环
+    _pulseRing.lineWidth = MAX(0.7, side * 0.017);
 
     CGRect globeRect = CGRectMake(center.x - globeRadius, center.y - globeRadius,
                                   globeRadius * 2.0, globeRadius * 2.0);
@@ -256,7 +256,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     // 尾巴：从 -tailSpan 到 0（头部在 3 点钟方向），由 cometLayer 整体旋转。
     // 做一个“头粗尾尖”的水滴形，而不是等宽圆弧——等宽弧看起来像进度环。
-    CGFloat tailThickness = MAX(1.7, side * 0.050);
+    CGFloat tailThickness = MAX(1.3, side * 0.038);
     UIBezierPath *tailPath = [UIBezierPath bezierPath];
     const NSInteger tailSteps = 64;
     for (NSInteger i = 0; i <= tailSteps; i++) {
@@ -290,11 +290,11 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
                                          center.y / size.height);
 
     CGPoint head = CGPointMake(center.x + orbitRadius, center.y);
-    CGFloat haloSize = side * 0.200;
+    CGFloat haloSize = side * 0.154;
     _headHalo.bounds = CGRectMake(0, 0, haloSize, haloSize);
     _headHalo.position = head;
 
-    CGFloat dotDiameter = MAX(3.0, side * 0.064);
+    CGFloat dotDiameter = MAX(2.3, side * 0.049);
     _headDot.bounds = CGRectMake(0, 0, dotDiameter, dotDiameter);
     _headDot.position = head;
     _headDot.cornerRadius = dotDiameter / 2.0;

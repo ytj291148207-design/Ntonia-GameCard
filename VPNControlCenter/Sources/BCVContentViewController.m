@@ -31,7 +31,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         self.bounces = YES;
         self.decelerationRate = UIScrollViewDecelerationRateNormal;
         self.showsVerticalScrollIndicator = YES;
-        self.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+        self.indicatorStyle = UIScrollViewIndicatorStyleDefault;
         self.delaysContentTouches = NO;
         self.canCancelContentTouches = YES;
         self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -193,7 +193,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _eyebrowLabel.attributedText = [[NSAttributedString alloc] initWithString:@"VPN 切换"
                                                                    attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold],
-        NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.78],
+        NSForegroundColorAttributeName: BCVGlassSecondaryTextColor(),
         NSKernAttributeName: @1.4,
     }];
     [_headerView addSubview:_eyebrowLabel];
@@ -202,34 +202,28 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _titleLabel.text = @"选择 VPN";
     _titleLabel.font = [UIFont systemFontOfSize:21.0 weight:UIFontWeightBold];
-    _titleLabel.textColor = [UIColor whiteColor];
-    _titleLabel.layer.shadowColor = [UIColor blackColor].CGColor;
-    _titleLabel.layer.shadowOpacity = 0.30;
-    _titleLabel.layer.shadowRadius = 3.0;
-    _titleLabel.layer.shadowOffset = CGSizeMake(0, 1);
+    _titleLabel.textColor = BCVGlassTextColor();
+
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_headerView addSubview:_titleLabel];
 
     _detailLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _detailLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _detailLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
-    _detailLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.72];
-    _detailLabel.layer.shadowColor = [UIColor blackColor].CGColor;
-    _detailLabel.layer.shadowOpacity = 0.22;
-    _detailLabel.layer.shadowRadius = 2.0;
-    _detailLabel.layer.shadowOffset = CGSizeMake(0, 1);
+    _detailLabel.textColor = BCVGlassSecondaryTextColor();
+
     _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_headerView addSubview:_detailLabel];
 
     _statusPill = [[BCVStatusPill alloc] initWithFrame:CGRectZero];
     _statusPill.translatesAutoresizingMaskIntoConstraints = NO;
-    _statusPill.style = BCVStatusPillStyleOverlay;
+    _statusPill.style = BCVStatusPillStyleCard;
     [_statusPill setState:BCVStatusPillStateOff text:@"未连接" animated:NO];
     [_headerView addSubview:_statusPill];
 
     _divider = [[UIView alloc] initWithFrame:CGRectZero];
     _divider.translatesAutoresizingMaskIntoConstraints = NO;
-    _divider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
+    _divider.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.07];
     [_panelView addSubview:_divider];
 
     _scrollView = [[BCVScrollView alloc] initWithFrame:CGRectZero];
@@ -257,7 +251,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _footerLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _footerLabel.text = @"轻点切换 · 上下滑动浏览";
     _footerLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
-    _footerLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.62];
+    _footerLabel.textColor = BCVGlassTertiaryTextColor();
     _footerLabel.textAlignment = NSTextAlignmentCenter;
     [_panelView addSubview:_footerLabel];
 
@@ -327,13 +321,13 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _emptyTitle = [[UILabel alloc] initWithFrame:CGRectZero];
     _emptyTitle.translatesAutoresizingMaskIntoConstraints = NO;
     _emptyTitle.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
-    _emptyTitle.textColor = [UIColor whiteColor];
+    _emptyTitle.textColor = BCVGlassTextColor();
     _emptyTitle.textAlignment = NSTextAlignmentCenter;
 
     _emptyDetail = [[UILabel alloc] initWithFrame:CGRectZero];
     _emptyDetail.translatesAutoresizingMaskIntoConstraints = NO;
     _emptyDetail.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-    _emptyDetail.textColor = [UIColor colorWithWhite:1.0 alpha:0.72];
+    _emptyDetail.textColor = BCVGlassSecondaryTextColor();
     _emptyDetail.textAlignment = NSTextAlignmentCenter;
     _emptyDetail.numberOfLines = 0;
 
@@ -523,8 +517,6 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
     CGFloat content = kBCVChromeHeight + visibleRows * kBCVRowHeight + gaps;
     if (entryCount == 0) {
         content += 46.0;              // 空状态：图标 + 两行文案
-    } else if (entryCount > visibleRows) {
-        content += 6.0;               // 多出来的行露一点，提示可以滚
     }
     CGFloat maxHeight = MIN(468.0, CGRectGetHeight(UIScreen.mainScreen.bounds) - 210.0);
     return MIN(content, MAX(196.0, maxHeight));
@@ -657,11 +649,8 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
             _errorMessage = nil;
             _errorUntil = nil;
         }
-        _detailLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.72];
-    _detailLabel.layer.shadowColor = [UIColor blackColor].CGColor;
-    _detailLabel.layer.shadowOpacity = 0.22;
-    _detailLabel.layer.shadowRadius = 2.0;
-    _detailLabel.layer.shadowOffset = CGSizeMake(0, 1);
+        _detailLabel.textColor = BCVGlassSecondaryTextColor();
+
         BCVVPNEntry *live = [store connectedEntry];
         BCVVPNEntry *preferred = [store preferredEntry];
         if (connected && live) {

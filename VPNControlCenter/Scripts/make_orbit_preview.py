@@ -18,11 +18,11 @@ CY = TILE_Y + TILE / 2
 TCX = TILE / 2
 TCY = TILE / 2
 GLYPH = 345.6 * SS
-ORBIT = GLYPH * 0.354
-GLOBE = GLYPH * 0.272
-TAIL_WIDTH = GLYPH * 0.050
-DOT = GLYPH * 0.064
-HALO = int(GLYPH * 0.200)
+ORBIT = GLYPH * 0.272
+GLOBE = GLYPH * 0.209
+TAIL_WIDTH = GLYPH * 0.038
+DOT = GLYPH * 0.049
+HALO = int(GLYPH * 0.154)
 REST = -0.84
 SPAN = 2.20
 
@@ -79,8 +79,8 @@ def tile_base(on_t):
 
     plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     pd = ImageDraw.Draw(plate)
-    top = lerp((26, 40, 56), (250, 252, 255), on_t)
-    bottom = lerp((18, 30, 44), (238, 244, 252), on_t)
+    top = lerp((26, 40, 56), (253, 254, 255), on_t)
+    bottom = lerp((18, 30, 44), (246, 250, 255), on_t)
     plate = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     grad = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
@@ -104,7 +104,7 @@ def tile_base(on_t):
 
     # 地球：未连接白色 → 已连接饱和蓝（白底上要够深）
     globe = lerp((255, 255, 255), (10, 102, 250), on_t)
-    gw = max(2, int(round(GLYPH * 0.036)))
+    gw = max(2, int(round(GLYPH * 0.028)))
     d.ellipse((TCX - GLOBE, TCY - GLOBE, TCX + GLOBE, TCY + GLOBE),
               fill=globe + (int(26 * on_t),), outline=globe + (255,), width=gw)
     mw = GLOBE * 0.86
@@ -117,7 +117,7 @@ def tile_base(on_t):
     # B 方案：外圈细环常驻，未连接白 0.36 → 已连接蓝 0.52
     ring = globe
     ring_a = int(255 * (0.36 + 0.16 * on_t))
-    tw = max(1, int(round(GLYPH * 0.014)))
+    tw = max(1, int(round(GLYPH * 0.0115)))
     d.ellipse((TCX - ORBIT, TCY - ORBIT, TCX + ORBIT, TCY + ORBIT),
               outline=ring + (ring_a,), width=tw)
     return Image.alpha_composite(tile, glyph)
