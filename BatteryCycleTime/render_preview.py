@@ -96,8 +96,8 @@ def clock(d, cx, cy, r, color):
     d.line([px(cx), px(cy), px(cx + r * 0.55), px(cy)], fill=color, width=int(px(r * 0.26)))
 
 
-def paste_icon(img, cx, top, side=28.0):
-    icon = Image.open(os.path.join(HERE, "CCResources", "Icon@3x.png")).convert("RGBA")
+def paste_logo(img, cx, top, side=42.0):
+    icon = Image.open(os.path.join(HERE, "CCResources", "Logo@3x.png")).convert("RGBA")
     icon = icon.resize((int(px(side)), int(px(side))), Image.LANCZOS)
     img.paste(icon, (int(px(cx - side / 2)), int(px(top))), icon)
 
@@ -105,19 +105,7 @@ def paste_icon(img, cx, top, side=28.0):
 def compact(img, d, ox, oy, t):
     side = 75.0
     rounded(d, (ox, oy, ox + side, oy + side), 18, t["platter"])
-
-    paste_icon(img, ox + side / 2, oy + 8.5)
-    center_text(d, ox + side / 2, oy + 40.5, "1:34", font(FONT_MONO, 15), t["label"])
-
-    barw, barh = 48.0, 4.0
-    bx = ox + (side - barw) / 2
-    by = oy + 60.0
-    rounded(d, (bx, by, bx + barw, by + barh), 2, t["track"])
-    onw = barw * 0.16
-
-    # 两段都各自圆角，靠右的那段右侧要跟着轨道圆角走
-    rounded(d, (bx, by, bx + onw, by + barh), 2, t["orange"])
-    rounded(d, (bx + onw, by, bx + barw, by + barh), 2, t["blue"])
+    paste_logo(img, ox + side / 2, oy + (side - 42) / 2, 42)
 
 
 def expanded(img, d, ox, oy, t):
@@ -190,13 +178,14 @@ def build(theme_name):
     compact(img, d, 36, 44, t)
     expanded(img, d, 145, 44, t)
 
-    # 第二组：未开始
-    text(d, (36, 290), "未开始", label_font, t["tertiary"])
-    rounded(d, (36, 308, 36 + 75, 308 + 75), 18, t["platter"])
-    paste_icon(img, 36 + 37.5, 308 + 11)
-    center_text(d, 36 + 37.5, 308 + 43, "--:--", font(FONT_MONO, 15), t["label"])
-    rounded(d, (36 + 13.5, 308 + 62.5, 36 + 61.5, 308 + 66.5), 2, t["track"])
-    text(d, (145, 320), "没有数据时：--:--，细条只剩空轨道。", font(FONT_CN, 10.5), t["tertiary"])
+    # 第二组：浅色/深色底板上的透明 logo，确认不带黑底也看得清
+    text(d, (36, 290), "浅底", label_font, t["tertiary"])
+    rounded(d, (36, 308, 36 + 75, 308 + 75), 18, (255, 255, 255, 235))
+    paste_logo(img, 36 + 37.5, 308 + 16.5, 42)
+
+    text(d, (145, 290), "深底", label_font, t["tertiary"])
+    rounded(d, (145, 308, 145 + 75, 308 + 75), 18, (28, 28, 30, 235))
+    paste_logo(img, 145 + 37.5, 308 + 16.5, 42)
 
     img.convert("RGB").save(os.path.join(HERE, f"cc_preview_{theme_name}.png"), quality=95)
     print("cc_preview_%s.png" % theme_name)

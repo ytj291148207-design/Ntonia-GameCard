@@ -155,15 +155,6 @@ static NSString *BCCTimeLong(double value) {
             (long)(seconds / 3600), (long)((seconds % 3600) / 60), (long)(seconds % 60)];
 }
 
-// 一寸宽的地方放不下「时:分:秒」，超过一小时只留时和分。
-static NSString *BCCTimeShort(double value) {
-    NSInteger seconds = MAX(0, (NSInteger)value);
-    if (seconds >= 3600) {
-        return [NSString stringWithFormat:@"%ld:%02ld", (long)(seconds / 3600), (long)((seconds % 3600) / 60)];
-    }
-    return [NSString stringWithFormat:@"%ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)];
-}
-
 static NSString *BCCPercentText(double part, double total) {
     if (total <= 0) return @"—";
     return [NSString stringWithFormat:@"%.0f%%", part / total * 100.0];
@@ -180,14 +171,8 @@ static NSString *BCCPercentText(double part, double total) {
 @end
 
 @implementation BCCPanelView {
-    // 收起态（1×1）：图标 + 时长 + 细条。
-    UIStackView *_compactStack;
+    // 收起态（1×1）：只有一枚 logo，没有时间、没有进度条。
     UIImageView *_compactIcon;
-    UILabel *_compactValue;
-    UIView *_compactBarHolder;
-    UIView *_compactTrack;
-    UIView *_compactOnBar;
-    UIView *_compactOffBar;
 
     // 展开态：标题行 + 三列（图标 / 时长 / 百分比）+ 通栏双色条 + 脚注。
     UILabel *_headerLabel;
@@ -244,6 +229,19 @@ static NSString *BCCPercentText(double part, double total) {
     return icon;
 }
 
+// 格子里显示的是 Logo.png：透明底，只有太阳和月牙，不带那块深色圆角板。
+// 取不到就退回列表用的 Icon.png，至少不会空着。
+- (UIImage *)moduleLogo {
+    static UIImage *logo = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSBundle *bundle = [NSBundle bundleForClass:[BCCPanelView class]];
+        logo = [UIImage imageNamed:@"Logo" inBundle:bundle compatibleWithTraitCollection:nil];
+        if (!logo) logo = [self moduleIcon];
+    });
+    return logo;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return self;
@@ -253,45 +251,16 @@ static NSString *BCCPercentText(double part, double total) {
     self.userInteractionEnabled = NO;
 
     // ---- 收起态（1×1）----
-    _compactIcon = [[UIImageView alloc] initWithImage:[self moduleIcon]];
+    _compactIcon = [[UIImageView alloc] initWithImage:[self moduleLogo]];
     _compactIcon.contentMode = UIViewContentModeScaleAspectFit;
-    [_compactIcon.widthAnchor constraintEqualToConstant:28].active = YES;
-    [_compactIcon.heightAnchor constraintEqualToConstant:28].active = YES;
-
-    _compactValue = [self makeLabel:@"0:00" size:15 weight:UIFontWeightSemibold mono:YES];
-    _compactValue.textColor = [UIColor labelColor];
-
-    _compactBarHolder = [UIView new];
-    [_compactBarHolder.heightAnchor constraintEqualToConstant:4].active = YES;
-    [_compactBarHolder.widthAnchor constraintEqualToConstant:48].active = YES;
-    _compactTrack = [UIView new];
-    _compactTrack.backgroundColor = BCCTrackColor();
-    _compactTrack.layer.cornerRadius = 2;
-    _compactTrack.layer.masksToBounds = YES;
-    _compactOnBar = [UIView new];
-    _compactOnBar.backgroundColor = BCCOrange();
-    _compactOffBar = [UIView new];
-    _compactOffBar.backgroundColor = BCCBlue();
-    [_compactTrack addSubview:_compactOnBar];
-    [_compactTrack addSubview:_compactOffBar];
-    [_compactBarHolder addSubview:_compactTrack];
-
-    _compactStack = [[UIStackView alloc] initWithArrangedSubviews:@[_compactIcon, _compactValue, _compactBarHolder]];
-    _compactStack.axis = UILayoutConstraintAxisVertical;
-    _compactStack.alignment = UIStackViewAlignmentCenter;
-    _compactStack.spacing = 3;
-    [_compactStack setCustomSpacing:5 afterView:_compactValue];
-    _compactStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:_compactStack];
+    _compactIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_compactIcon];
     [NSLayoutConstraint activateConstraints:@[
-        [_compactStack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
-        [_compactStack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-        [_compactStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.leadingAnchor constant:6],
-        [_compactStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-6],
+        [_compactIcon.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [_compactIcon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_compactIcon.widthAnchor constraintEqualToConstant:36],
+        [_compactIcon.heightAnchor constraintEqualToConstant:36],
     ]];
-
-    _compactTrack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _compactTrack.frame = _compactBarHolder.bounds;
 
     // ---- 展开态 ----
     _headerLabel = [self makeLabel:@"本轮续航" size:13 weight:UIFontWeightSemibold mono:NO];
@@ -356,7 +325,7 @@ static NSString *BCCPercentText(double part, double total) {
 
 - (void)setExpanded:(BOOL)expanded {
     _expanded = expanded;
-    _compactStack.hidden = expanded;
+    _compactIcon.hidden = expanded;
     NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot, _barTrack, _footerLabel];
     for (UIView *view in expandedViews) view.hidden = !expanded;
     for (UIView *box in _statBoxes) box.hidden = !expanded;
@@ -379,9 +348,6 @@ static NSString *BCCPercentText(double part, double total) {
     double off = s.off;
     double total = on + off;
     BOOL hasData = s.hasStarted && total > 0.001;
-
-    // ---- 收起态 ----
-    _compactValue.text = hasData ? BCCTimeShort(on) : @"--:--";
 
     // ---- 展开态 ----
     [_statValues[0] setText:hasData ? BCCTimeLong(on) : @"--:--"];
@@ -432,24 +398,6 @@ static NSString *BCCPercentText(double part, double total) {
         : @"本轮续航还没有记录";
 
     [self setNeedsLayout];
-}
-
-// 收起态：细条有轨道，两段紧挨着填满。
-- (void)layoutCompactBar {
-    _compactTrack.layer.cornerRadius = 2;
-    CGSize size = _compactTrack.bounds.size;
-    if (size.width <= 0 || size.height <= 0) return;
-
-    if (_pendingTotal <= 0.001) {
-        _compactOnBar.frame = CGRectMake(0, 0, size.width, size.height);
-        _compactOnBar.backgroundColor = BCCTrackColor();
-        _compactOffBar.frame = CGRectZero;
-        return;
-    }
-    _compactOnBar.backgroundColor = BCCOrange();
-    CGFloat onWidth = round(size.width * (_pendingOn / _pendingTotal));
-    _compactOnBar.frame = CGRectMake(0, 0, onWidth, size.height);
-    _compactOffBar.frame = CGRectMake(onWidth, 0, size.width - onWidth, size.height);
 }
 
 // 展开态：通栏条，两段胶囊之间留 3pt 缝，缝隙露出底板（就是截图里那条）。
@@ -504,8 +452,7 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat pad = 16.0;
 
     if (!self.expanded) {
-        _compactTrack.frame = _compactBarHolder.bounds;
-        [self layoutCompactBar];
+        // 收起态只有一枚 logo，位置交给约束，这里不用管。
         return;
     }
 
