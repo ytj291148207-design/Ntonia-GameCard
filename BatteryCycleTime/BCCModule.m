@@ -14,6 +14,7 @@
 
 @interface BCCModule : NSObject <CCUIContentModule>
 @property (nonatomic, strong) BCCPanelViewController *contentViewController;
+@property (nonatomic, strong) id moduleContext;
 @end
 
 @implementation BCCModule
@@ -24,6 +25,13 @@
         _contentViewController = [[BCCPanelViewController alloc] init];
     }
     return self;
+}
+
+// ControlCenter 在加载完模块后会把这个上下文塞进来。面板单击时要靠它
+// 调 requestExpandModule 才能把 platter 撑开，所以必须往下传一层。
+- (void)setContentModuleContext:(id)context {
+    _moduleContext = context;
+    self.contentViewController.moduleContext = context;
 }
 
 // 收起态占 1×1 一格，和「低电量模式」那些一样是图标格。CCSupport 枚举模块时

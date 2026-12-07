@@ -24,17 +24,26 @@ typedef struct CCUILayoutSize {
 
 // 展开后的高度；返回 0 表示这个模块不可展开。
 @property (nonatomic, readonly) CGFloat preferredExpandedContentHeight;
+// 展开后的宽度；不实现时系统按内置默认宽度给。
+@property (nonatomic, readonly) CGFloat preferredExpandedContentWidth;
 // YES 表示模块自己画底板（毛玻璃、圆角都要自己来）；NO 用系统的 platter。
 @property (nonatomic, readonly) BOOL providesOwnPlatter;
 
 @optional
-// 展开后的宽度；不实现时由系统按屏幕宽度给，一般不需要管。
-@property (nonatomic, readonly) CGFloat preferredExpandedContentWidth;
 - (void)willTransitionToExpandedContentMode:(BOOL)willTransition;
 - (void)didTransitionToExpandedContentMode:(BOOL)didTransition;
 - (BOOL)shouldBeginTransitionToExpandedContentModule;
 - (BOOL)canDismissPresentedContent;
 - (void)dismissPresentedContentAnimated:(BOOL)animated completion:(void (^)(void))completion;
+@end
+
+// 控制中心发给模块的上下文。requestExpandModule / requestCollapseModule 是
+// 「以编程方式展开/收起自己」的入口，1×1 模块单击时要靠它把 platter 撑开，
+// 光靠把触摸让给底板并不可靠——不同系统版本挂 tap 手势的位置不一样。
+@protocol CCUIContentModuleContext <NSObject>
+@optional
+- (void)requestExpandModule;
+- (void)requestCollapseModule;
 @end
 
 @protocol CCUIContentModule <NSObject>

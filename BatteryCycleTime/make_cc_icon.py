@@ -81,6 +81,22 @@ def build_logo():
     return img
 
 
+def build_settings_icon():
+    """设置列表图标：29pt 下要看得清，图形比格子版再大一点点。"""
+    img = rounded_bg(S, int(0.235 * S))
+    d = ImageDraw.Draw(img)
+    draw_sun(d, 0.350 * S, 0.340 * S, 0.128 * S, 0.168 * S)
+
+    mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mask)
+    cx, cy, r = 0.705 * S, 0.700 * S, 0.163 * S
+    md.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+    ox, oy = cx + 0.33 * r, cy - 0.33 * r
+    md.ellipse((ox - r * 0.98, oy - r * 0.98, ox + r * 0.98, oy + r * 0.98), fill=0)
+    img.paste(Image.new("RGBA", (S, S), MOON), (0, 0), mask)
+    return img
+
+
 def emit(big, stem, base, scales=(1, 2, 3)):
     for scale in scales:
         size = base * scale
@@ -92,11 +108,15 @@ def emit(big, stem, base, scales=(1, 2, 3)):
 def main():
     emit(build_icon(), "Icon", 64)
     emit(build_logo(), "Logo", 96)
+    # 「设置 → 控制中心」列表里的 29pt 图标，必须叫 SettingsIcon 才会被取到。
+    emit(build_settings_icon(), "SettingsIcon", 29)
     build_icon().resize((512, 512), Image.LANCZOS).save(
         "/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCIconPreview.png")
     build_logo().resize((512, 512), Image.LANCZOS).save(
         "/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCLogoPreview.png")
-    print("previews 512")
+    build_settings_icon().resize((29, 29), Image.LANCZOS).resize((232, 232), Image.NEAREST).save(
+        "/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCSettingsIconPreview.png")
+    print("previews 512 / settings 29px")
 
 
 if __name__ == "__main__":

@@ -26,23 +26,23 @@ THEMES = {
         bg2=(38, 38, 42),
         platter=(48, 48, 52, 205),
         label=(255, 255, 255),
-        secondary=(209, 209, 209),
-        tertiary=(163, 163, 163),
-        track=(255, 255, 255, 46),
-        orange=(255, 176, 61),
-        blue=(92, 130, 250),
+        secondary=(255, 255, 255),
+        tertiary=(255, 255, 255),
+        track=(255, 255, 255, 61),
+        orange=(255, 168, 33),
+        blue=(82, 135, 255),
         green=(52, 199, 89),
     ),
     "light": dict(
         bg=(214, 216, 222),
         bg2=(236, 237, 241),
         platter=(250, 250, 252, 235),
-        label=(12, 12, 14),
-        secondary=(71, 71, 71),
-        tertiary=(102, 102, 102),
-        track=(140, 140, 140, 66),
-        orange=(222, 143, 10),
-        blue=(43, 79, 219),
+        label=(13, 13, 14),
+        secondary=(56, 56, 56),
+        tertiary=(92, 92, 92),
+        track=(90, 90, 90, 70),
+        orange=(240, 140, 5),
+        blue=(26, 90, 235),
         green=(36, 176, 76),
     ),
 }
@@ -109,51 +109,52 @@ def compact(img, d, ox, oy, t):
 
 
 def expanded(img, d, ox, oy, t):
-    w, h = 354.0, 190.0
+    w, h = 354.0, 200.0
     rounded(d, (ox, oy, ox + w, oy + h), 26, t["platter"])
     pad = 16.0
 
     # 标题行
-    text(d, (ox + pad, oy + 15), "本轮续航", font(FONT_CN_BOLD, 13), t["label"])
+    text(d, (ox + pad, oy + 14), "本轮续航", font(FONT_CN_BOLD, 13.5), t["label"])
     st = "进行中"
-    fs = font(FONT_CN_MED, 11)
+    fs = font(FONT_CN_MED, 11.5)
     tw = d.textbbox((0, 0), st, font=fs)[2] / S
-    text(d, (ox + w - pad, oy + 16), st, fs, t["secondary"], anchor="ra")
+    text(d, (ox + w - pad, oy + 15), st, fs, t["secondary"], anchor="ra")
     dotx = ox + w - pad - tw - 9
-    d.ellipse([px(dotx - 3), px(oy + 21), px(dotx + 3), px(oy + 27)], fill=t["green"])
+    d.ellipse([px(dotx - 3.5), px(oy + 20), px(dotx + 3.5), px(oy + 27)], fill=t["green"])
 
-    # 三列：图标 / 时长 / 百分比
+    # 三列：图标 24pt / 时长 22pt / 百分比 12pt
     gap = 8.0
     colw = (w - pad * 2 - gap * 2) / 3
     cols = [
         ("sun", "1:34:42", "16%", t["orange"]),
         ("moon", "8:23:48", "84%", t["blue"]),
-        ("clock", "9:58:30", "电量 73%", t["tertiary"]),
+        ("clock", "9:58:30", "电量 73%", t["secondary"]),
     ]
     for i, (kind, value, pct, tint) in enumerate(cols):
         cx = ox + pad + i * (colw + gap)
         ccx = cx + colw / 2
+        icy = oy + 42 + 12
         if kind == "sun":
-            sun(d, ccx, oy + 52.5, 3.6, tint)
+            sun(d, ccx, icy, 5.0, tint)
         elif kind == "moon":
-            moon(img, ccx, oy + 52.5, 5.2, tint)
+            moon(img, ccx, icy, 6.6, tint)
         else:
-            clock(d, ccx, oy + 52.5, 6.0, tint)
+            clock(d, ccx, icy, 7.4, tint)
 
-        center_text(d, ccx, oy + 68, value, font(FONT_MONO, 20), t["label"])
-        center_text(d, ccx, oy + 68 + 32 + 2, pct, font(FONT_CN_MED, 10.5), t["tertiary"])
+        center_text(d, ccx, oy + 72, value, font(FONT_MONO, 22), t["label"])
+        center_text(d, ccx, oy + 104, pct, font(FONT_CN_MED, 12), t["secondary"])
 
     # 通栏双色条：两段胶囊，中间留 3pt 缝
-    barh = 8.0
-    by = oy + h - 15 - 13 - 11 - barh
+    barh = 12.0
+    by = oy + h - 14 - 14 - 12 - barh
     bx = ox + pad
     bw = w - pad * 2
     onw = bw * 0.16
     rounded(d, (bx, by, bx + onw - 1.5, by + barh), barh / 2, t["orange"])
     rounded(d, (bx + onw + 1.5, by, bx + bw, by + barh), barh / 2, t["blue"])
 
-    text(d, (ox + pad, oy + h - 15 - 13), "本轮开始于 12月7日 08:29",
-         font(FONT_CN, 10), t["tertiary"])
+    text(d, (ox + pad, oy + h - 14 - 14), "本轮开始于 12月7日 08:29",
+         font(FONT_CN, 10.5), t["tertiary"])
 
 
 def build(theme_name):

@@ -84,5 +84,9 @@ test -f "$work/verify/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/
 test -f "$work/verify/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
 test -x "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/BatteryCycleTimeCC"
 test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/Info.plist"
-test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/icon.png"
+test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/Icon.png"
+# 设置 → 控制中心 的模块列表只认 SettingsIcon（29pt），少了这一张就只剩文字。
+test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/SettingsIcon.png"
+test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/SettingsIcon@2x.png"
+test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/SettingsIcon@3x.png"
 echo 'RootHide settings bundle, PreferenceLoader entry and control center module verified'

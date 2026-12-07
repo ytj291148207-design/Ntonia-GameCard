@@ -7,61 +7,79 @@
 //       gState，5 秒采样一次，永远是最新的）；
 //    2. state.plist（tweak 被 Choicy 之类挡掉时的兜底，最多落后 30 秒）。
 //
-//  收起态是 1×1 的一格：模块图标 + 亮屏时长 + 一条极细的双色条。
-//  点一下platter 就展开，展开后是三列（图标 / 时长 / 百分比）+ 一条通栏双色条。
+//  收起态是 1×1 的一格：只有一个 logo。
+//  单击整格（不是长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 百分比）
+//  + 一条通栏双色条。深色底板上的文字是纯白（带一层浅阴影），浅色底板自动转近黑。
 //
 
 #import "BCCPanel.h"
 #import <objc/message.h>
 
 static NSString * const BCCStateFile = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
-static const CGFloat BCCExpandedHeight = 190.0;
+static const CGFloat BCCExpandedHeight = 200.0;
 
 #pragma mark - 颜色
 
-// 浅色模式下系统的 secondaryLabel 压在毛玻璃底板上会发灰、看不清，
-// 这里统一改成自己算的实色：浅色底用深灰，深色底用浅灰。
+// 展开卡片里的文字：深色底板用纯白（系统 labelColor 会发灰，百分比几乎看不见）；
+// 浅色底板如果也上白字就彻底糊了，那里换成近黑，保证两种模式下都是「一眼看清」。
+static UIColor *BCCPrimaryText(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
+            return [UIColor colorWithWhite:0.05 alpha:1.0];
+        }
+        return [UIColor colorWithWhite:1.0 alpha:1.0];
+    }];
+}
 static UIColor *BCCSecondaryText(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithWhite:0.28 alpha:1.0];
+            return [UIColor colorWithWhite:0.22 alpha:1.0];
         }
-        return [UIColor colorWithWhite:0.82 alpha:1.0];
+        return [UIColor colorWithWhite:1.0 alpha:0.94];
     }];
 }
 static UIColor *BCCTertiaryText(void) {
+    // 脚注和「已结束」这类次要信息，留一点层次但仍然是高对比。
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithWhite:0.40 alpha:1.0];
+            return [UIColor colorWithWhite:0.36 alpha:1.0];
         }
-        return [UIColor colorWithWhite:0.64 alpha:1.0];
+        return [UIColor colorWithWhite:1.0 alpha:0.74];
     }];
 }
 static UIColor *BCCTrackColor(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithWhite:0.55 alpha:0.26];
+            return [UIColor colorWithWhite:0.0 alpha:0.16];
         }
-        return [UIColor colorWithWhite:1.00 alpha:0.18];
+        return [UIColor colorWithWhite:1.0 alpha:0.24];
     }];
 }
 static UIColor *BCCOrange(void) {
-    // 浅色底上 1.0/0.69 的橙太淡，压深一档；深色底保持原来的暖黄。
+    // 比之前那档再亮一点，压在深色毛玻璃上才跳得出来。
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithRed:0.87 green:0.56 blue:0.04 alpha:1.0];
+            return [UIColor colorWithRed:0.94 green:0.55 blue:0.02 alpha:1.0];
         }
-        return [UIColor colorWithRed:1.00 green:0.69 blue:0.24 alpha:1.0];
+        return [UIColor colorWithRed:1.00 green:0.66 blue:0.13 alpha:1.0];
     }];
 }
 static UIColor *BCCBlue(void) {
-    // 夜里那一半用偏靛的蓝，和亮屏的暖黄拉开，深色/浅色底上都站得住。
+    // 夜里那一半用偏亮的蓝，和亮屏的暖黄拉开。
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         if (traits.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            return [UIColor colorWithRed:0.17 green:0.31 blue:0.86 alpha:1.0];
+            return [UIColor colorWithRed:0.10 green:0.35 blue:0.92 alpha:1.0];
         }
-        return [UIColor colorWithRed:0.36 green:0.51 blue:0.98 alpha:1.0];
+        return [UIColor colorWithRed:0.32 green:0.53 blue:1.00 alpha:1.0];
     }];
+}
+// 深色底板上的白字补一层很浅的投影，压在毛玻璃上更有轮廓。
+static void BCCAddTextShadow(UILabel *label) {
+    label.layer.shadowColor = [UIColor blackColor].CGColor;
+    label.layer.shadowOpacity = 0.45;
+    label.layer.shadowRadius = 2.0;
+    label.layer.shadowOffset = CGSizeMake(0, 1);
+    label.layer.masksToBounds = NO;
 }
 
 #pragma mark - 数据
@@ -167,6 +185,8 @@ static NSString *BCCPercentText(double part, double total) {
 @property (nonatomic) BOOL expanded;
 // 进/出窗口时回调，控制器据此开关秒表（CC 容器不一定会走 viewWillAppear）。
 @property (nonatomic, copy) void (^windowChanged)(BOOL inWindow);
+// 单击整格时回调控制器，由它去请求 CC 展开/收起。
+@property (nonatomic, copy) void (^tapHandler)(void);
 - (void)refresh;
 @end
 
@@ -246,9 +266,12 @@ static NSString *BCCPercentText(double part, double total) {
     self = [super initWithFrame:frame];
     if (!self) return self;
     self.backgroundColor = [UIColor clearColor];
-    // 面板自己不吃触摸：单击要穿透到 CC 的 platter 上，才会立刻展开，
-    // 而不是等长按（面板铺满整格时 tap 会被它吞掉）。
-    self.userInteractionEnabled = NO;
+    // 整格自己接单击：不同系统版本把 tap 手势挂在 platter / 容器上的位置不一样，
+    // 靠「不吃触摸、让给底板」并不可靠。这里由自己调 requestExpandModule 展开。
+    UITapGestureRecognizer *tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
+    tap.cancelsTouchesInView = NO;
+    [self addGestureRecognizer:tap];
 
     // ---- 收起态（1×1）----
     _compactIcon = [[UIImageView alloc] initWithImage:[self moduleLogo]];
@@ -263,19 +286,21 @@ static NSString *BCCPercentText(double part, double total) {
     ]];
 
     // ---- 展开态 ----
-    _headerLabel = [self makeLabel:@"本轮续航" size:13 weight:UIFontWeightSemibold mono:NO];
-    _headerLabel.textColor = [UIColor labelColor];
+    _headerLabel = [self makeLabel:@"本轮续航" size:13.5 weight:UIFontWeightSemibold mono:NO];
+    _headerLabel.textColor = BCCPrimaryText();
     _headerLabel.textAlignment = NSTextAlignmentLeft;
+    BCCAddTextShadow(_headerLabel);
     [self addSubview:_headerLabel];
 
     _stateDot = [UIView new];
-    _stateDot.layer.cornerRadius = 3;
+    _stateDot.layer.cornerRadius = 3.5;
     _stateDot.backgroundColor = [UIColor systemGreenColor];
     [self addSubview:_stateDot];
 
-    _stateLabel = [self makeLabel:@"进行中" size:11 weight:UIFontWeightMedium mono:NO];
+    _stateLabel = [self makeLabel:@"进行中" size:11.5 weight:UIFontWeightMedium mono:NO];
     _stateLabel.textColor = BCCSecondaryText();
     _stateLabel.textAlignment = NSTextAlignmentRight;
+    BCCAddTextShadow(_stateLabel);
     [self addSubview:_stateLabel];
 
     _statBoxes = [NSMutableArray array];
@@ -284,15 +309,18 @@ static NSString *BCCPercentText(double part, double total) {
     _statPercents = [NSMutableArray array];
     // 三列的标题不再写字，直接用太阳 / 月牙 / 时钟三个符号。
     NSArray *symbols = @[@"sun.max.fill", @"moon.fill", @"clock.fill"];
-    NSArray *tints = @[BCCOrange(), BCCBlue(), BCCTertiaryText()];
+    NSArray *tints = @[BCCOrange(), BCCBlue(), BCCSecondaryText()];
     for (NSUInteger index = 0; index < symbols.count; index++) {
         UIView *box = [UIView new];
-        UIImageView *icon = [self makeSymbol:symbols[index] tint:tints[index] size:13];
-        UILabel *val = [self makeLabel:@"0:00:00" size:20 weight:UIFontWeightSemibold mono:YES];
-        val.textColor = [UIColor labelColor];
+        // 图标比上一版大一圈：13pt 在 1×1 展开的卡上几乎看不见。
+        UIImageView *icon = [self makeSymbol:symbols[index] tint:tints[index] size:21];
+        UILabel *val = [self makeLabel:@"0:00:00" size:22 weight:UIFontWeightSemibold mono:YES];
+        val.textColor = BCCPrimaryText();
+        BCCAddTextShadow(val);
         // 第三列会写「电量 68%」，带中文，不能用等宽西文字体。
-        UILabel *pct = [self makeLabel:@"—" size:10.5 weight:UIFontWeightMedium mono:(index < 2)];
-        pct.textColor = BCCTertiaryText();
+        UILabel *pct = [self makeLabel:@"—" size:12 weight:UIFontWeightMedium mono:(index < 2)];
+        pct.textColor = BCCSecondaryText();
+        BCCAddTextShadow(pct);
         [box addSubview:icon];
         [box addSubview:val];
         [box addSubview:pct];
@@ -310,17 +338,30 @@ static NSString *BCCPercentText(double part, double total) {
     _barOn.backgroundColor = BCCOrange();
     _barOff = [UIView new];
     _barOff.backgroundColor = BCCBlue();
+    // 两段色条各自带一层很淡的投影，深色毛玻璃上不会和背景糊在一起。
+    for (UIView *segment in @[_barOn, _barOff]) {
+        segment.layer.shadowColor = [UIColor blackColor].CGColor;
+        segment.layer.shadowOpacity = 0.28;
+        segment.layer.shadowRadius = 2.5;
+        segment.layer.shadowOffset = CGSizeMake(0, 1);
+    }
     [_barTrack addSubview:_barOn];
     [_barTrack addSubview:_barOff];
     [self addSubview:_barTrack];
 
-    _footerLabel = [self makeLabel:@"" size:10 weight:UIFontWeightRegular mono:NO];
+    _footerLabel = [self makeLabel:@"" size:10.5 weight:UIFontWeightRegular mono:NO];
     _footerLabel.textColor = BCCTertiaryText();
     _footerLabel.textAlignment = NSTextAlignmentLeft;
+    BCCAddTextShadow(_footerLabel);
     [self addSubview:_footerLabel];
 
     [self setExpanded:NO];
     return self;
+}
+
+- (void)handleTap:(UITapGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    if (self.tapHandler) self.tapHandler();
 }
 
 - (void)setExpanded:(BOOL)expanded {
@@ -408,8 +449,6 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat radius = size.height / 2.0;
     _barOn.layer.cornerRadius = radius;
     _barOff.layer.cornerRadius = radius;
-    _barOn.layer.masksToBounds = YES;
-    _barOff.layer.masksToBounds = YES;
 
     const CGFloat gap = 3.0;
 
@@ -459,15 +498,15 @@ static NSString *BCCPercentText(double part, double total) {
     // 展开后可能被压窄（1×1 模块在某些界面下给的是单格宽），
     // 用宽度反推可用字号，别让三列互相挤。
     BOOL narrow = width < 300.0;
-    CGFloat headerY = 15.0;
+    CGFloat headerY = 14.0;
     _headerLabel.frame = CGRectMake(pad, headerY, width - pad * 2 - 76, 18);
     _stateLabel.frame = CGRectMake(width - pad - 66, headerY + 1, 66, 16);
-    _stateDot.frame = CGRectMake(CGRectGetMinX(_stateLabel.frame) - 12, headerY + 6, 6, 6);
+    _stateDot.frame = CGRectMake(CGRectGetMinX(_stateLabel.frame) - 12, headerY + 6, 7, 7);
 
     CGFloat gap = narrow ? 4.0 : 8.0;
     CGFloat columnWidth = (width - pad * 2 - gap * 2) / 3.0;
-    CGFloat columnY = narrow ? 40.0 : 46.0;
-    CGFloat columnHeight = narrow ? 66.0 : 76.0;
+    CGFloat columnY = narrow ? 40.0 : 42.0;
+    CGFloat columnHeight = narrow ? 78.0 : 88.0;
     for (NSUInteger index = 0; index < _statBoxes.count; index++) {
         UIView *box = _statBoxes[index];
         box.frame = CGRectMake(pad + index * (columnWidth + gap), columnY, columnWidth, columnHeight);
@@ -476,23 +515,26 @@ static NSString *BCCPercentText(double part, double total) {
         UILabel *value = _statValues[index];
         UILabel *percent = _statPercents[index];
 
-        CGFloat iconSide = narrow ? 11.0 : 13.0;
+        // 图标放大到 24pt（窄屏 19pt），三列一眼能分出太阳 / 月牙 / 时钟。
+        CGFloat iconSide = narrow ? 19.0 : 24.0;
         icon.frame = CGRectMake((columnWidth - iconSide) / 2.0, 0, iconSide, iconSide);
-        CGFloat valueY = narrow ? 20.0 : 22.0;
-        CGFloat valueH = narrow ? 26.0 : 32.0;
+        CGFloat valueY = narrow ? 25.0 : 30.0;
+        CGFloat valueH = narrow ? 28.0 : 31.0;
         value.frame = CGRectMake(0, valueY, columnWidth, valueH);
-        value.font = [UIFont monospacedDigitSystemFontOfSize:(narrow ? 16.0 : 20.0)
+        value.font = [UIFont monospacedDigitSystemFontOfSize:(narrow ? 17.0 : 22.0)
                                                       weight:UIFontWeightSemibold];
-        percent.frame = CGRectMake(0, valueY + valueH + 2, columnWidth, 13);
+        percent.frame = CGRectMake(0, valueY + valueH + 1, columnWidth, 15);
+        percent.font = [UIFont systemFontOfSize:(narrow ? 11.0 : 12.0)
+                                         weight:UIFontWeightMedium];
     }
 
     // 条和脚注贴着底部排，展开高度变了也不会飘。
-    CGFloat barHeight = 8.0;
-    CGFloat footerHeight = 13.0;
-    CGFloat footerBottom = 15.0;
+    CGFloat barHeight = 12.0;
+    CGFloat footerHeight = 14.0;
+    CGFloat footerBottom = 14.0;
     CGFloat footerY = height - footerBottom - footerHeight;
     _footerLabel.frame = CGRectMake(pad, footerY, width - pad * 2, footerHeight);
-    _barTrack.frame = CGRectMake(pad, footerY - 11 - barHeight, width - pad * 2, barHeight);
+    _barTrack.frame = CGRectMake(pad, footerY - 12 - barHeight, width - pad * 2, barHeight);
 
     [self layoutExpandedBar];
 }
@@ -520,6 +562,10 @@ static NSString *BCCPercentText(double part, double total) {
             [weakSelf stopTimer];
         }
     };
+    // 单击整格 = 展开；已经是展开态就收起。长按仍然交给系统（编辑控制中心）。
+    self.panel.tapHandler = ^{
+        [weakSelf toggleExpansion];
+    };
     self.view = self.panel;
 }
 
@@ -540,6 +586,12 @@ static NSString *BCCPercentText(double part, double total) {
     return BCCExpandedHeight;
 }
 
+- (CGFloat)preferredExpandedContentWidth {
+    // 让展开卡左右各留 22pt，不贴边；窄屏最少 320。
+    CGFloat screenWidth = CGRectGetWidth([UIScreen mainScreen].bounds);
+    return MIN(MAX(320.0, screenWidth - 44.0), 430.0);
+}
+
 - (BOOL)providesOwnPlatter {
     // 用系统底板：圆角、毛玻璃、深浅色都跟着控制中心走，比自己画稳。
     return NO;
@@ -547,6 +599,54 @@ static NSString *BCCPercentText(double part, double total) {
 
 - (BOOL)shouldBeginTransitionToExpandedContentModule {
     return YES;
+}
+
+#pragma mark 单击展开
+
+// 两个入口都试：新版走 CCUIContentModuleContext 的 requestExpandModule，
+// 老版直接找容器上的 setExpanded:。都不响应就什么也不做，至少不会误触别的模块。
+- (void)toggleExpansion {
+    BOOL want = !self.expanded;
+
+    id context = self.moduleContext;
+    SEL request = want ? @selector(requestExpandModule) : @selector(requestCollapseModule);
+    if (context && [context respondsToSelector:request]) {
+        ((void (*)(id, SEL))objc_msgSend)(context, request);
+        if (want) {
+            // 有些系统上 requestExpandModule 只是转发给容器，容器未必真的动。
+            // 0.35 秒后还没进入展开态就直接找容器要，别让用户点第二下。
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (weakSelf && !weakSelf.expanded) [weakSelf expandViaContainer:YES];
+            });
+        }
+        return;
+    }
+    [self expandViaContainer:want];
+}
+
+- (void)expandViaContainer:(BOOL)want {
+    for (UIViewController *vc = self.parentViewController; vc; vc = vc.parentViewController) {
+        NSString *name = NSStringFromClass([vc class]);
+        if ([name rangeOfString:@"ModuleContainer"].location == NSNotFound) continue;
+
+        SEL animated = NSSelectorFromString(@"setExpanded:animated:");
+        if ([vc respondsToSelector:animated]) {
+            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, animated, want, YES);
+            return;
+        }
+        SEL plain = @selector(setExpanded:);
+        if ([vc respondsToSelector:plain]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(vc, plain, want);
+            return;
+        }
+        SEL privateAnimated = NSSelectorFromString(@"_setExpanded:animated:");
+        if ([vc respondsToSelector:privateAnimated]) {
+            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, privateAnimated, want, YES);
+            return;
+        }
+    }
 }
 
 - (void)willTransitionToExpandedContentMode:(BOOL)willTransition {
