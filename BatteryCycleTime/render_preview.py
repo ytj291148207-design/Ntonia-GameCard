@@ -2,9 +2,8 @@
 # -*- coding: utf-8 -*-
 """把控制中心模块的 1×1 收起态和展开态按 1:1 画成排版预览。
 
-不是真机截图，是按 BCCPanel.m 里的字号 / 间距 / 颜色复刻的排版稿，
-用来确认 1×1 里 26pt 图标 + 15pt 时长 + 4pt 条是否挤得下，
-以及展开态在浅色底上的对比度。
+不是真机截图，是按 BCCPanel.m 里的字号 / 间距 / 颜色复刻的排版稿。
+4.24.7 起展开卡是固定深色底，两种模式下同一块卡、同一套白字。
 """
 
 import math
@@ -20,30 +19,28 @@ FONT_MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# 卡片底色与文字色固定，不随主题变
+CARD = (18, 18, 20, 255)
+WHITE = (255, 255, 255, 255)
+WHITE_2 = (255, 255, 255, 230)
+WHITE_3 = (255, 255, 255, 172)
+ORANGE = (255, 168, 33, 255)
+BLUE = (82, 135, 255, 255)
+
 THEMES = {
     "dark": dict(
         bg=(22, 22, 24),
-        bg2=(38, 38, 42),
-        platter=(48, 48, 52, 205),
-        label=(255, 255, 255),
-        secondary=(255, 255, 255),
-        tertiary=(255, 255, 255),
-        track=(255, 255, 255, 61),
-        orange=(255, 168, 33),
-        blue=(82, 135, 255),
-        green=(52, 199, 89),
+        bg2=(44, 44, 48),
+        label=WHITE,
+        secondary=WHITE_2,
+        tertiary=WHITE_3,
     ),
     "light": dict(
-        bg=(214, 216, 222),
-        bg2=(236, 237, 241),
-        platter=(250, 250, 252, 235),
-        label=(13, 13, 14),
-        secondary=(56, 56, 56),
-        tertiary=(92, 92, 92),
-        track=(90, 90, 90, 70),
-        orange=(240, 140, 5),
-        blue=(26, 90, 235),
-        green=(36, 176, 76),
+        bg=(203, 207, 216),
+        bg2=(240, 241, 245),
+        label=(20, 20, 22),
+        secondary=(60, 60, 64),
+        tertiary=(104, 104, 110),
     ),
 }
 
@@ -91,9 +88,10 @@ def moon(img, cx, cy, r, color):
 
 
 def clock(d, cx, cy, r, color):
-    d.ellipse([px(cx - r), px(cy - r), px(cx + r), px(cy + r)], outline=color, width=int(px(r * 0.30)))
-    d.line([px(cx), px(cy), px(cx), px(cy - r * 0.62)], fill=color, width=int(px(r * 0.26)))
-    d.line([px(cx), px(cy), px(cx + r * 0.55), px(cy)], fill=color, width=int(px(r * 0.26)))
+    d.ellipse([px(cx - r), px(cy - r), px(cx + r), px(cy + r)],
+              outline=color, width=int(px(r * 0.28)))
+    d.line([px(cx), px(cy), px(cx), px(cy - r * 0.62)], fill=color, width=int(px(r * 0.24)))
+    d.line([px(cx), px(cy), px(cx + r * 0.55), px(cy)], fill=color, width=int(px(r * 0.24)))
 
 
 def paste_logo(img, cx, top, side=42.0):
@@ -104,89 +102,94 @@ def paste_logo(img, cx, top, side=42.0):
 
 def compact(img, d, ox, oy, t):
     side = 75.0
-    rounded(d, (ox, oy, ox + side, oy + side), 18, t["platter"])
+    rounded(d, (ox, oy, ox + side, oy + side), 18, (255, 255, 255, 60))
     paste_logo(img, ox + side / 2, oy + (side - 42) / 2, 42)
 
 
 def expanded(img, d, ox, oy, t):
-    w, h = 354.0, 200.0
-    rounded(d, (ox, oy, ox + w, oy + h), 26, t["platter"])
-    pad = 16.0
+    # 真机实测：CC 给的展开高度约 163pt，宽度约 349pt。
+    w, h = 349.0, 163.0
+    rounded(d, (ox, oy, ox + w, oy + h), 26, CARD)
 
-    # 标题行
-    text(d, (ox + pad, oy + 14), "本轮续航", font(FONT_CN_BOLD, 13.5), t["label"])
-    st = "进行中"
+    pad = 15.0
+    footer_h = 12.0
+    footer_y = h - 12.0 - footer_h
+    bar_h = 12.0
+    bar_y = footer_y - 10.0 - bar_h
+
+    title_y = 13.0
+    title_h = 17.0
+    text(d, (ox + pad, oy + title_y), "本轮续航", font(FONT_CN_BOLD, 13.5), WHITE)
+    st = "已结束"
     fs = font(FONT_CN_MED, 11.5)
     tw = d.textbbox((0, 0), st, font=fs)[2] / S
-    text(d, (ox + w - pad, oy + 15), st, fs, t["secondary"], anchor="ra")
-    dotx = ox + w - pad - tw - 9
-    d.ellipse([px(dotx - 3.5), px(oy + 20), px(dotx + 3.5), px(oy + 27)], fill=t["green"])
+    text(d, (ox + w - pad, oy + title_y + 1), st, fs, WHITE_2, anchor="ra")
+    dotx = ox + w - pad - tw - 11
+    dcy = oy + title_y + title_h / 2
+    d.ellipse([px(dotx - 3), px(dcy - 3), px(dotx + 3), px(dcy + 3)], fill=(160, 160, 165, 255))
 
-    # 三列：图标 24pt / 时长 22pt / 百分比 12pt
+    region_top = title_y + title_h + 6.0
+    region_bottom = bar_y - 6.0
+    region_h = region_bottom - region_top
+
     gap = 8.0
     colw = (w - pad * 2 - gap * 2) / 3
+    v_size, p_size = 20.0, 11.5
+    v_h, p_h = v_size + 7.0, p_size + 5.0
+    icon = min(26.0, region_h - v_h - p_h - 3.0)
+    stack_h = icon + 3.0 + v_h + p_h
+    stack_y = region_top + max((region_h - stack_h) / 2.0, 0)
+
     cols = [
-        ("sun", "1:34:42", "16%", t["orange"]),
-        ("moon", "8:23:48", "84%", t["blue"]),
-        ("clock", "9:58:30", "电量 73%", t["secondary"]),
+        ("sun", "2:32:41", "23%", ORANGE),
+        ("moon", "8:32:41", "77%", BLUE),
+        ("clock", "11:05:23", "电量 54%", WHITE_2),
     ]
     for i, (kind, value, pct, tint) in enumerate(cols):
         cx = ox + pad + i * (colw + gap)
         ccx = cx + colw / 2
-        icy = oy + 42 + 12
+        icy = oy + stack_y + icon / 2
         if kind == "sun":
-            sun(d, ccx, icy, 5.0, tint)
+            sun(d, ccx, icy, icon * 0.20, tint)
         elif kind == "moon":
-            moon(img, ccx, icy, 6.6, tint)
+            moon(img, ccx, icy, icon * 0.27, tint)
         else:
-            clock(d, ccx, icy, 7.4, tint)
+            clock(d, ccx, icy, icon * 0.30, tint)
 
-        center_text(d, ccx, oy + 72, value, font(FONT_MONO, 22), t["label"])
-        center_text(d, ccx, oy + 104, pct, font(FONT_CN_MED, 12), t["secondary"])
+        center_text(d, ccx, oy + stack_y + icon + 3, value, font(FONT_MONO, v_size), WHITE)
+        center_text(d, ccx, oy + stack_y + icon + 3 + v_h, pct, font(FONT_CN_MED, p_size), WHITE_2)
 
-    # 通栏双色条：两段胶囊，中间留 3pt 缝
-    barh = 12.0
-    by = oy + h - 14 - 14 - 12 - barh
     bx = ox + pad
     bw = w - pad * 2
-    onw = bw * 0.16
-    rounded(d, (bx, by, bx + onw - 1.5, by + barh), barh / 2, t["orange"])
-    rounded(d, (bx + onw + 1.5, by, bx + bw, by + barh), barh / 2, t["blue"])
+    by = oy + bar_y
+    onw = bw * 0.23
+    rounded(d, (bx, by, bx + onw - 1.5, by + bar_h), bar_h / 2, ORANGE)
+    rounded(d, (bx + onw + 1.5, by, bx + bw, by + bar_h), bar_h / 2, BLUE)
 
-    text(d, (ox + pad, oy + h - 14 - 14), "本轮开始于 12月7日 08:29",
-         font(FONT_CN, 10.5), t["tertiary"])
+    text(d, (ox + pad, oy + footer_y), "12月7日 08:29 – 19:34",
+         font(FONT_CN, 10.5), WHITE_3)
 
 
 def build(theme_name):
     t = THEMES[theme_name]
-    W, H = 560.0, 440.0
+    W, H = 540.0, 300.0
     img = Image.new("RGBA", (int(px(W)), int(px(H))), t["bg"])
     d = ImageDraw.Draw(img)
 
-    # 模拟控制中心那层模糊背景
     for i in range(int(px(H))):
         k = i / px(H)
-        c = tuple(int(t["bg"][j] * (0.55 + 0.45 * k) + t["bg2"][j] * (0.45 - 0.45 * k)) for j in range(3))
+        c = tuple(int(t["bg"][j] * (0.62 + 0.38 * k) + t["bg2"][j] * (0.38 - 0.38 * k)) for j in range(3))
         d.line([0, i, int(px(W)), i], fill=c + (255,))
 
     d.ellipse([px(-70), px(-90), px(200), px(180)], fill=t["bg2"] + (90,))
-    d.ellipse([px(330), px(300), px(700), px(680)], fill=t["bg2"] + (70,))
+    d.ellipse([px(330), px(220), px(700), px(600)], fill=t["bg2"] + (70,))
 
     label_font = font(FONT_CN_MED, 10)
-    text(d, (36, 24), "1×1 收起", label_font, t["tertiary"])
-    text(d, (145, 24), "单击展开", label_font, t["tertiary"])
+    text(d, (28, 22), "1×1 收起", label_font, t["tertiary"])
+    text(d, (128, 22), "单击展开（深浅色模式同一块深色卡）", label_font, t["tertiary"])
 
-    compact(img, d, 36, 44, t)
-    expanded(img, d, 145, 44, t)
-
-    # 第二组：浅色/深色底板上的透明 logo，确认不带黑底也看得清
-    text(d, (36, 290), "浅底", label_font, t["tertiary"])
-    rounded(d, (36, 308, 36 + 75, 308 + 75), 18, (255, 255, 255, 235))
-    paste_logo(img, 36 + 37.5, 308 + 16.5, 42)
-
-    text(d, (145, 290), "深底", label_font, t["tertiary"])
-    rounded(d, (145, 308, 145 + 75, 308 + 75), 18, (28, 28, 30, 235))
-    paste_logo(img, 145 + 37.5, 308 + 16.5, 42)
+    compact(img, d, 28, 44, t)
+    expanded(img, d, 128, 44, t)
 
     img.convert("RGB").save(os.path.join(HERE, f"cc_preview_{theme_name}.png"), quality=95)
     print("cc_preview_%s.png" % theme_name)
