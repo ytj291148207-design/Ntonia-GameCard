@@ -80,11 +80,7 @@ static void BCCOpenBatterySettings(void) {
     // openURL 是异步的，只发第一条最可能直达的；真机上若没落到完整页再调顺序。
     NSURL *url = [NSURL URLWithString:candidates.firstObject];
     if (!url) return;
-    if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
-        [app openURL:url options:@{} completionHandler:nil];
-    } else {
-        [app openURL:url];
-    }
+    [app openURL:url options:@{} completionHandler:nil];
 }
 
 #pragma mark - 颜色
