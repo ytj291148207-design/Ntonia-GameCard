@@ -228,15 +228,16 @@ static NSString *BCCPercentText(double part, double total) {
     return view;
 }
 
-// 模块图标用的是 bundle 里的 icon.png（和「添加控件」列表里显示的是同一张）。
+// 模块图标用的是 bundle 里的 Icon.png（和「添加控件」列表里显示的是同一张）。
+// 文件名按大小写精确匹配：iOS 的 APFS 区分大小写，写 "icon" 找不到 "Icon.png"。
 - (UIImage *)moduleIcon {
     static UIImage *icon = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSBundle *bundle = [NSBundle bundleForClass:[BCCPanelView class]];
-        icon = [UIImage imageNamed:@"icon" inBundle:bundle compatibleWithTraitCollection:nil];
+        icon = [UIImage imageNamed:@"Icon" inBundle:bundle compatibleWithTraitCollection:nil];
         if (!icon) {
-            NSString *path = [bundle pathForResource:@"icon" ofType:@"png"];
+            NSString *path = [bundle pathForResource:@"Icon" ofType:@"png"];
             if (path) icon = [UIImage imageWithContentsOfFile:path];
         }
     });

@@ -56,16 +56,15 @@ def build():
 
 def main():
     big = build()
-    # 大小写各存一份：iOS 的 APFS 区分大小写，而 CCSupport / 系统取图标时
-    # 有的走 CFBundleIconFile（Icon），有的直接拼 "icon.png"，两套都放才稳。
+    # 只出大写 Icon：CCSupport 取模块图标时按 "Icon" 这个名字找，而 macOS 的
+    # 文件系统不区分大小写，大小写两份在 CI 上会互相覆盖，最后只剩一份。
     for scale in (1, 2, 3):
         size = 64 * scale
         out = big.resize((size, size), Image.LANCZOS)
         suffix = "" if scale == 1 else f"@{scale}x"
-        for stem in ("icon", "Icon"):
-            name = f"{stem}{suffix}.png"
-            out.save(f"/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCResources/{name}")
-            print(name, size)
+        name = f"Icon{suffix}.png"
+        out.save(f"/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCResources/{name}")
+        print(name, size)
     big.resize((512, 512), Image.LANCZOS).save(
         "/root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d88-9cb84bc69000/bct423/BatteryCycleTime/CCIconPreview.png")
     print("CCIconPreview.png 512")
