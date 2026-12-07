@@ -25,7 +25,9 @@ BatteryCycleTimeSettings_RESOURCE_DIRS = SettingsResources
 
 # 控制中心模块：装进 /Library/ControlCenter/Bundles，由 ControlCenter 按
 # Info.plist 的 NSPrincipalClass 加载。rootless 下会自动落到 /var/jb 下。
-BatteryCycleTimeCC_FILES = BCCModule.m BCCPanel.m
+# BCCModuleSettingsController 是 CC 模块的设置页（CCSPreferencesRootListController），
+# 也编进这个 bundle，与 BCCPanel.m 共用 -undefined dynamic_lookup 解析 Preferences。
+BatteryCycleTimeCC_FILES = BCCModule.m BCCPanel.m BCCModuleSettingsController.m
 BatteryCycleTimeCC_INSTALL_PATH = /Library/ControlCenter/Bundles
 BatteryCycleTimeCC_FRAMEWORKS = Foundation UIKit QuartzCore
 BatteryCycleTimeCC_CFLAGS = -fobjc-arc -fno-autolink

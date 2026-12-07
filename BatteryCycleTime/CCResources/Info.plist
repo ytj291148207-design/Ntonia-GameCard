@@ -19,17 +19,19 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.4.3</string>
+	<string>4.5</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>4.4.3</string>
+	<string>4.5</string>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>
 	<string>BCCModule</string>
+	<key>CCSPreferencesRootListController</key>
+	<string>BCCModuleSettingsController</string>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

@@ -7,14 +7,14 @@
 //       gState，5 秒采样一次，永远是最新的）；
 //    2. state.plist（tweak 被 Choicy 之类挡掉时的兜底，最多落后 30 秒）。
 //
-//  收起态是 1×1 的一格：只有一个 logo。
-//  单击整格（不是长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 名称）
+//  收起态是 1×1 的一格：一枚太阳（经典亮度太阳，8 条三角射线）+ 月牙，太阳单独
+//  顺时针缓慢旋转（速度在「设置 → 控制中心 → 电池周期」里可调）。单击整格（不是
+//  长按）就让 CC 把 platter 撑开，展开后是三列（图标 / 时长 / 名称）
 //  + 一条「☀ 23% ▰▰▰▰ 77% ☾」通栏渐变条。
 //
-//  长按必须完整留给系统（进入编辑 / 拖动排序）。4.4 之前 tap 手势不看按压时长，
-//  手指按住一秒再抬起，只要没移动照样会被认成单击；这时 CC 已经在编辑态里，
-//  再补一条展开/收起命令就会把模块容器卡在动画中间，表现为整个控制中心点不动。
-//  现在 0.6 秒以上的按压不当作单击，被系统长按接管过的那一次抬手也作废。
+//  长按必须完整留给系统（进入编辑 / 拖动排序）。4.5 起磁贴改用整格 UIButton：
+//  系统长按接管时自动取消按钮触摸（TouchCancel），TouchUpInside 只在正常点击时
+//  触发，单击 / 长按由系统原生触摸跟踪天然分开，比 4.4 的手势 + 手工计时更跟手。
 //  展开改由容器的 setExpanded:animated: 同步触发，抬手就进转场动画，不再等
 //  requestExpandModule 的异步派发；内容用 alpha 淡入淡出跟着 platter 形变走。
 //
@@ -31,6 +31,38 @@
 
 static NSString * const BCCStateFile = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static const CGFloat BCCExpandedHeight = 174.0;
+
+// 太阳旋转偏好：与 BCCModuleSettingsController 共用同一个偏好域。
+static NSString * const BCCSpinDefaultsDomain = @"com.netskao.batterycycletime.cc";
+static NSString * const BCCSpinEnabledKey = @"CCSunSpinEnabled";
+static NSString * const BCCSpinSecondsKey = @"CCSunSpinSeconds";
+static const NSInteger BCCSpinDefaultSeconds = 12;
+static const NSInteger BCCSpinMinSeconds = 3;
+static const NSInteger BCCSpinMaxSeconds = 60;
+
+// 读取旋转速度：0 表示关闭，正数表示「秒/圈」。默认 12，钳到 3–60。
+static NSInteger BCCSpinSecondsValue(void) {
+    CFStringRef domain = (__bridge CFStringRef)BCCSpinDefaultsDomain;
+    CFPropertyListRef enabledRef = CFPreferencesCopyAppValue((__bridge CFStringRef)BCCSpinEnabledKey, domain);
+    if (enabledRef) {
+        BOOL enabled = (CFGetTypeID(enabledRef) == CFBooleanGetTypeID()) ? CFBooleanGetValue(enabledRef) : YES;
+        CFRelease(enabledRef);
+        if (!enabled) return 0;
+    }
+    NSInteger seconds = BCCSpinDefaultSeconds;
+    CFPropertyListRef secondsRef = CFPreferencesCopyAppValue((__bridge CFStringRef)BCCSpinSecondsKey, domain);
+    if (secondsRef) {
+        if (CFGetTypeID(secondsRef) == CFNumberGetTypeID()) {
+            double value = 0;
+            CFNumberGetValue(secondsRef, kCFNumberDoubleType, &value);
+            seconds = (NSInteger)llround(value);
+        }
+        CFRelease(secondsRef);
+    }
+    if (seconds < BCCSpinMinSeconds) seconds = BCCSpinMinSeconds;
+    if (seconds > BCCSpinMaxSeconds) seconds = BCCSpinMaxSeconds;
+    return seconds;
+}
 
 #pragma mark - 颜色
 
@@ -188,8 +220,15 @@ static NSString *BCCPercentText(double part, double total) {
     // 展开态的所有内容都放在这一层里：布局按整卡尺寸算，最后整体缩到 90%。
     UIView *_contentView;
 
-    // 收起态（1×1）：只有一枚 logo，没有时间、没有进度条。
-    UIImageView *_compactIcon;
+    // 收起态（1×1）：一个 38pt 容器里装太阳 + 月牙两个独立图层。
+    // 太阳要单独顺时针旋转，所以不能再是一张合体 logo。
+    UIView *_compactContainer;
+    UIImageView *_sunView;
+    UIImageView *_moonView;
+
+    // 整格 UIButton：用系统原生触摸跟踪区分单击/长按（长按被系统接管时走
+    // TouchCancel，而不是 TouchUpInside），比手势 + 手工计时更跟手可靠。
+    UIButton *_tileButton;
 
     // 展开态：标题行 + 三列（图标 / 时长 / 名称）+ 渐变比例条 + 脚注。
     UILabel *_headerLabel;
@@ -218,12 +257,9 @@ static NSString *BCCPercentText(double part, double total) {
     // 上一次给 SF Symbol 出图的尺寸；变了才重建，避免每帧新建 image。
     CGFloat _iconPointSize;
 
-    // 本次触摸按下的时刻 / 上一次被系统接管（长按、拖动）的时刻。
-    // UITapGestureRecognizer 没有「最长按压时间」，长按抬手仍会走 tap 回调，
-    // 所以要自己按时间区分单击和长按。取消时间必须带时效，
-    // 不能像上一版那样留一个常驻 bool——那会把下一次正常点击一起吞掉。
+    // 本次触摸按下的时刻：TouchUpInside 已经排除长按，这里只再按一次时长过滤，
+    // 防止「按住稍久但系统长按还没接管」的那一下也被当成单击。
     CFTimeInterval _touchDownTime;
-    CFTimeInterval _touchCancelTime;
 }
 
 - (UILabel *)makeLabel:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight mono:(BOOL)mono {
@@ -266,37 +302,51 @@ static NSString *BCCPercentText(double part, double total) {
 
 #pragma mark 磁贴图标
 
-// 42pt -> 38pt，并把资源裁到紧贴内容，图标天生居中。
-// 4.4.3 起 Logo.png 本身就是白色 ☀️（12 条短粗光芒）+ 白色月牙，
-// 不再运行时重着色；彩色只留给展开卡里的渐变比例条。
-- (UIImage *)moduleLogo {
-    static UIImage *logo = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSBundle *bundle = [NSBundle bundleForClass:[BCCPanelView class]];
-        logo = [UIImage imageNamed:@"Logo" inBundle:bundle compatibleWithTraitCollection:nil];
-        if (!logo) {
-            NSString *path = [bundle pathForResource:@"Logo" ofType:@"png"];
-            if (path) logo = [UIImage imageWithContentsOfFile:path];
-        }
-        if (!logo) logo = [self moduleIcon];
-    });
-    return logo;
+// 4.5 起磁贴拆成两个独立图层：太阳（经典亮度太阳，8 条三角射线）+ 月牙。
+// 太阳要单独旋转，所以各自裁成正方形、图形中心即正方形中心，
+// rotate 绕 layer 中心（anchorPoint 0.5,0.5）转就是绕太阳中心转。
+- (UIImage *)bundleImage:(NSString *)baseName {
+    NSBundle *bundle = [NSBundle bundleForClass:[BCCPanelView class]];
+    UIImage *image = [UIImage imageNamed:baseName inBundle:bundle compatibleWithTraitCollection:nil];
+    if (!image) {
+        NSString *path = [bundle pathForResource:baseName ofType:@"png"];
+        if (path) image = [UIImage imageWithContentsOfFile:path];
+    }
+    return image;
+}
+
+- (UIImage *)tileSunImage {
+    return [self bundleImage:@"TileSun"] ?: [self moduleIcon];
+}
+
+- (UIImage *)tileMoonImage {
+    return [self bundleImage:@"TileMoon"] ?: [self moduleIcon];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return self;
     self.backgroundColor = [UIColor clearColor];
-    // 整格自己接单击：不同系统版本把 tap 手势挂在 platter / 容器上的位置不一样，
-    // 靠「不吃触摸、让给底板」并不可靠。这里由自己命令模块容器展开。
-    // cancelsTouchesInView 必须是 NO：否则 CC 自己的长按手势收不到完整触摸，
-    // 编辑模式会更难进；单击的时长判断在 handleTap: 里做。
-    UITapGestureRecognizer *tap =
-        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
-    tap.cancelsTouchesInView = NO;
-    tap.delaysTouchesEnded = NO;
-    [self addGestureRecognizer:tap];
+
+    // 整格 UIButton 承接单击。UIButtonTypeCustom 不消费长按：系统长按接管时会
+    // 取消它的触摸（走 TouchCancel），TouchUpInside 只在「正常点击」时触发，
+    // 单击 / 长按由系统原生触摸跟踪天然分开，比手势 + 手工计时更跟手。
+    _tileButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _tileButton.backgroundColor = [UIColor clearColor];
+    _tileButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_tileButton addTarget:self action:@selector(tileTouchDown)
+          forControlEvents:UIControlEventTouchDown];
+    [_tileButton addTarget:self action:@selector(tileTouchCancel)
+          forControlEvents:UIControlEventTouchCancel | UIControlEventTouchUpOutside];
+    [_tileButton addTarget:self action:@selector(tileTapped)
+          forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_tileButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [_tileButton.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_tileButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_tileButton.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [_tileButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    ]];
 
     // ---- 暗化层已去掉 ----
     // 4.24.8：展开卡不再铺 52% 黑底。系统 platter 自己会按身后的壁纸做毛玻璃，
@@ -313,18 +363,31 @@ static NSString *BCCPercentText(double part, double total) {
     [self addSubview:_contentView];
 
     // ---- 收起态（1×1）----
-    _compactIcon = [[UIImageView alloc] initWithImage:[self moduleLogo]];
-    _compactIcon.contentMode = UIViewContentModeScaleAspectFit;
-    _compactIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:_compactIcon];
-    // 4.4.3：按「缩小一点点」从 42pt 收到 38pt。新 Logo 资源已裁到紧贴内容，
-    // 38pt 就是实体的实际大小，centerX / centerY 约束保证在格子里正中。
+    // 38pt 容器居中，里面按原 Logo 构图放太阳（左上）+ 月牙（右下）。
+    _compactContainer = [UIView new];
+    _compactContainer.backgroundColor = [UIColor clearColor];
+    _compactContainer.userInteractionEnabled = NO;
+    _compactContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_compactContainer];
     [NSLayoutConstraint activateConstraints:@[
-        [_compactIcon.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
-        [_compactIcon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-        [_compactIcon.widthAnchor constraintEqualToConstant:38],
-        [_compactIcon.heightAnchor constraintEqualToConstant:38],
+        [_compactContainer.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [_compactContainer.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_compactContainer.widthAnchor constraintEqualToConstant:38],
+        [_compactContainer.heightAnchor constraintEqualToConstant:38],
     ]];
+
+    _sunView = [[UIImageView alloc] initWithImage:[self tileSunImage]];
+    _sunView.contentMode = UIViewContentModeScaleAspectFit;
+    [_compactContainer addSubview:_sunView];
+
+    _moonView = [[UIImageView alloc] initWithImage:[self tileMoonImage]];
+    _moonView.contentMode = UIViewContentModeScaleAspectFit;
+    [_compactContainer addSubview:_moonView];
+
+    // 太阳 / 月牙的显示位置与尺寸（38pt 空间内，按原 Logo 比例缩放）。
+    // 太阳：中心 (13.11, 13.11)，边长 20.14；月牙：中心 (26.6, 26.98)，边长 13.3。
+    _sunView.frame = CGRectMake(13.11 - 20.14 / 2.0, 13.11 - 20.14 / 2.0, 20.14, 20.14);
+    _moonView.frame = CGRectMake(26.6 - 13.3 / 2.0, 26.98 - 13.3 / 2.0, 13.3, 13.3);
 
     // ---- 展开态 ----
     _headerLabel = [self makeLabel:@"本轮续航" size:13.5 weight:UIFontWeightSemibold mono:NO];
@@ -433,39 +496,21 @@ static NSString *BCCPercentText(double part, double total) {
     BCCApplyRingColors(_barOnGrad, _barOffGrad, self.traitCollection);
 }
 
-// 记录触摸起点：UITapGestureRecognizer 只判断「有没有移动」，不判断按了多久。
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [super touchesBegan:touches withEvent:event];
+- (void)tileTouchDown {
     _touchDownTime = CACurrentMediaTime();
-    _touchCancelTime = 0;
 }
 
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [super touchesEnded:touches withEvent:event];
-}
-
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [super touchesCancelled:touches withEvent:event];
-    // 只记「刚刚被系统接管」，带 0.25 秒时效；触点在编辑态里被取消是常态，
-    // 留常驻标记会让下一次单击无故失效。
-    _touchCancelTime = CACurrentMediaTime();
+- (void)tileTouchCancel {
     _touchDownTime = 0;
 }
 
-- (void)handleTap:(UITapGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-
-    CFTimeInterval cancelAt = _touchCancelTime;
+- (void)tileTapped {
     CFTimeInterval downAt = _touchDownTime;
-    _touchCancelTime = 0;
     _touchDownTime = 0;
 
-    // 刚被系统长按 / 拖动接管过：这次抬手不作数。
-    if (cancelAt > 0 && CACurrentMediaTime() - cancelAt < 0.25) return;
-
-    // 没收到 touchesBegan 时 downAt 为 0（触摸被上层手势拦了），
-    // 这种情况下不做时长判断——宁可放行，也不要无故吞掉点击。
-    if (downAt > 0 && CACurrentMediaTime() - downAt > 0.6) return;
+    // TouchUpInside 已经把长按排除（长按会走 TouchCancel），这里再按一次时长
+    // 过滤：按住稍久但系统长按还没接管就抬手，也不当作单击。
+    if (downAt > 0 && CACurrentMediaTime() - downAt > 0.45) return;
 
     if (self.tapHandler) self.tapHandler();
 }
@@ -479,7 +524,7 @@ static NSString *BCCPercentText(double part, double total) {
 // 这就是「过渡不自然」的来源。现在两类内容互相淡入淡出，跟着形变走。
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
     _expanded = expanded;
-    _compactIcon.hidden = NO;
+    _compactContainer.hidden = NO;
     _contentView.hidden = NO;
 
     CGFloat iconAlpha = expanded ? 0.0 : 1.0;
@@ -492,18 +537,44 @@ static NSString *BCCPercentText(double part, double total) {
                                      UIViewAnimationOptionBeginFromCurrentState |
                                      UIViewAnimationOptionAllowUserInteraction)
                          animations:^{
-            self->_compactIcon.alpha = iconAlpha;
+            self->_compactContainer.alpha = iconAlpha;
             self->_contentView.alpha = contentAlpha;
         } completion:nil];
     } else {
-        _compactIcon.alpha = iconAlpha;
+        _compactContainer.alpha = iconAlpha;
         _contentView.alpha = contentAlpha;
     }
+    [self updateSunSpin];
     [self setNeedsLayout];
+}
+
+// 太阳旋转只在「在窗口内且收起态」时跑：展开或离开窗口都要停掉，避免后台空转。
+- (void)updateSunSpin {
+    [self setSunSpinning:(self.window != nil) && !_expanded];
+}
+
+- (void)setSunSpinning:(BOOL)spinning {
+    // 先移除旧的，再按当前偏好重新挂；速度改完重进控制中心即用新值。
+    [_sunView.layer removeAnimationForKey:@"sunSpin"];
+    if (!spinning) return;
+
+    NSInteger seconds = BCCSpinSecondsValue();
+    if (seconds <= 0) return;
+
+    CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    spin.fromValue = @0.0;
+    spin.toValue = @(M_PI * 2.0);
+    spin.duration = (CFTimeInterval)seconds;
+    spin.repeatCount = HUGE_VALF;
+    spin.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    spin.removedOnCompletion = NO;
+    spin.fillMode = kCAFillModeForwards;
+    [_sunView.layer addAnimation:spin forKey:@"sunSpin"];
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    [self updateSunSpin];
     if (self.windowChanged) self.windowChanged(self.window != nil);
 }
 
@@ -571,6 +642,7 @@ static NSString *BCCPercentText(double part, double total) {
         ? [NSString stringWithFormat:@"本轮续航，亮屏 %@，息屏 %@，合计 %@",
            BCCTimeLong(on), BCCTimeLong(off), BCCTimeLong(total)]
         : @"本轮续航还没有记录";
+    _tileButton.accessibilityLabel = self.accessibilityLabel;
 
     [self setNeedsLayout];
 }
