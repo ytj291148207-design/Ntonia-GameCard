@@ -6,5 +6,5 @@ Description: 此插件主要的作用是停止充电后记录亮屏与息屏的�
 Maintainer: Huayuarc
 Author: Ntonia
 Section: Tweaks
-Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
+Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), ccsupport
 Icon: https://cdn.jsdelivr.net/gh/ytj291148207-design/Ntonia-GameCard@e4a9c27fbfbbacf6dfa24833b64a1b9e043741c7/BatteryCycleTime/icon/icon-sileo.png
