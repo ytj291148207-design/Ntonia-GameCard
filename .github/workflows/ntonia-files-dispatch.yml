@@ -1,0 +1,54 @@
+name: Ntonia Files IPA Dispatch
+on:
+  repository_dispatch:
+    types: [ntonia-files-build]
+permissions:
+  contents: read
+concurrency:
+  group: ntonia-files-ipa-build
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Native IPA build and simulator tests
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ntonia-files-ipa
+          persist-credentials: false
+      - name: Prepare Xcode project
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build arm64 iOS app
+        run: |
+          set -o pipefail
+          mkdir -p build-logs
+          xcodebuild -project NtoniaFiles.xcodeproj -scheme NtoniaFiles -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build 2>&1 | tee build-logs/device-build.log
+      - name: Package unsigned IPA
+        run: bash Scripts/package.sh
+      - name: Run storage and UI tests
+        run: bash Scripts/test.sh
+      - name: Upload IPA
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: NtoniaFiles-1.0.0-unsigned-IPA
+          path: |
+            dist/*.ipa
+            dist/*.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: NtoniaFiles-tests-and-build-logs
+          path: |
+            build-logs
+            test-results
+          if-no-files-found: warn
+          retention-days: 14
