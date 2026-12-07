@@ -165,8 +165,14 @@
     _accentBar.backgroundColor = accent;
     _accentBar.hidden = !(connected || selected);
 
-    // 系统毛玻璃上盖一层低透明黑玻璃：随壁纸透色但不脏，层次靠描边和透明度。
-    _baseColor = BCVGlassRowColor();
+    // 行卡背景：已连接用绿、选中用蓝的淡色调，普通行中性玻璃，一眼区分状态。
+    if (connected) {
+        _baseColor = [BCVSuccessColor() colorWithAlphaComponent:0.13];
+    } else if (selected) {
+        _baseColor = [BCVAccentColor() colorWithAlphaComponent:0.12];
+    } else {
+        _baseColor = BCVGlassRowColor();
+    }
     _highlightColor = BCVGlassRowPressedColor();
     self.backgroundColor = _baseColor;
 

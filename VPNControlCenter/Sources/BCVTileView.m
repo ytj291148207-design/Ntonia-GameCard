@@ -39,7 +39,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 @end
 
 @implementation BCVTileView {
-    UIVisualEffectView *_highlightGlass;
+    UIView *_highlightGlass;   // MTMaterialView（系统控制中心材质）或 UIVisualEffectView 回退
     UIView *_shakeHost;
     UIView *_pressView;
     UIView *_glyphView;
@@ -85,10 +85,10 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     self.motionEnabled = YES;
 
     // 未开启：背景完全交给系统 platter（providesOwnPlatter = NO），不在这里自绘底色。
-    // 开启：叠一层系统原生毛玻璃（SystemChromeMaterialLight），随壁纸明暗/颜色
-    // 自动变色，开启态呈现系统开关模块的白色透亮，不自绘死白叠层。
-    _highlightGlass = [[UIVisualEffectView alloc] initWithEffect:
-                       [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialLight]];
+    // 开启：用 MaterialKit 的 MTMaterialView（recipe 8 = ControlCenterModulesSheer），
+    // 即系统控制中心模块那层随壁纸变色的原生浅色毛玻璃——和系统开关模块开启态同一套
+    // 材质，而不是手叠 UIVisualEffectView。
+    _highlightGlass = [self bcv_makeHighlightMaterial];
     _highlightGlass.userInteractionEnabled = NO;
     _highlightGlass.layer.cornerCurve = kCACornerCurveContinuous;
     _highlightGlass.layer.masksToBounds = YES;
@@ -175,6 +175,36 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     [self bcv_applyPaletteAnimated:NO];
     [self setNeedsLayout];
+}
+
+// 系统控制中心的模块背景由 MaterialKit 的 MTMaterialView 绘制。
+// recipe 8 = MTMaterialRecipeControlCenterModulesSheer：控制中心模块的浅色/更轻材质，
+// 就是系统开关模块开启态那层随壁纸变色的原生毛玻璃。运行时获取，找不到才回退。
+- (UIView *)bcv_makeHighlightMaterial {
+    Class mtClass = NSClassFromString(@"MTMaterialView");
+    if (mtClass) {
+        SEL sel = NSSelectorFromString(@"materialViewWithRecipe:configuration:");
+        if ([mtClass respondsToSelector:sel]) {
+            NSMethodSignature *sig = [mtClass methodSignatureForSelector:sel];
+            if (sig) {
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                [inv setTarget:mtClass];
+                [inv setSelector:sel];
+                NSInteger recipe = 8;         // MTMaterialRecipeControlCenterModulesSheer（浅色）
+                NSInteger configuration = 2;  // 浅色变体
+                [inv setArgument:&recipe atIndex:2];
+                [inv setArgument:&configuration atIndex:3];
+                [inv invoke];
+                UIView * __unsafe_unretained material = nil;
+                [inv getReturnValue:&material];
+                if (material) return material;
+            }
+        }
+    }
+    // 回退：系统浅色材质（比 SystemChromeMaterialLight 更柔和、更透，随壁纸变色）。
+    UIVisualEffectView *fallback = [[UIVisualEffectView alloc] initWithEffect:
+                                    [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
+    return fallback;
 }
 
 #pragma mark - 布局
