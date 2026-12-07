@@ -10,6 +10,13 @@
 
 #import <UIKit/UIKit.h>
 
+// 控制中心模块在网格里占几格。CCSupport 会调 moduleSizeForOrientation:，
+// 也读 Info.plist 里的 CCSModuleSize；两处都写，少一处就可能注册不上。
+typedef struct CCUILayoutSize {
+    unsigned long long width;
+    unsigned long long height;
+} CCUILayoutSize;
+
 @protocol CCUIContentModuleBackgroundViewController <NSObject>
 @end
 
@@ -35,4 +42,6 @@
 @property (nonatomic, readonly, strong) UIViewController<CCUIContentModuleContentViewController> *contentViewController;
 @property (nonatomic, readonly, strong) UIViewController<CCUIContentModuleBackgroundViewController> *backgroundViewController;
 - (void)setContentModuleContext:(id)context;
+// 模块尺寸（宽、高各占几格）。不实现的时候 CCSupport 只能靠 Info.plist。
+- (CCUILayoutSize)moduleSizeForOrientation:(int)orientation;
 @end

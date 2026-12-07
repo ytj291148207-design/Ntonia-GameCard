@@ -26,4 +26,11 @@
     return self;
 }
 
+// 收起态是 2×2 的方块。CCSupport 枚举模块时会问这个尺寸，
+// 返回 0×0 或者干脆不实现，模块就不会出现在「添加控件」里。
+- (CCUILayoutSize)moduleSizeForOrientation:(int)orientation {
+    (void)orientation;
+    return (CCUILayoutSize){ .width = 2, .height = 2 };
+}
+
 @end
