@@ -23,8 +23,8 @@ static NSString * const BCCPrefsDomain = @"com.netskao.batterycycletime.cc";
 static NSString * const BCCSpinEnabledKey = @"CCSunSpinEnabled";
 static NSString * const BCCSpinSecondsKey = @"CCSunSpinSeconds";
 static const NSInteger BCCSpinDefaultSeconds = 12;
-static const NSInteger BCCSpinMinSeconds = 3;
-static const NSInteger BCCSpinMaxSeconds = 60;
+static const NSInteger BCCSpinMinSeconds = 0;
+static const NSInteger BCCSpinMaxSeconds = 20;
 
 static void BCCPrefsSetValue(NSString *key, CFPropertyListRef value) {
     CFPreferencesSetAppValue((__bridge CFStringRef)key, value, (__bridge CFStringRef)BCCPrefsDomain);
@@ -60,7 +60,7 @@ static CFPropertyListRef BCCPrefsGetValue(NSString *key) {
                                                             edit:Nil];
     [items addObject:enabled];
 
-    // 滑块：3–60 秒/圈，默认 12。
+    // 滑块：0–20 秒/圈，默认 12；0 表示不转。
     PSSpecifier *speed = [PSSpecifier preferenceSpecifierNamed:@"旋转速度"
                                                         target:self
                                                            set:@selector(setSpinSeconds:forSpecifier:)

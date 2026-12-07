@@ -39,10 +39,10 @@ static NSString * const BCCSpinDefaultsDomain = @"com.netskao.batterycycletime.c
 static NSString * const BCCSpinEnabledKey = @"CCSunSpinEnabled";
 static NSString * const BCCSpinSecondsKey = @"CCSunSpinSeconds";
 static const NSInteger BCCSpinDefaultSeconds = 12;
-static const NSInteger BCCSpinMinSeconds = 3;
-static const NSInteger BCCSpinMaxSeconds = 60;
+static const NSInteger BCCSpinMinSeconds = 0;
+static const NSInteger BCCSpinMaxSeconds = 20;
 
-// 读取旋转速度：0 表示关闭，正数表示「秒/圈」。默认 12，钳到 3–60。
+// 读取旋转速度：0 表示不转，正数表示「秒/圈」。默认 12，钳到 0–20。
 static NSInteger BCCSpinSecondsValue(void) {
     CFStringRef domain = (__bridge CFStringRef)BCCSpinDefaultsDomain;
     CFPropertyListRef enabledRef = CFPreferencesCopyAppValue((__bridge CFStringRef)BCCSpinEnabledKey, domain);
@@ -279,6 +279,9 @@ static NSString *BCCPercentText(double part, double total) {
     // 本次触摸按下的时刻：TouchUpInside 已经排除长按，这里只再按一次时长过滤，
     // 防止「按住稍久但系统长按还没接管」的那一下也被当成单击。
     CFTimeInterval _touchDownTime;
+    // 长按已经触发过一次（跳设置页），抬手时据此吞掉这次的 TouchUpInside，
+    // 避免「长按跳设置 + 又展开卡片」两件事同时发生。
+    BOOL _longPressFired;
 }
 
 - (UILabel *)makeLabel:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight mono:(BOOL)mono {
@@ -367,13 +370,11 @@ static NSString *BCCPercentText(double part, double total) {
         [_tileButton.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
     ]];
 
-    // 长按 → 打开设置 App 的「电池周期」完整页。0.4s 略早于系统的长按（编辑 / 展开），
-    // 识别即跳设置，抢在系统接管之前；长按一旦成立按钮触摸被取消，不会再触发单击。
-    UILongPressGestureRecognizer *longPress =
-        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tileLongPressed:)];
-    longPress.minimumPressDuration = 0.4;
-    longPress.cancelsTouchesInView = YES;
-    [_tileButton addGestureRecognizer:longPress];
+    // 长按 → 打开设置 App 的「电池周期」完整页。
+    // 不用 UILongPressGestureRecognizer：控制中心系统容器对模块长按有更高优先级的
+    // 手势（识别后走「展开卡片」），我们的手势在竞争里会输，长按就只展开、不跳设置。
+    // 改为在 TouchDown 时用 dispatch_after 硬计时 0.35s：只要手指仍按着就判定长按，
+    // 不受系统手势竞争影响，抢在系统约 0.5s 的展开动作之前打开设置页。
 
     // ---- 暗化层已去掉 ----
     // 4.24.8：展开卡不再铺 52% 黑底。系统 platter 自己会按身后的壁纸做毛玻璃，
@@ -525,6 +526,8 @@ static NSString *BCCPercentText(double part, double total) {
 
 - (void)tileTouchDown {
     _touchDownTime = CACurrentMediaTime();
+    _longPressFired = NO;
+    [self scheduleLongPressCheck];
 }
 
 - (void)tileTouchCancel {
@@ -532,6 +535,12 @@ static NSString *BCCPercentText(double part, double total) {
 }
 
 - (void)tileTapped {
+    // 长按已经触发过（跳设置页）：这次抬手不再当作单击，避免又展开卡片。
+    if (_longPressFired) {
+        _longPressFired = NO;
+        return;
+    }
+
     CFTimeInterval downAt = _touchDownTime;
     _touchDownTime = 0;
 
@@ -542,11 +551,22 @@ static NSString *BCCPercentText(double part, double total) {
     if (self.tapHandler) self.tapHandler();
 }
 
-- (void)tileLongPressed:(UILongPressGestureRecognizer *)gesture {
-    // 只在「长按刚成立」那一刻触发一次，避免状态机里 Began/Changed/Ended 各来一遍。
-    if (gesture.state != UIGestureRecognizerStateBegan) return;
-    _touchDownTime = 0;
-    if (self.longPressHandler) self.longPressHandler();
+// 长按硬计时：TouchDown 时调度，0.35s 后若手指仍按着（_touchDownTime 没被清零）
+// 就判定为长按。不依赖手势识别器，避免与系统「长按展开卡片」的手势竞争落败。
+- (void)scheduleLongPressCheck {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        // 已抬手 / 被系统取消 / 已经触发过，都不再处理。
+        if (strongSelf->_touchDownTime <= 0) return;
+        if (strongSelf->_longPressFired) return;
+
+        strongSelf->_longPressFired = YES;
+        strongSelf->_touchDownTime = 0;
+        if (strongSelf.longPressHandler) strongSelf.longPressHandler();
+    });
 }
 
 - (void)setExpanded:(BOOL)expanded {

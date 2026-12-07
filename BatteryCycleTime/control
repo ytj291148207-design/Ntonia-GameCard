@@ -1,6 +1,6 @@
 Package: com.netskao.batterycycletime
 Name: 电池周期
-Version: 4.5.1
+Version: 4.5.2
 Architecture: iphoneos-arm64
 Description: 此插件主要的作用是停止充电后记录亮屏与息屏的时间，便于查看续航与app耗电是否有正常；新增充电记录详情，调取MiniWatts的检测方法，取纳实用功能简化内容。
 Maintainer: Huayuarc
