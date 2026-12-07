@@ -47,7 +47,7 @@ bash Scripts/test.sh
 
 CI 包含设备 arm64 编译、IPA / plist 静态核验、文件操作与恶意 ZIP 回归测试、启动 / 标签页 / 新建目录 UI 冒烟测试。运行结果以对应 Actions 日志为准；模拟器通过不代表已在各型号、iOS 15–27 真机全部验证。
 
-本项目托管于独立 `ntonia-files-ipa` 分支，**不修改仓库 main 或原有 VPN 项目**。
+本项目源码托管于独立 `ntonia-files-ipa` 分支。经用户明确批准，仓库 main 仅新增专用 IPA 构建入口 `.github/workflows/ntonia-files-dispatch.yml`，原有 VPN 等项目源码未改动。
 
 ## 许可
 

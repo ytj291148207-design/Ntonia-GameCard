@@ -45,6 +45,40 @@ struct StorageError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// A committed destination must never be treated as an ordinary retryable source failure.
+enum StorageSourceState: String {
+    case retained             // No source deletion was attempted.
+    case removed
+    case removalIncomplete    // Recursive deletion may already have removed some children.
+    case notApplicable
+}
+
+struct StorageCommittedWarning: LocalizedError {
+    let source: URL?
+    let destination: URL
+    let sourceState: StorageSourceState
+    var message: String
+    var errorDescription: String? {
+        let state: String
+        switch sourceState {
+        case .retained: state = "未删除原件"
+        case .removed: state = "原件已移除"
+        case .removalIncomplete: state = "原件移除未完成，可能只剩部分内容"
+        case .notApplicable: state = "不涉及原件移除"
+        }
+        return "已提交到：\(destination.path)；\(state)。请勿重复粘贴。\n\(message)"
+    }
+}
+
+/// Per-operation I/O seams allow deterministic failure tests without global mutable hooks.
+struct StorageTransferIO {
+    var rename: (URL, URL) -> Int32 = { source, destination in
+        renamex_np(source.path, destination.path, UInt32(RENAME_EXCL))
+    }
+    var removeSource: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    var cleanupScratch: (StorageScratch) throws -> Void = { try $0.remove() }
+}
+
 struct FileOperationFailure {
     let url: URL
     let message: String
@@ -56,12 +90,16 @@ struct FileBatchError: LocalizedError {
     let completedURLs: [URL]
     let failures: [FileOperationFailure]
     var partialTrashEntries: [TrashEntry] = []
+    var committedWarnings: [StorageCommittedWarning] = []
     var completedCount: Int { completedURLs.count }
     var failedCount: Int { failures.count }
     var errorDescription: String? {
         let details = failures.prefix(12).map { "\($0.url.lastPathComponent)：\($0.message)" }.joined(separator: "\n")
         let more = failures.count > 12 ? "\n另有 \(failures.count - 12) 项失败。" : ""
-        return "\(operation)：成功 \(completedCount) 项，失败 \(failedCount) 项。\n\(details)\(more)"
+        let warnings = committedWarnings.prefix(12).map { $0.localizedDescription }.joined(separator: "\n")
+        let warningMore = committedWarnings.count > 12 ? "\n另有 \(committedWarnings.count - 12) 项提交后警告。" : ""
+        let warningText = warnings.isEmpty ? "" : "\n提交后警告 \(committedWarnings.count) 项（不应重试）：\n\(warnings)\(warningMore)"
+        return "\(operation)：成功 \(completedCount) 项，失败 \(failedCount) 项。\n\(details)\(more)\(warningText)"
     }
 }
 
@@ -140,8 +178,27 @@ enum StorageIO {
         })).trimmingCharacters(in: .whitespacesAndNewlines)
         while result.hasSuffix(".") { result.removeLast() }
         if result.isEmpty || result == "." || result == ".." { result = "未命名" }
-        while result.utf8.count > 220 { result.removeLast() }
-        return result
+        return shortenedName(result, maximumBytes: 220)
+    }
+
+    /// Reserve byte budgets by shortening the stem, not a normal extension such as .zip.
+    private static func shortenedName(_ value: String, maximumBytes: Int) -> String {
+        guard value.utf8.count > maximumBytes else { return value }
+        let ext = (value as NSString).pathExtension
+        let ending = ext.isEmpty ? "" : "." + ext
+        if !ending.isEmpty && ending.utf8.count < maximumBytes {
+            var stem = (value as NSString).deletingPathExtension
+            let budget = maximumBytes - ending.utf8.count
+            while stem.utf8.count > budget { stem.removeLast() }
+            if stem.isEmpty { stem = "_" }
+            return stem + ending
+        }
+        // An extension alone can itself exceed the filesystem budget; it cannot be kept whole.
+        var result = value
+        while result.utf8.count > maximumBytes { result.removeLast() }
+        result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        while result.hasSuffix(".") { result.removeLast() }
+        return result.isEmpty ? "_" : result
     }
 
     static func exists(_ url: URL) -> Bool {
@@ -190,7 +247,8 @@ enum StorageIO {
             let candidate = folder.appendingPathComponent(stem + suffix + (ext.isEmpty ? "" : "." + ext))
             if !exists(candidate) { return candidate }
         }
-        return folder.appendingPathComponent(UUID().uuidString + "-" + safe)
+        let prefix = UUID().uuidString + "-"
+        return folder.appendingPathComponent(prefix + shortenedName(safe, maximumBytes: 240 - prefix.utf8.count))
     }
 
     static func makeDirectory(_ url: URL) throws {
@@ -293,17 +351,35 @@ final class StorageScratch {
         }
         try FileManager.default.removeItem(at: url)
     }
-    func run<T>(_ body: (URL) throws -> T) throws -> T {
+    func run<T>(committedSource: URL? = nil, sourceState: StorageSourceState = .notApplicable,
+                cleanup: ((StorageScratch) throws -> Void)? = nil, _ body: (URL) throws -> T) throws -> T {
+        func clean() throws {
+            if let cleanup = cleanup { try cleanup(self) }
+            else { try remove() }
+        }
         let result: T
         do { result = try body(url) }
         catch {
             let original = error
-            do { try remove() }
-            catch { throw StorageError("\(original.localizedDescription)\n暂存清理失败：\(url.path)；\(error.localizedDescription)") }
+            do { try clean() }
+            catch {
+                if var warning = original as? StorageCommittedWarning {
+                    warning.message += "\n暂存清理失败：\(url.path)；\(error.localizedDescription)"
+                    throw warning
+                }
+                throw StorageError("\(original.localizedDescription)\n暂存清理失败：\(url.path)；\(error.localizedDescription)")
+            }
             throw original
         }
-        do { try remove() }
-        catch { throw StorageError("操作已提交，但暂存目录清理失败：\(url.path)；\(error.localizedDescription)") }
+        do { try clean() }
+        catch {
+            let message = "暂存目录清理失败：\(url.path)；\(error.localizedDescription)"
+            if let destination = result as? URL {
+                throw StorageCommittedWarning(source: committedSource, destination: destination,
+                                              sourceState: sourceState, message: message)
+            }
+            throw StorageError("操作已提交，但\(message)")
+        }
         return result
     }
 }
@@ -388,11 +464,31 @@ extension StorageIO {
         try copy(source, destination, depth: 0)
     }
 
-    static func inspectTree(_ root: URL) throws {
+    /// Data-only fallback moves cannot preserve xattrs/resource forks, ACLs or BSD flags.
+    /// A failed/unsupported metadata query is not evidence that metadata is absent: fail closed.
+    static func requireNoExtendedMetadata(_ url: URL) throws {
+        _ = try checked(url)
+        let size = listxattr(url.path, nil, 0, XATTR_NOFOLLOW)
+        guard size >= 0 else { throw failure("检查扩展属性（原件已保留）", url) }
+        guard size == 0 else {
+            throw StorageError("跨卷移动无法保全扩展属性或资源叉，原件已保留：\(url.path)")
+        }
+        // COPYFILE_CHECK only inspects; a nil destination is valid and nothing is copied.
+        let acl = copyfile(url.path, nil, nil, copyfile_flags_t(COPYFILE_CHECK | COPYFILE_ACL | COPYFILE_NOFOLLOW_SRC))
+        guard acl >= 0 else { throw failure("检查访问控制元数据（原件已保留）", url) }
+        var attributes = stat()
+        guard lstat(url.path, &attributes) == 0 else { throw failure("检查文件标志（原件已保留）", url) }
+        guard acl == 0, attributes.st_flags == 0 else {
+            throw StorageError("跨卷移动无法保全访问控制或文件标志，原件已保留：\(url.path)")
+        }
+    }
+
+    static func inspectTree(_ root: URL, rejectingExtendedAttributes: Bool = false) throws {
         var count = 0
         func visit(_ url: URL, _ depth: Int) throws {
             count += 1
             guard depth <= 128, count <= 200_000 else { throw StorageError("目录过深或文件数量超过 200,000。") }
+            if rejectingExtendedAttributes { try requireNoExtendedMetadata(url) }
             if try checked(url).isDirectory {
                 for child in try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: []) {
                     try visit(child, depth + 1)
@@ -437,7 +533,7 @@ extension StorageIO {
     }
 
     static func transferItem(_ source: URL, into folder: URL, name: String, moving: Bool,
-                             coordinator: NSFileCoordinator) throws -> URL {
+                             coordinator: NSFileCoordinator, io: StorageTransferIO = StorageTransferIO()) throws -> URL {
         let node = try checked(source)
         _ = try checked(folder, directory: true)
         if node.isDirectory && contains(source, folder) { throw StorageError("不能把文件夹放入自身或其子文件夹。") }
@@ -448,7 +544,7 @@ extension StorageIO {
             for _ in 0..<100 {
                 let destination = unique(in: folder, name: name)
                 coordinator.item(at: source, willMoveTo: destination)
-                if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
+                if io.rename(source, destination) == 0 {
                     coordinator.item(at: source, didMoveTo: destination)
                     return destination
                 }
@@ -458,20 +554,27 @@ extension StorageIO {
                 throw failure("移动", destination, code: code)
             }
         }
+        if moving { try inspectTree(source, rejectingExtendedAttributes: true) }
         let scratch = try StorageScratch(in: folder)
-        return try scratch.run { stage in
+        return try scratch.run(committedSource: source, sourceState: moving ? .removed : .retained,
+                               cleanup: io.cleanupScratch) { stage in
             let payload = stage.appendingPathComponent("payload")
             try copyTree(source, to: payload)
             let destination = try promote(payload, into: folder, name: name)
             if moving {
+                var sourceState = StorageSourceState.retained
                 do {
-                    // Only remove the original after a fully verified copy has been committed.
+                    // Only remove the original after a verified copy; check metadata again because
+                    // adding an xattr need not change file size or modification time.
                     try verifyCopy(source, destination)
+                    try inspectTree(source, rejectingExtendedAttributes: true)
                     guard try checked(source).unchanged(from: node) else { throw StorageError("源项目已改变，未删除源项目。") }
-                    try fm.removeItem(at: source)
+                    sourceState = .removalIncomplete
+                    try io.removeSource(source)
                     coordinator.item(at: source, didMoveTo: destination)
                 } catch {
-                    throw StorageError("已保留完整副本：\(destination.path)。原项目未能完全移除，请勿重复粘贴：\(error.localizedDescription)")
+                    throw StorageCommittedWarning(source: source, destination: destination,
+                                                  sourceState: sourceState, message: error.localizedDescription)
                 }
             }
             return destination
@@ -603,20 +706,33 @@ final class FileStore {
     }
 
     func paste(into folder: URL) throws -> [URL] {
+        try paste(into: folder, io: StorageTransferIO())
+    }
+
+    /// The explicit I/O value is local to this operation; normal callers use paste(into:).
+    func paste(into folder: URL, io: StorageTransferIO) throws -> [URL] {
         stateLock.lock(); let snapshot = clipboard; stateLock.unlock()
         guard let snapshot = snapshot else { throw StorageError("剪贴板为空。") }
         defer { withExtendedLifetime(snapshot) {} }
         let destinationLease = StorageAccessLease([folder]); defer { withExtendedLifetime(destinationLease) {} }
         return try locked {
             var completed: [URL] = [], failures: [FileOperationFailure] = [], retry: [URL] = []
+            var warnings: [StorageCommittedWarning] = []
             for source in snapshot.urls {
                 do {
                     if snapshot.mode == .move { try protectRoot(source) }
                     let output = try StorageCoordinator.transfer(source, folder: folder, moving: snapshot.mode == .move) { a, b, coordinator in
                         try StorageIO.transferItem(a, into: b, name: source.lastPathComponent,
-                                                   moving: snapshot.mode == .move, coordinator: coordinator)
+                                                   moving: snapshot.mode == .move, coordinator: coordinator, io: io)
                     }
                     completed.append(output)
+                } catch let warning as StorageCommittedWarning {
+                    warnings.append(warning)
+                    if snapshot.mode == .copy || warning.sourceState == .removed {
+                        completed.append(warning.destination)
+                    }
+                    // A committed copy may accompany an incomplete recursive source deletion.
+                    // Never retry that source automatically, even if it still exists.
                 } catch { retry.append(source); failures.append(FileOperationFailure(url: source, message: error.localizedDescription)) }
             }
             if snapshot.mode == .move {
@@ -625,7 +741,10 @@ final class FileStore {
                 if clipboard?.id == snapshot.id { clipboard = next }
                 stateLock.unlock()
             }
-            if !failures.isEmpty { throw FileBatchError(operation: "粘贴", completedURLs: completed, failures: failures) }
+            if !failures.isEmpty || !warnings.isEmpty {
+                throw FileBatchError(operation: "粘贴", completedURLs: completed, failures: failures,
+                                     committedWarnings: warnings)
+            }
             return completed
         }
     }
@@ -635,14 +754,21 @@ final class FileStore {
         let lease = StorageAccessLease(sources + [folder]); defer { withExtendedLifetime(lease) {} }
         return try locked {
             var completed: [URL] = [], failures: [FileOperationFailure] = []
+            var warnings: [StorageCommittedWarning] = []
             for source in sources {
                 do {
                     completed.append(try StorageCoordinator.transfer(source, folder: folder, moving: false) { a, b, coordinator in
                         try StorageIO.transferItem(a, into: b, name: source.lastPathComponent, moving: false, coordinator: coordinator)
                     })
+                } catch let warning as StorageCommittedWarning {
+                    completed.append(warning.destination)
+                    warnings.append(warning)
                 } catch { failures.append(FileOperationFailure(url: source, message: error.localizedDescription)) }
             }
-            if !failures.isEmpty { throw FileBatchError(operation: "导入", completedURLs: completed, failures: failures) }
+            if !failures.isEmpty || !warnings.isEmpty {
+                throw FileBatchError(operation: "导入", completedURLs: completed, failures: failures,
+                                     committedWarnings: warnings)
+            }
             return completed
         }
     }
@@ -721,6 +847,7 @@ final class FileStore {
         try locked {
             try setup()
             var completed: [URL] = [], failures: [FileOperationFailure] = []
+            var warnings: [StorageCommittedWarning] = []
             for source in sources {
                 do {
                     try protectRoot(source)
@@ -744,9 +871,15 @@ final class FileStore {
                     }
                     guard output.lastPathComponent == "payload" else { throw StorageError("回收站目录发生冲突，文件已保留在：\(output.path)") }
                     completed.append(output)
+                } catch let warning as StorageCommittedWarning {
+                    warnings.append(warning)
+                    if warning.sourceState == .removed { completed.append(warning.destination) }
                 } catch { failures.append(FileOperationFailure(url: source, message: error.localizedDescription)) }
             }
-            if !failures.isEmpty { throw FileBatchError(operation: "移至回收站", completedURLs: completed, failures: failures) }
+            if !failures.isEmpty || !warnings.isEmpty {
+                throw FileBatchError(operation: "移至回收站", completedURLs: completed, failures: failures,
+                                     committedWarnings: warnings)
+            }
         }
     }
 
@@ -801,7 +934,10 @@ final class FileStore {
                 try StorageIO.transferItem(a, into: b, name: StorageIO.suggestedName(disk.originalName), moving: true, coordinator: coordinator)
             }
             do { try removeEmptyBox(box) }
-            catch { throw StorageError("文件已恢复到 \(output.path)，旧记录清理失败：\(error.localizedDescription)") }
+            catch {
+                throw StorageCommittedWarning(source: disk.url, destination: output, sourceState: .removed,
+                                              message: "旧回收站记录清理失败：\(error.localizedDescription)")
+            }
             return output
         }
     }

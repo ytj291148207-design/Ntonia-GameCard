@@ -170,7 +170,12 @@ private final class FileQuickLookController: QLPreviewController, QLPreviewContr
 }
 
 @MainActor
-private final class FilePlayerViewController: AVPlayerViewController, UIAdaptivePresentationControllerDelegate {
+private final class FilePlayerViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
+    private let playerController = AVPlayerViewController()
+    private var player: AVPlayer? {
+        get { playerController.player }
+        set { playerController.player = newValue }
+    }
     private let fileURL: URL
     private let asset: AVURLAsset
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -193,6 +198,17 @@ private final class FilePlayerViewController: AVPlayerViewController, UIAdaptive
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "关闭", style: .done, target: self, action: #selector(close))
         navigationItem.rightBarButtonItem = shareButton
         view.backgroundColor = .systemBackground
+        // AVPlayerViewController supports containment, not subclassing.
+        addChild(playerController)
+        playerController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(playerController.view)
+        NSLayoutConstraint.activate([
+            playerController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            playerController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            playerController.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            playerController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        playerController.didMove(toParent: self)
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)
         NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),

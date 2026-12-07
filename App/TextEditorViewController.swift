@@ -1,6 +1,13 @@
 import UIKit
 import CoreFoundation
 
+/// Text editing must preserve exact code units, not only Unicode canonical equivalence.
+enum TextEditComparison {
+    static func differs(_ current: String, from baseline: String) -> Bool {
+        !current.utf8.elementsEqual(baseline.utf8)
+    }
+}
+
 private enum TextFileEncoding: Equatable {
     case utf8(bom: Bool)
     case utf16LE(bom: Bool)
@@ -140,7 +147,8 @@ private enum TextFileIO {
 
     static func encoded(_ text: String, as encoding: TextFileEncoding) -> Data? {
         guard let body = text.data(using: encoding.foundation, allowLossyConversion: false),
-              String(data: body, encoding: encoding.foundation) == text else { return nil }
+              let roundTrip = String(data: body, encoding: encoding.foundation),
+              !TextEditComparison.differs(roundTrip, from: text) else { return nil }
         var result = encoding.prefix
         result.append(body)
         return result
@@ -240,7 +248,8 @@ final class TextEditorViewController: UIViewController, UITextViewDelegate, UIAd
 
     private var hasUnsavedChanges: Bool {
         guard let snapshot = snapshot else { return false }
-        return textView.text != snapshot.text
+        let current = textView.text ?? ""
+        return TextEditComparison.differs(current, from: snapshot.text)
     }
     private func updateControls() {
         let busy = loading || saving

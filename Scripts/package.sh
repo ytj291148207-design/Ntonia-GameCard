@@ -20,7 +20,7 @@ lipo -info "$APP/NtoniaFiles"
   echo 'Newer OS compatibility requires testing; deployment target alone is not proof.'
   xcodebuild -version
   echo "SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
-  echo "Commit: ${GITHUB_SHA:-local}"
+  echo "Commit: $(git rev-parse HEAD 2>/dev/null || echo local)"
   /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist"
   otool -L "$APP/NtoniaFiles"
 } > dist/BuildInfo.txt
