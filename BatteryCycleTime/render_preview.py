@@ -142,9 +142,17 @@ def clock(d, cx, cy, r, color):
 
 
 def paste_logo(img, cx, top, side=42.0):
+    """磁贴图标：裁掉透明边、整枚转纯白（方案 A），和 BCCPanel.m 的处理一致。"""
     icon = Image.open(os.path.join(HERE, "CCResources", "Logo@3x.png")).convert("RGBA")
-    icon = icon.resize((int(px(side)), int(px(side))), Image.LANCZOS)
-    img.paste(icon, (int(px(cx - side / 2)), int(px(top))), icon)
+    icon = icon.crop(icon.split()[-1].getbbox())
+    alpha = icon.split()[-1]
+    white = Image.new("RGBA", icon.size, (255, 255, 255, 255))
+    white.putalpha(alpha)
+    w0, h0 = white.size
+    k = px(side) / float(max(w0, h0))
+    white = white.resize((max(1, int(round(w0 * k))), max(1, int(round(h0 * k)))), Image.LANCZOS)
+    img.paste(white, (int(px(cx) - white.width / 2),
+                      int(px(top) + (px(side) - white.height) / 2)), white)
 
 
 def compact(img, d, ox, oy, t):
