@@ -39,6 +39,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 @end
 
 @implementation BCVTileView {
+    UIVisualEffectView *_highlightGlass;
     UIView *_shakeHost;
     UIView *_pressView;
     UIView *_glyphView;
@@ -83,9 +84,16 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.motionEnabled = YES;
 
-    // 背景完全交给系统 platter（providesOwnPlatter = NO）：
-    // 系统那层毛玻璃会随壁纸明暗/颜色自动变化，不在这里自绘任何底色。
-    // 开启态仅靠图标由白转蓝来表达，不叠加白色玻璃。
+    // 未开启：背景完全交给系统 platter（providesOwnPlatter = NO），不在这里自绘底色。
+    // 开启：叠一层系统原生毛玻璃（SystemChromeMaterialLight），随壁纸明暗/颜色
+    // 自动变色，开启态呈现系统开关模块的白色透亮，不自绘死白叠层。
+    _highlightGlass = [[UIVisualEffectView alloc] initWithEffect:
+                       [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialLight]];
+    _highlightGlass.userInteractionEnabled = NO;
+    _highlightGlass.layer.cornerCurve = kCACornerCurveContinuous;
+    _highlightGlass.layer.masksToBounds = YES;
+    _highlightGlass.alpha = 0.0;
+    [self insertSubview:_highlightGlass atIndex:0];
 
     _shakeHost = [[UIView alloc] initWithFrame:self.bounds];
     _shakeHost.userInteractionEnabled = NO;
@@ -184,6 +192,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     [CATransaction setDisableActions:YES];
     [CATransaction commit];
 
+    _highlightGlass.frame = bounds;
     _shakeHost.frame = bounds;
     _pressView.frame = _shakeHost.bounds;
 
@@ -410,7 +419,18 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     BOOL on = _connected;
     BOOL busy = _busy;
 
-    // 背景完全交给系统 platter（providesOwnPlatter = NO）：那层毛玻璃会随壁纸变色。
+    // 开启 = 系统原生毛玻璃（随壁纸变色，白色透亮）；关闭/断开淡出，露出系统深色 platter。
+    CGFloat glassAlpha = on ? 1.0 : 0.0;
+    if (animated) {
+        [UIView animateWithDuration:0.28 delay:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            self->_highlightGlass.alpha = glassAlpha;
+        } completion:nil];
+    } else {
+        _highlightGlass.alpha = glassAlpha;
+    }
+
     // 这里只画地球：未连接白色，连上蓝色；连接中临时出现彗星。
     UIColor *ink = on
         ? [UIColor colorWithRed:0.04 green:0.40 blue:0.98 alpha:1.0]

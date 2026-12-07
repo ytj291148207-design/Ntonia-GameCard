@@ -229,8 +229,8 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _scrollView = [[BCVScrollView alloc] initWithFrame:CGRectZero];
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     _scrollView.contentInset = UIEdgeInsetsMake(2.0, 0.0, 8.0, 0.0);
-    // 列表左右已对称居中；滚动条再往内收 3pt，贴着卡片右侧而不压圆角。
-    _scrollView.scrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 3.0);
+    // 滚动条贴 scrollView 右边缘（默认位置），落在列表右侧留出的 3pt 空白里，不重叠卡片。
+    _scrollView.scrollIndicatorInsets = UIEdgeInsetsZero;
     // 不用 UIScrollView 自己的 pan：在控制中心容器里它拿不到稳定的连续手势，
     // 表现就是“不跟手”。改由面板上的自定义 pan 直接驱动 contentOffset。
     _scrollView.panGestureRecognizer.enabled = NO;
@@ -296,11 +296,13 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         [_scrollView.trailingAnchor constraintEqualToAnchor:_panelView.trailingAnchor constant:-kBCVPanelSideInset],
         [_scrollView.bottomAnchor constraintEqualToAnchor:_footerLabel.topAnchor constant:-4.0],
 
-        // 卡片填满内容区；滚动条用 scrollIndicatorInsets 往内收 3pt，
-        // 贴着列表右侧但不压卡片圆角。
+        // 水平方向用 frameLayoutGuide 撑满可见宽度（contentLayoutGuide 的宽度由
+        // contentSize 反推，会导致行卡塌缩到内容最小宽度、不填满面板，这是“列表
+        // 不宽不居中”的根因）。右侧留 3pt 给滚动条，滚动条贴 scrollView 右边缘。
+        // 垂直方向仍用 contentLayoutGuide 决定内容高度。
         [_rowsStack.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor],
-        [_rowsStack.leadingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.leadingAnchor],
-        [_rowsStack.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor],
+        [_rowsStack.leadingAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.leadingAnchor],
+        [_rowsStack.trailingAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.trailingAnchor constant:-3.0],
         [_rowsStack.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor],
 
         [_emptyView.centerXAnchor constraintEqualToAnchor:_scrollView.centerXAnchor],
