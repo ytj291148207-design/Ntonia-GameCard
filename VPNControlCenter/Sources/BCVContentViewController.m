@@ -518,7 +518,7 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
 
 - (CGFloat)preferredExpandedContentHeight {
     NSInteger entryCount = (NSInteger)[BCVVPNStore sharedStore].entries.count;
-    NSInteger visibleRows = MIN(MAX(1, entryCount), 4);
+    NSInteger visibleRows = MIN(MAX(1, entryCount), 5);   // 展开后最多同时显示 5 条
     CGFloat gaps = MAX(0, visibleRows - 1) * kBCVRowGap;
     CGFloat content = kBCVChromeHeight + visibleRows * kBCVRowHeight + gaps;
     if (entryCount == 0) {
@@ -526,7 +526,7 @@ static CGFloat BCVRubberBand(CGFloat offset, CGFloat min, CGFloat max, CGFloat d
     } else if (entryCount > visibleRows) {
         content += 6.0;               // 多出来的行露一点，提示可以滚
     }
-    CGFloat maxHeight = MIN(400.0, CGRectGetHeight(UIScreen.mainScreen.bounds) - 300.0);
+    CGFloat maxHeight = MIN(468.0, CGRectGetHeight(UIScreen.mainScreen.bounds) - 210.0);
     return MIN(content, MAX(196.0, maxHeight));
 }
 

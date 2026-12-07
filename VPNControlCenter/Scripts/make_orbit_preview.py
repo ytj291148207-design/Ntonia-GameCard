@@ -18,11 +18,11 @@ CY = TILE_Y + TILE / 2
 TCX = TILE / 2
 TCY = TILE / 2
 GLYPH = 345.6 * SS
-ORBIT = GLYPH * 0.385
-GLOBE = GLYPH * 0.205
-TAIL_WIDTH = GLYPH * 0.060
-DOT = GLYPH * 0.078
-HALO = int(GLYPH * 0.235)
+ORBIT = GLYPH * 0.354
+GLOBE = GLYPH * 0.272
+TAIL_WIDTH = GLYPH * 0.050
+DOT = GLYPH * 0.064
+HALO = int(GLYPH * 0.200)
 REST = -0.84
 SPAN = 2.20
 
@@ -69,7 +69,11 @@ def background():
 
 
 def tile_base(on_t):
-    """on_t: 0=未连接，1=已连接。深色玻璃底，连接后叠蓝色玻璃。"""
+    """on_t: 0=未连接，1=已连接。
+
+    磁贴背景由 ControlCenterUIKit 的原生 platter 提供（providesOwnPlatter = NO），
+    这里只模拟那块深色玻璃底；状态差异只体现在地球和细环的颜色上。
+    """
     tile = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     radius = int(TILE * 0.275)
 
@@ -77,36 +81,32 @@ def tile_base(on_t):
     pd = ImageDraw.Draw(plate)
     pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
                          fill=(24, 38, 54, 228))
-    if on_t > 0.001:
-        pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
-                             fill=(10, 108, 255, int(96 * on_t)))
     pd.rounded_rectangle((2, 2, TILE - 3, TILE - 3), radius=radius,
-                         outline=(255, 255, 255, 30) if on_t < 0.5 else (111, 182, 255, 90),
-                         width=2)
+                         outline=(255, 255, 255, 30), width=2)
     tile = Image.alpha_composite(tile, plate)
 
-    # 线条画在独立图层上再合成，PIL 直接往 RGBA 上画半透明色不会和底色混合。
     glyph = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
     d = ImageDraw.Draw(glyph)
 
-    track = (255, 255, 255)
-    track_a = int(255 * (0.18 + 0.12 * on_t))
-    tw = max(2, int(round(GLYPH * 0.022)))
-    d.ellipse((TCX - ORBIT, TCY - ORBIT, TCX + ORBIT, TCY + ORBIT),
-              outline=track + (track_a,), width=tw)
-
-    globe = (255, 255, 255)
-    globe_a = int(255 * 0.94)
+    # 地球：未连接白色 → 已连接浅蓝
+    globe = lerp((255, 255, 255), (90, 184, 255), on_t)
     gw = max(2, int(round(GLYPH * 0.036)))
     d.ellipse((TCX - GLOBE, TCY - GLOBE, TCX + GLOBE, TCY + GLOBE),
-              fill=(111, 182, 255, int(255 * 0.20 * on_t)),
-              outline=globe + (globe_a,), width=gw)
+              fill=lerp((255, 255, 255), (90, 184, 255), on_t) + (int(38 * on_t),),
+              outline=globe + (255,), width=gw)
     mw = GLOBE * 0.86
     d.ellipse((TCX - mw / 2, TCY - GLOBE, TCX + mw / 2, TCY + GLOBE),
-              outline=globe + (globe_a,), width=gw)
+              outline=globe + (255,), width=gw)
     eh = GLOBE * 0.76
     d.ellipse((TCX - GLOBE, TCY - eh / 2, TCX + GLOBE, TCY + eh / 2),
-              outline=globe + (globe_a,), width=gw)
+              outline=globe + (255,), width=gw)
+
+    # B 方案：外圈细环常驻，未连接白 0.36 → 已连接蓝 0.60
+    ring = lerp((255, 255, 255), (120, 196, 255), on_t)
+    ring_a = int(255 * (0.36 + 0.24 * on_t))
+    tw = max(1, int(round(GLYPH * 0.014)))
+    d.ellipse((TCX - ORBIT, TCY - ORBIT, TCX + ORBIT, TCY + ORBIT),
+              outline=ring + (ring_a,), width=tw)
     return Image.alpha_composite(tile, glyph)
 
 
@@ -213,9 +213,11 @@ def frame(t, bg):
         if t < 3.0:
             p = (t - 2.2) / 0.8
             angle = start + (target - start) * ease_out_cubic(min(1.0, p))
+            comet_opacity = 1.0
         else:
-            angle = rest + 2 * math.pi * ((t - 3.0) / 18.0)
-        comet_opacity = 1.0
+            # 连上后收起彗星，只留地球 + 细环（B 方案）
+            angle = target
+            comet_opacity = max(0.0, 1.0 - (t - 3.0) / 0.35)
 
     tile = tile_base(on_t)
     tile = draw_comet(tile, angle, comet_opacity)
@@ -235,7 +237,7 @@ def frame(t, bg):
     out = canvas.resize((OUT, OUT), Image.Resampling.LANCZOS)
     d = ImageDraw.Draw(out)
     font = ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 19, index=0)
-    text = "彗星拖尾 · 头部柔光 · 成功涟漪"
+    text = "线框地球 · 外圈细环 · 连接中彗星"
     box = d.textbbox((0, 0), text, font=font)
     d.text(((OUT - (box[2] - box[0])) / 2, 640), text, font=font, fill=(139, 160, 186, 255))
     return out

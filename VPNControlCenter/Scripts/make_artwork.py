@@ -196,26 +196,70 @@ def wire_globe(size, color=INK, margin_ratio=0.12):
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
+BLUE_TOP = (58, 138, 255)
+BLUE_BOTTOM = (10, 96, 240)
+
+
+def blue_plate(size, radius_ratio=0.0):
+    """H 方案的蓝底：竖向渐变 + 顶部柔光，radius=0 时铺满整块（Sileo 自己裁圆角）。"""
+    plate = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    grad = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    for y in range(size):
+        t = y / max(1, size - 1)
+        color = tuple(int(round(BLUE_TOP[i] + (BLUE_BOTTOM[i] - BLUE_TOP[i]) * t)) for i in range(3))
+        gd.line([(0, y), (size, y)], fill=color + (255,))
+    if radius_ratio > 0:
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1),
+                                               radius=int(size * radius_ratio), fill=255)
+        plate.paste(grad, (0, 0), mask)
+    else:
+        plate = grad
+
+    # 左上角一层很淡的高光，避免纯色死板
+    glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((-size * 0.35, -size * 0.55, size * 0.85, size * 0.55),
+               fill=(255, 255, 255, 26))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, size * 0.05)))
+    if radius_ratio > 0:
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1),
+                                               radius=int(size * radius_ratio), fill=255)
+        glow.putalpha(Image.composite(glow.getchannel("A"),
+                                      Image.new("L", (size, size), 0), mask))
+    plate = Image.alpha_composite(plate, glow)
+    return plate
+
+
+def blue_globe_icon(size, radius_ratio=0.0, glyph_margin=0.20):
+    icon = blue_plate(size, radius_ratio)
+    icon.alpha_composite(wire_globe(size, (255, 255, 255, 255), glyph_margin))
+    return icon
+
+
 def sileo_icon(size=1024):
-    """透明底 + 深色线稿地球（不带任何底板）。"""
-    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    canvas.alpha_composite(wire_globe(size, INK, 0.10))
-    return canvas
+    """H：蓝底 + 白色线稿地球。满幅输出，圆角交给 Sileo。"""
+    return blue_globe_icon(size, radius_ratio=0.0, glyph_margin=0.19).convert("RGB")
 
 
 def rounded_tile(size, radius_ratio=0.235, scale_glyph=1.0):
-    # 保留函数签名给旧调用，实际不再画圆角底。
-    return wire_globe(size, INK, 0.12 / max(0.5, scale_glyph))
+    return blue_globe_icon(size, radius_ratio=radius_ratio,
+                           glyph_margin=0.19 * max(0.9, scale_glyph))
 
 
 def module_icon(width, height):
+    """CC 模块列表图标：35×48 画布里放一个蓝底圆角方块 + 白地球。"""
     ss = 4
     W, H = width * ss, height * ss
-    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    side = min(W, H)
-    g = wire_globe(side, INK, 0.10)
-    canvas.alpha_composite(g, ((W - side) // 2, (H - side) // 2))
-    return canvas.resize((width, height), Image.Resampling.LANCZOS)
+    side = W
+    tile = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    top = (H - side) // 2
+    plate = blue_plate(side, radius_ratio=0.235)
+    tile.alpha_composite(plate, (0, top))
+    tile.alpha_composite(wire_globe(side, (255, 255, 255, 255), 0.19), (0, top))
+    return tile.resize((width, height), Image.Resampling.LANCZOS)
 
 
 def save(image, path):

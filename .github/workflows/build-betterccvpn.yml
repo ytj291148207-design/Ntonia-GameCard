@@ -1,4 +1,4 @@
-name: Build VPN切换 0.4.1
+name: Build VPN切换 0.4.2
 
 on:
   push:
@@ -54,8 +54,8 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
           mkdir -p dist
-          cp packages/*.deb "dist/VPN切换_0.4.1_rootless.deb"
-          dpkg-deb -f "dist/VPN切换_0.4.1_rootless.deb" Package Version Architecture Depends
+          cp packages/*.deb "dist/VPN切换_0.4.2_rootless.deb"
+          dpkg-deb -f "dist/VPN切换_0.4.2_rootless.deb" Package Version Architecture Depends
 
           MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
           test -x "$MODULE"
@@ -70,8 +70,8 @@ jobs:
           assert d['CFBundleName'] == 'VPN切换'
           assert d['CFBundleExecutable'] == 'BetterCCVPN'
           assert d['NSPrincipalClass'] == 'BCVModule'
-          assert d['CFBundleShortVersionString'] == '0.4.1'
-          assert d['CFBundleVersion'] == '12'
+          assert d['CFBundleShortVersionString'] == '0.4.2'
+          assert d['CFBundleVersion'] == '13'
           assert d['CCSModuleSize']['Portrait']['Width'] == 1
           PY
 
@@ -84,12 +84,12 @@ jobs:
           export PATH="$HOME/theos/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           cd VPNControlCenter
           chmod +x roothide-repack.sh
-          ./roothide-repack.sh "dist/VPN切换_0.4.1_rootless.deb" "dist/VPN切换_0.4.1_RootHide.deb"
+          ./roothide-repack.sh "dist/VPN切换_0.4.2_rootless.deb" "dist/VPN切换_0.4.2_RootHide.deb"
           shasum -a 256 dist/*.deb
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VPN切换-0.4.1-${{ github.run_number }}
+          name: VPN切换-0.4.2-${{ github.run_number }}
           path: VPNControlCenter/dist/*.deb
           if-no-files-found: error
           retention-days: 30
@@ -99,11 +99,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v0.4.1-test-${GITHUB_RUN_NUMBER}"
+          TAG="v0.4.2-test-${GITHUB_RUN_NUMBER}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" VPNControlCenter/dist/*.deb --clobber
           else
-            gh release create "$TAG" VPNControlCenter/dist/*.deb               --title "VPN切换 0.4.1 测试 ${GITHUB_RUN_NUMBER}"               --notes "Rootless + RootHide 测试包（无根 / 隐根）"
+            gh release create "$TAG" VPNControlCenter/dist/*.deb               --title "VPN切换 0.4.2 测试 ${GITHUB_RUN_NUMBER}"               --notes "Rootless + RootHide 测试包（无根 / 隐根）"
           fi
 
       - name: Publish debs to dist branch
@@ -117,4 +117,4 @@ jobs:
           cp VPNControlCenter/dist/*.deb dist/
           git add -f dist
           git commit -m "VPN切换 0.3.4 test ${GITHUB_RUN_NUMBER}"
-          git push -f origin "HEAD:refs/heads/dist-0.4.1"
+          git push -f origin "HEAD:refs/heads/dist-0.4.2"

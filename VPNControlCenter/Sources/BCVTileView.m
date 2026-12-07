@@ -199,12 +199,12 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     if (side <= 0.0) return;
     CGPoint center = CGPointMake(size.width / 2.0, size.height / 2.0);
 
-    CGFloat globeRadius = side * 0.245;
-    CGFloat orbitRadius = side * 0.385;
+    CGFloat globeRadius = side * 0.272;
+    CGFloat orbitRadius = side * 0.354;   // B：外圈细环，约 1.30×地球半径
 
-    _globe.lineWidth = MAX(2.0, side * 0.070);
-    _orbitTrack.lineWidth = MAX(0.9, side * 0.022);
-    _pulseRing.lineWidth = MAX(0.9, side * 0.026);
+    _globe.lineWidth = MAX(1.8, side * 0.036);
+    _orbitTrack.lineWidth = MAX(0.8, side * 0.014);   // 细环
+    _pulseRing.lineWidth = MAX(0.8, side * 0.022);
 
     CGRect globeRect = CGRectMake(center.x - globeRadius, center.y - globeRadius,
                                   globeRadius * 2.0, globeRadius * 2.0);
@@ -228,7 +228,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     // 涟漪从地球外沿扩散出去：路径以地球圆心为中心，
     // 同时必须给 layer 一个覆盖整个 glyph 的 bounds，
     // 否则 transform.scale 会绕 (0,0) 放大，光波会整体往右下漂。
-    CGFloat rippleRadius = globeRadius + _globe.lineWidth * 0.9;
+    CGFloat rippleRadius = globeRadius + _globe.lineWidth * 0.75;
     UIBezierPath *ripplePath = [UIBezierPath bezierPathWithOvalInRect:
         CGRectMake(center.x - rippleRadius, center.y - rippleRadius,
                    rippleRadius * 2.0, rippleRadius * 2.0)];
@@ -238,7 +238,7 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 
     // 尾巴：从 -tailSpan 到 0（头部在 3 点钟方向），由 cometLayer 整体旋转。
     // 做一个“头粗尾尖”的水滴形，而不是等宽圆弧——等宽弧看起来像进度环。
-    CGFloat tailThickness = MAX(1.9, side * 0.060);
+    CGFloat tailThickness = MAX(1.7, side * 0.050);
     UIBezierPath *tailPath = [UIBezierPath bezierPath];
     const NSInteger tailSteps = 64;
     for (NSInteger i = 0; i <= tailSteps; i++) {
@@ -272,11 +272,11 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
                                          center.y / size.height);
 
     CGPoint head = CGPointMake(center.x + orbitRadius, center.y);
-    CGFloat haloSize = side * 0.235;
+    CGFloat haloSize = side * 0.200;
     _headHalo.bounds = CGRectMake(0, 0, haloSize, haloSize);
     _headHalo.position = head;
 
-    CGFloat dotDiameter = MAX(3.2, side * 0.078);
+    CGFloat dotDiameter = MAX(3.0, side * 0.064);
     _headDot.bounds = CGRectMake(0, 0, dotDiameter, dotDiameter);
     _headDot.position = head;
     _headDot.cornerRadius = dotDiameter / 2.0;
@@ -418,10 +418,13 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     BCVSetLayerValue(_globeFill, @"fillColor",
                      BCVCGColor((on ? [bright colorWithAlphaComponent:0.16] : [UIColor clearColor]).CGColor),
                      animated, 0.32);
-    BCVSetLayerValue(_orbitTrack, @"strokeColor",
-                     BCVCGColor([[UIColor whiteColor] colorWithAlphaComponent:0.22].CGColor),
-                     animated, 0.20);
-    BCVSetLayerValue(_orbitTrack, @"opacity", @(busy ? 1.0 : 0.0), animated, 0.20);
+    // B 方案：外圈细环常驻。未连接白色淡环，连上后跟随地球变蓝并稍微提亮；
+    // 连接中再亮一档，作为彗星轨道的底环。
+    UIColor *ringColor = on
+        ? [bright colorWithAlphaComponent:busy ? 0.85 : 0.55]
+        : [[UIColor whiteColor] colorWithAlphaComponent:busy ? 0.62 : 0.36];
+    BCVSetLayerValue(_orbitTrack, @"strokeColor", BCVCGColor(ringColor.CGColor), animated, 0.28);
+    BCVSetLayerValue(_orbitTrack, @"opacity", @1.0, animated, 0.20);
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,
