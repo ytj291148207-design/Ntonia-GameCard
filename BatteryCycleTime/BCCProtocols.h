@@ -38,8 +38,8 @@ typedef struct CCUILayoutSize {
 @end
 
 // 控制中心发给模块的上下文。requestExpandModule / requestCollapseModule 是
-// 「以编程方式展开/收起自己」的入口，1×1 模块单击时要靠它把 platter 撑开，
-// 光靠把触摸让给底板并不可靠——不同系统版本挂 tap 手势的位置不一样。
+// 「以编程方式展开/收起自己」的官方入口，但它是异步派发的，单击时作为兜底使用；
+// 主路径直接命令模块容器（setExpanded:animated:），抬手就进转场动画。
 @protocol CCUIContentModuleContext <NSObject>
 @optional
 - (void)requestExpandModule;

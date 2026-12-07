@@ -56,26 +56,47 @@ def platter(img, box, radius, light):
 # ---------- 图形 ----------
 # 直接对原 Logo 做通道分离再重新上色，形状和原图 100% 一致；
 # 手绘重画在 42pt 下会把射线缩成小刺，观感和真机对不上。
-_SRC = Image.open(os.path.join(HERE, "CCResources", "Logo@3x.png")).convert("RGBA")
-# 裁掉透明边：真机上也会做同样处理，否则实体只占图框的 84%，视觉上又小又偏左上。
-_SRC = _SRC.crop(_SRC.split()[-1].getbbox())
+_COLOR = Image.open(os.path.join(HERE, "CCResources", "LogoColor@3x.png")).convert("RGBA")
+_S = _COLOR.size[0]
+_K = _S / 96.0
+
+# 月牙沿用原图形状；太阳换成新的 ☀️（12 条短粗光芒），和磁贴资源一致。
+_MOON = Image.new("L", _COLOR.size, 0)
+_mp = _MOON.load(); _cp = _COLOR.load()
+for y in range(_S):
+    for x in range(_S):
+        r, g, b, a = _cp[x, y]
+        if a > 40 and b > 140 and (b - r) > 55:
+            _mp[x, y] = a
+
+_SUN = Image.new("L", _COLOR.size, 0)
+_sd = ImageDraw.Draw(_SUN)
+_cx, _cy, _r = 33.0 * _K, 33.0 * _K, 15.5 * _K
+for i in range(12):
+    _a = math.radians(i * 30)
+    _c, _si = math.cos(_a), math.sin(_a)
+    x1, y1 = _cx + _c * 1.30 * _r, _cy + _si * 1.30 * _r
+    x2, y2 = _cx + _c * 1.72 * _r, _cy + _si * 1.72 * _r
+    w = max(1, int(round(0.36 * _r)))
+    _sd.line([round(x1), round(y1), round(x2), round(y2)], fill=255, width=w)
+    cap = w / 2.0
+    for (x, y) in ((x1, y1), (x2, y2)):
+        _sd.ellipse([round(x - cap), round(y - cap), round(x + cap), round(y + cap)], fill=255)
+_sd.ellipse([round(_cx - _r), round(_cy - _r), round(_cx + _r), round(_cy + _r)], fill=255)
+
+_BBOX = Image.new("L", _COLOR.size, 255).getbbox()
+from PIL import ImageChops
+_UNION = ImageChops.lighter(_SUN, _MOON)
+_BBOX = _UNION.getbbox()
 
 
 def recolored(sun_color, moon_color):
-    im = _SRC.copy()
-    pix = im.load()
-    w, h = im.size
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = pix[x, y]
-            if a == 0:
-                continue
-            if r > 150 and (r - b) > 40:
-                c = sun_color
-            else:
-                c = moon_color
-            pix[x, y] = (c[0], c[1], c[2], int(a * c[3] / 255))
-    return im
+    out = Image.new("RGBA", _COLOR.size, (0, 0, 0, 0))
+    for mask, color in ((_SUN, sun_color), (_MOON, moon_color)):
+        layer = Image.new("RGBA", _COLOR.size, color)
+        layer.putalpha(mask)
+        out = Image.alpha_composite(out, layer)
+    return out.crop(_BBOX)
 
 
 def draw_logo(img, cx, cy, side, sun_color, moon_color, style="fill", badge=None):
@@ -121,14 +142,14 @@ SCHEMES = [
 def tile(img, ox, oy, scheme, light):
     side = 75.0
     platter(img, (ox, oy, ox + side, oy + side), 18, light)
-    draw_logo(img, ox + side / 2, oy + side / 2, 42 * scheme.get("scale", 1.0),
+    draw_logo(img, ox + side / 2, oy + side / 2, 38 * scheme.get("scale", 1.0),
               scheme["sun"], scheme["moon"], badge=scheme["badge"])
 
 
 def wide_tile(img, ox, oy, w, scheme, light):
     h = 75.0
     platter(img, (ox, oy, ox + w, oy + h), 18, light)
-    draw_logo(img, ox + 37.5, oy + h / 2, 42, scheme["sun"], scheme["moon"], badge=scheme["badge"])
+    draw_logo(img, ox + 37.5, oy + h / 2, 38, scheme["sun"], scheme["moon"], badge=scheme["badge"])
     # 右侧留出模块名，模拟 2×1 展开前的宽格
     d = ImageDraw.Draw(img)
     f = font(FONT_CN_MED, 13)
@@ -181,7 +202,7 @@ def overview(path):
     desc_f = font(FONT_CN, 11.5)
 
     d.text((px(34), px(26)), "磁贴图标 · 黑白方案对比", font=title_f, fill=WHITE)
-    d.text((px(34), px(62)), "75pt 磁贴 / 42pt 图标，按真机 1×1 尺寸绘制", font=desc_f,
+    d.text((px(34), px(62)), "75pt 磁贴 / 38pt 图标，按真机 1×1 尺寸绘制", font=desc_f,
            fill=(255, 255, 255, 140))
 
     col_dark, col_light = 542.0, 678.0

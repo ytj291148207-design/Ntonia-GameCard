@@ -15,6 +15,8 @@
 //  手指按住一秒再抬起，只要没移动照样会被认成单击；这时 CC 已经在编辑态里，
 //  再补一条展开/收起命令就会把模块容器卡在动画中间，表现为整个控制中心点不动。
 //  现在 0.6 秒以上的按压不当作单击，被系统长按接管过的那一次抬手也作废。
+//  展开改由容器的 setExpanded:animated: 同步触发，抬手就进转场动画，不再等
+//  requestExpandModule 的异步派发；内容用 alpha 淡入淡出跟着 platter 形变走。
 //
 //  4.24.8 起不再自己铺任何底色：底板完全交给系统那层 platter 毛玻璃，
 //  它会跟着壁纸 / 背景取样，深浅和偏色都是系统在算，模糊透过来的颜色每处都不一样。
@@ -179,11 +181,7 @@ static NSString *BCCPercentText(double part, double total) {
 // 单击整格时回调控制器，由它去请求 CC 展开/收起。
 @property (nonatomic, copy) void (^tapHandler)(void);
 - (void)refresh;
-@end
-
-@interface BCCPanelView ()
-// 按下反馈：touchesBegan / Cancelled 先于方法定义调用，这里补个声明避免「找不到方法」。
-- (void)pressIcon:(BOOL)pressed;
+- (void)setExpanded:(BOOL)expanded animated:(BOOL)animated;
 @end
 
 @implementation BCCPanelView {
@@ -266,115 +264,22 @@ static NSString *BCCPercentText(double part, double total) {
     return icon;
 }
 
-#pragma mark 黑白磁贴图标
+#pragma mark 磁贴图标
 
-// 把彩色 Logo 重新上色，并按 alpha 裁掉透明边。
-//
-// 为什么要裁：Logo.png 四周有约 12% 的空边，42pt 的图框里实体只占 35pt，
-// 看起来又小又偏左上；裁完实体正好占满 42pt，位置也回到格子正中。
-//
-// 为什么要自己扫像素：太阳和月牙是两个色相，用 template rendering 会把它们
-// 压成同一块白，失去「日 / 月」两个图形；这里按 R-B 的差值把两者分开，
-// 再分别上色，黑白方案才能做出「太阳纯白、月牙灰」这种层次。
-static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonColor) {
-    CGImageRef cg = source.CGImage;
-    if (!cg) return source;
-
-    size_t width = CGImageGetWidth(cg);
-    size_t height = CGImageGetHeight(cg);
-    if (width == 0 || height == 0) return source;
-
-    size_t bytesPerRow = width * 4;
-    uint8_t *buffer = calloc(height, bytesPerRow);
-    if (!buffer) return source;
-
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(buffer, width, height, 8, bytesPerRow, space,
-                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
-    if (!ctx) {
-        free(buffer);
-        return source;
-    }
-    CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), cg);
-
-    CGFloat sr = 1, sg = 1, sb = 1, sa = 1;
-    CGFloat mr = 1, mg = 1, mb = 1, ma = 1;
-    [sunColor getRed:&sr green:&sg blue:&sb alpha:&sa];
-    [moonColor getRed:&mr green:&mg blue:&mb alpha:&ma];
-
-    size_t minX = width, minY = height, maxX = 0, maxY = 0;
-    BOOL found = NO;
-
-    for (size_t y = 0; y < height; y++) {
-        uint8_t *row = buffer + y * bytesPerRow;
-        for (size_t x = 0; x < width; x++) {
-            uint8_t *p = row + x * 4;
-            uint8_t a = p[3];
-            if (a < 8) {
-                p[0] = p[1] = p[2] = p[3] = 0;
-                continue;
-            }
-            // 原图太阳是 (240,176,64)，月牙是 (80,112,240)：R-B 差值是稳定的分界线。
-            BOOL isSun = (p[0] > 150 && (int)p[0] - (int)p[2] > 40);
-            CGFloat r = isSun ? sr : mr;
-            CGFloat g = isSun ? sg : mg;
-            CGFloat b = isSun ? sb : mb;
-            CGFloat k = (CGFloat)a / 255.0 * (isSun ? sa : ma);
-            p[0] = (uint8_t)lround(r * 255.0 * k);
-            p[1] = (uint8_t)lround(g * 255.0 * k);
-            p[2] = (uint8_t)lround(b * 255.0 * k);
-
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            found = YES;
-        }
-    }
-
-    if (!found) {
-        CGContextRelease(ctx);
-        free(buffer);
-        return source;
-    }
-
-    CGImageRef full = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
-    free(buffer);
-    if (!full) return source;
-
-    // CGBitmapContext 的原点在左下，裁剪用的是图像坐标（左上原点），y 要翻一次。
-    CGRect crop = CGRectMake((CGFloat)minX,
-                             (CGFloat)(height - maxY - 1),
-                             (CGFloat)(maxX - minX + 1),
-                             (CGFloat)(maxY - minY + 1));
-    CGImageRef sub = CGImageCreateWithImageInRect(full, crop);
-    CGImageRelease(full);
-    if (!sub) return source;
-
-    UIImage *result = [UIImage imageWithCGImage:sub
-                                          scale:source.scale
-                                    orientation:source.imageOrientation];
-    CGImageRelease(sub);
-    return result;
-}
-
-// 格子里显示的是 Logo.png：透明底，只有太阳和月牙，不带那块深色圆角板。
-// 取不到就退回列表用的 Icon.png，至少不会空着。
-//
-// 4.4.2 起磁贴图标走黑白：日月同为纯白（方案 A），
-// 彩色留给展开卡里的渐变比例条，磁贴这格只做「看得清」这一件事。
+// 42pt -> 38pt，并把资源裁到紧贴内容，图标天生居中。
+// 4.4.3 起 Logo.png 本身就是白色 ☀️（12 条短粗光芒）+ 白色月牙，
+// 不再运行时重着色；彩色只留给展开卡里的渐变比例条。
 - (UIImage *)moduleLogo {
     static UIImage *logo = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSBundle *bundle = [NSBundle bundleForClass:[BCCPanelView class]];
-        UIImage *raw = [UIImage imageNamed:@"Logo" inBundle:bundle compatibleWithTraitCollection:nil];
-        if (!raw) raw = [self moduleIcon];
-        logo = BCCTintedLogo(raw, [UIColor colorWithWhite:1.0 alpha:1.0],
-                                  [UIColor colorWithWhite:1.0 alpha:1.0]);
-        if (!logo) logo = raw;
+        logo = [UIImage imageNamed:@"Logo" inBundle:bundle compatibleWithTraitCollection:nil];
+        if (!logo) {
+            NSString *path = [bundle pathForResource:@"Logo" ofType:@"png"];
+            if (path) logo = [UIImage imageWithContentsOfFile:path];
+        }
+        if (!logo) logo = [self moduleIcon];
     });
     return logo;
 }
@@ -384,7 +289,7 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     if (!self) return self;
     self.backgroundColor = [UIColor clearColor];
     // 整格自己接单击：不同系统版本把 tap 手势挂在 platter / 容器上的位置不一样，
-    // 靠「不吃触摸、让给底板」并不可靠。这里由自己调 requestExpandModule 展开。
+    // 靠「不吃触摸、让给底板」并不可靠。这里由自己命令模块容器展开。
     // cancelsTouchesInView 必须是 NO：否则 CC 自己的长按手势收不到完整触摸，
     // 编辑模式会更难进；单击的时长判断在 handleTap: 里做。
     UITapGestureRecognizer *tap =
@@ -412,13 +317,13 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     _compactIcon.contentMode = UIViewContentModeScaleAspectFit;
     _compactIcon.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:_compactIcon];
-    // 磁贴里的 logo 从 36pt 放到 42pt。Logo.png 自带约 12% 透明边，
-    // 42 正好让太阳/月牙的实体部分比原来大一圈，又不至于顶满格子。
+    // 4.4.3：按「缩小一点点」从 42pt 收到 38pt。新 Logo 资源已裁到紧贴内容，
+    // 38pt 就是实体的实际大小，centerX / centerY 约束保证在格子里正中。
     [NSLayoutConstraint activateConstraints:@[
         [_compactIcon.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [_compactIcon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-        [_compactIcon.widthAnchor constraintEqualToConstant:42],
-        [_compactIcon.heightAnchor constraintEqualToConstant:42],
+        [_compactIcon.widthAnchor constraintEqualToConstant:38],
+        [_compactIcon.heightAnchor constraintEqualToConstant:38],
     ]];
 
     // ---- 展开态 ----
@@ -533,12 +438,10 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     [super touchesBegan:touches withEvent:event];
     _touchDownTime = CACurrentMediaTime();
     _touchCancelTime = 0;
-    [self pressIcon:YES];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesEnded:touches withEvent:event];
-    [self pressIcon:NO];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -547,21 +450,6 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     // 留常驻标记会让下一次单击无故失效。
     _touchCancelTime = CACurrentMediaTime();
     _touchDownTime = 0;
-    [self pressIcon:NO];
-}
-
-// 按下时给一点缩放反馈：不用等转场动画开始就已经有回应，点击才「跟手」。
-- (void)pressIcon:(BOOL)pressed {
-    if (self.expanded) return;
-    CGFloat scale = pressed ? 0.92 : 1.0;
-    [UIView animateWithDuration:(pressed ? 0.10 : 0.16)
-                          delay:0.0
-                        options:(UIViewAnimationOptionBeginFromCurrentState |
-                                 UIViewAnimationOptionAllowUserInteraction)
-                     animations:^{
-        self->_compactIcon.transform = CGAffineTransformMakeScale(scale, scale);
-        self->_compactIcon.alpha = pressed ? 0.86 : 1.0;
-    } completion:nil];
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)gesture {
@@ -583,18 +471,34 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
 }
 
 - (void)setExpanded:(BOOL)expanded {
+    [self setExpanded:expanded animated:NO];
+}
+
+// 内容切换用 alpha 渐变：hidden 不参与动画，转场一开始就把三列 / 进度条
+// 整块「啪」地亮出来，和系统 platter 从 1×1 撑开的形变完全对不上，
+// 这就是「过渡不自然」的来源。现在两类内容互相淡入淡出，跟着形变走。
+- (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
     _expanded = expanded;
-    _compactIcon.hidden = expanded;
-    if (!expanded) {
-        // 收起时把按下反馈复位，否则下次显示会停在缩小 / 半透明的状态。
-        _compactIcon.transform = CGAffineTransformIdentity;
-        _compactIcon.alpha = 1.0;
+    _compactIcon.hidden = NO;
+    _contentView.hidden = NO;
+
+    CGFloat iconAlpha = expanded ? 0.0 : 1.0;
+    CGFloat contentAlpha = expanded ? 1.0 : 0.0;
+
+    if (animated) {
+        [UIView animateWithDuration:0.34
+                              delay:0.0
+                            options:(UIViewAnimationOptionCurveEaseInOut |
+                                     UIViewAnimationOptionBeginFromCurrentState |
+                                     UIViewAnimationOptionAllowUserInteraction)
+                         animations:^{
+            self->_compactIcon.alpha = iconAlpha;
+            self->_contentView.alpha = contentAlpha;
+        } completion:nil];
+    } else {
+        _compactIcon.alpha = iconAlpha;
+        _contentView.alpha = contentAlpha;
     }
-    NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot,
-                               _sunIcon, _moonIcon, _onPercentLabel, _offPercentLabel,
-                               _barTrack, _footerLabel];
-    for (UIView *view in expandedViews) view.hidden = !expanded;
-    for (UIView *box in _statBoxes) box.hidden = !expanded;
     [self setNeedsLayout];
 }
 
@@ -725,11 +629,9 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     CGFloat height = self.bounds.size.height;
     if (width <= 1 || height <= 1) return;
 
-    if (!self.expanded) {
-        // 收起态只有一枚 logo，位置交给约束，这里不用管。
-        return;
-    }
-
+    // 不再在收起态提前 return：收起转场里 platter 的 bounds 会一路缩回 1×1，
+    // 如果这时冻结展开内容的布局，淡出的还是一张「大尺寸」的卡，和形变对不上。
+    // 让布局始终跟着当前 bounds 走，收起态下 alpha 为 0，看不见但 frame 是对的。
     // 展开内容容器：bounds 仍按整卡尺寸，transform 负责缩到 90%。
     _contentView.bounds = CGRectMake(0, 0, width, height);
     _contentView.center = CGPointMake(width / 2.0, height / 2.0);
@@ -905,7 +807,7 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
 #pragma mark 单击展开
 
 // 轻点就要展开，但 CC 原生只把「长按」当展开，第三方模块的轻点默认不做事。
-// 所以自己把这条链路走通：先问 CCUIContentModuleContext，不灵再命令模块容器。
+// 所以自己把这条链路走通：直接命令模块容器做带动画的转场，官方 context 作兜底。
 - (void)toggleExpansion {
     // 编辑态判断下沉到 commandContainerExpanded:（那里看的就是容器自己的 isEditing）。
     // 上一版在这里先拦一道，isEditing 一旦被系统多挂一会儿，所有单击都会被吞掉；
@@ -920,8 +822,7 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
 - (void)expandOnce {
     if (self.expanded) return;
 
-    // 0.12 秒只防连点双击。上一版是 0.5 秒节流，用户点第二下时正卡在窗口里，
-    // 表现就是「有时候点了没反应」。
+    // 0.12 秒只防连点双击，不做长时间节流。
     NSTimeInterval now = CACurrentMediaTime();
     if (now - _lastCommandTime < 0.12) return;
     _lastCommandTime = now;
@@ -929,27 +830,35 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     NSUInteger token = ++_commandToken;
     _pendingExpand = YES;
 
-    id context = self.moduleContext;
-    if (context && [context respondsToSelector:@selector(requestExpandModule)]) {
-        ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestExpandModule));
-    } else {
-        [self commandContainerExpanded:YES];
-        _pendingExpand = NO;
-        return;
+    // 4.4.3：先同步命令模块容器。CC 的 requestExpandModule 是异步派发的，
+    // 等它转一圈再启动转场，抬手到动画之间总有一小段可感知的空窗；
+    // 容器的 setExpanded:animated: 是同一个转场的同步入口，抬手就动，才跟手。
+    BOOL sent = [self commandContainerExpanded:YES];
+    if (!sent) {
+        // 容器找不到（类名对不上 / 正在编辑）才退回官方入口。
+        id context = self.moduleContext;
+        if (context && [context respondsToSelector:@selector(requestExpandModule)]) {
+            ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestExpandModule));
+        }
     }
 
-    // 官方入口是异步的。0.12 秒（约 7 帧）还没收到 willTransition，
-    // 说明这条链在这个系统版本上不生效，直接补一条容器命令。
-    // 上一版等的是 0.55 秒，那半秒空窗就是「不跟手」的来源。
+    // 0.30 秒后如果转场始终没开始（容器那条链在这个版本上没生效），
+    // 再用官方入口补一次。正常路径下 willTransition 会让 token 失效，
+    // 所以这段延迟不会拖慢点击，也不会和已启动的动画撞车。
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_commandToken != token) return;
         if (!strongSelf->_pendingExpand) return;
         strongSelf->_pendingExpand = NO;
         if (strongSelf.expanded) return;
-        [strongSelf commandContainerExpanded:YES];
+        id context = strongSelf.moduleContext;
+        if (context && [context respondsToSelector:@selector(requestExpandModule)]) {
+            ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestExpandModule));
+        } else {
+            [strongSelf commandContainerExpanded:YES];
+        }
     });
 }
 
@@ -963,21 +872,26 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     NSUInteger token = ++_commandToken;
     _pendingExpand = NO;
 
-    id context = self.moduleContext;
-    if (context && [context respondsToSelector:@selector(requestCollapseModule)]) {
-        ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestCollapseModule));
-    } else {
-        [self commandContainerExpanded:NO];
-        return;
+    BOOL sent = [self commandContainerExpanded:NO];
+    if (!sent) {
+        id context = self.moduleContext;
+        if (context && [context respondsToSelector:@selector(requestCollapseModule)]) {
+            ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestCollapseModule));
+        }
     }
 
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_commandToken != token) return;
         if (!strongSelf.expanded) return;
-        [strongSelf commandContainerExpanded:NO];
+        id context = strongSelf.moduleContext;
+        if (context && [context respondsToSelector:@selector(requestCollapseModule)]) {
+            ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestCollapseModule));
+        } else {
+            [strongSelf commandContainerExpanded:NO];
+        }
     });
 }
 
@@ -1025,10 +939,9 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
         if ([NSStringFromClass([vc class]) rangeOfString:@"ModuleContainer"].location == NSNotFound) continue;
         if (vc.isEditing) return NO;
 
-        if ([vc respondsToSelector:single]) {
-            ((void (*)(id, SEL))objc_msgSend)(vc, single);
-            return YES;
-        }
+        // 带 animated: 的入口排在最前。expandModule / collapseModule 只是
+        // 「改状态」，不带动画参数，直接调会让 platter 瞬间跳到展开尺寸；
+        // 4.4.2 把它排第一，正是「过渡不自然」的另一个来源。
         if ([vc respondsToSelector:animated]) {
             ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, animated, want, YES);
             return YES;
@@ -1037,7 +950,11 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
             ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, privateAnimated, want, YES);
             return YES;
         }
-        // 兜底的兜底：容器一定有 setExpanded:，不带动画也比什么都不做强。
+        if ([vc respondsToSelector:single]) {
+            ((void (*)(id, SEL))objc_msgSend)(vc, single);
+            return YES;
+        }
+        // 兜底的兜底：不带动画也比什么都不做强。
         if ([vc respondsToSelector:plain]) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(vc, plain, want);
             return YES;
@@ -1052,7 +969,7 @@ static UIImage *BCCTintedLogo(UIImage *source, UIColor *sunColor, UIColor *moonC
     _pendingExpand = NO;
 
     self.expanded = willTransition;
-    [self.panel setExpanded:willTransition];
+    [self.panel setExpanded:willTransition animated:YES];
     [self.panel refresh];
     if (willTransition) [self startTimerIfNeeded]; else [self stopTimer];
 }
