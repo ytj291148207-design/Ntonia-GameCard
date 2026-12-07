@@ -18,6 +18,9 @@ static NSString * const BCCPrefsDomain = @"com.netskao.batterycycletime.cc";
 static NSString * const BCCSpinEnabledKey = @"CCSunSpinEnabled";
 static NSString * const BCCSpinSecondsKey = @"CCSunSpinSeconds";
 
+@interface BCCModuleSettingsController : PSListController
+@end
+
 @implementation BCCModuleSettingsController
 
 - (NSArray *)specifiers {
