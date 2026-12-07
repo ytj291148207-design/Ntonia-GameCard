@@ -100,6 +100,11 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     NSMutableArray<UIGestureRecognizer *> *_blockedAncestorPans;
     BOOL _panBlockActive;
+
+    UIPanGestureRecognizer *_listPan;
+    CGFloat _listPanStartOffset;
+    BOOL _dragSelectMode;
+    __weak BCVRowView *_dragRow;
 }
 
 #pragma mark - 生命周期
@@ -219,7 +224,16 @@ static const CGFloat kBCVPanelSideInset = 12.0;
     _scrollView = [[BCVScrollView alloc] initWithFrame:CGRectZero];
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     _scrollView.contentInset = UIEdgeInsetsMake(2.0, 0.0, 8.0, 0.0);
+    // 不用 UIScrollView 自己的 pan：在控制中心容器里它拿不到稳定的连续手势，
+    // 表现就是“不跟手”。改由面板上的自定义 pan 直接驱动 contentOffset。
+    _scrollView.panGestureRecognizer.enabled = NO;
     [_panelView addSubview:_scrollView];
+
+    _listPan = [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                       action:@selector(bcv_handleListPan:)];
+    _listPan.maximumNumberOfTouches = 1;
+    _listPan.cancelsTouchesInView = YES;
+    [_panelView addGestureRecognizer:_listPan];
 
     _rowsStack = [[UIStackView alloc] initWithFrame:CGRectZero];
     _rowsStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -341,7 +355,7 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 // 展开时列表要独占上下滑；控制中心外层的“下拉收起”pan 会和它抢。
 // 列表能滚就临时关掉外层 pan，收起改为点卡片外。
 - (void)bcv_updateAncestorPanGestures {
-    BOOL shouldBlock = _expanded && [self bcv_listCanScroll];
+    BOOL shouldBlock = _expanded;
     if (!shouldBlock && _panBlockActive && _expanded) return;
     if (shouldBlock == _panBlockActive) {
         if (shouldBlock) {
@@ -368,6 +382,70 @@ static const CGFloat kBCVPanelSideInset = 12.0;
             gesture.enabled = YES;
         }
         [_blockedAncestorPans removeAllObjects];
+    }
+}
+
+#pragma mark - 手指跟随
+
+- (BCVRowView *)bcv_rowAtPoint:(CGPoint)point {
+    for (BCVRowView *row in _rows) {
+        CGPoint local = [row convertPoint:point fromView:_scrollView];
+        if (CGRectContainsPoint(row.bounds, local)) return row;
+    }
+    return nil;
+}
+
+- (void)bcv_setDragRow:(BCVRowView *)row {
+    if (_dragRow == row) return;
+    _dragRow.highlighted = NO;
+    _dragRow = row;
+    _dragRow.highlighted = YES;
+    if (row) BCVHapticSelection();
+}
+
+- (void)bcv_handleListPan:(UIPanGestureRecognizer *)pan {
+    if (!_expanded) return;
+    UIScrollView *scrollView = _scrollView;
+    CGFloat minY = -scrollView.contentInset.top;
+    CGFloat maxY = MAX(minY, scrollView.contentSize.height + scrollView.contentInset.bottom -
+                              CGRectGetHeight(scrollView.bounds));
+    CGPoint point = [pan locationInView:scrollView];
+
+    switch (pan.state) {
+        case UIGestureRecognizerStateBegan:
+            _listPanStartOffset = scrollView.contentOffset.y;
+            _dragSelectMode = (maxY - minY <= 1.0);
+            _dragRow = nil;
+            if (_dragSelectMode) [self bcv_setDragRow:[self bcv_rowAtPoint:point]];
+            break;
+
+        case UIGestureRecognizerStateChanged:
+            if (_dragSelectMode) {
+                [self bcv_setDragRow:[self bcv_rowAtPoint:point]];
+            } else {
+                CGFloat y = _listPanStartOffset - [pan translationInView:scrollView].y;
+                y = MAX(minY, MIN(maxY, y));
+                [scrollView setContentOffset:CGPointMake(0, y) animated:NO];
+            }
+            break;
+
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled: {
+            if (_dragSelectMode) {
+                BCVRowView *row = _dragRow;
+                [self bcv_setDragRow:nil];
+                if (row) [self bcv_rowTapped:row];
+            } else {
+                CGFloat velocity = [pan velocityInView:scrollView].y;
+                CGFloat y = scrollView.contentOffset.y - velocity * 0.16;
+                y = MAX(minY, MIN(maxY, y));
+                [scrollView setContentOffset:CGPointMake(0, y) animated:YES];
+            }
+            break;
+        }
+
+        default:
+            break;
     }
 }
 
