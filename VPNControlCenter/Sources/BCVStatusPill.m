@@ -37,13 +37,38 @@
 }
 
 - (void)setState:(BCVStatusPillState)state text:(NSString *)text animated:(BOOL)animated {
-    NSString *stateKey = [NSString stringWithFormat:@"%ld|%@", (long)state, text ?: @""];
+    NSString *stateKey = [NSString stringWithFormat:@"%ld|%ld|%@", (long)state, (long)self.style, text ?: @""];
     if ([_stateKey isEqualToString:stateKey]) return;
     _stateKey = stateKey;
 
     UIColor *textColor;
     UIColor *dotColor;
     UIColor *background;
+
+    if (self.style == BCVStatusPillStyleOverlay) {
+        background = [UIColor colorWithWhite:0.0 alpha:0.30];
+        switch (state) {
+            case BCVStatusPillStateOn:
+                textColor = BCVColor(0x86F0A2, 1.0);
+                dotColor = BCVColor(0x34D158, 1.0);
+                break;
+            case BCVStatusPillStateBusy:
+                textColor = BCVColor(0x9CC8FF, 1.0);
+                dotColor = BCVColor(0x0A84FF, 1.0);
+                break;
+            default:
+                textColor = [UIColor colorWithWhite:1.0 alpha:0.86];
+                dotColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+                break;
+        }
+        _label.text = text;
+        _label.textColor = textColor;
+        _dot.backgroundColor = dotColor;
+        self.backgroundColor = background;
+        [self invalidateIntrinsicContentSize];
+        [self setNeedsLayout];
+        return;
+    }
 
     switch (state) {
         case BCVStatusPillStateOn:

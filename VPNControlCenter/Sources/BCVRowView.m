@@ -165,17 +165,15 @@
     _accentBar.backgroundColor = accent;
     _accentBar.hidden = !(connected || selected);
 
-    _baseColor = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.15]
-                           : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.12]
+    _baseColor = connected ? [UIColor colorWithWhite:1.0 alpha:0.93]
+                           : (selected ? [UIColor colorWithWhite:1.0 alpha:0.96]
                                        : BCVGlassRowColor());
-    _highlightColor = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.23]
-                                : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.20]
-                                            : BCVGlassRowPressedColor());
+    _highlightColor = [UIColor colorWithWhite:1.0 alpha:1.0];
     self.backgroundColor = _baseColor;
 
-    UIColor *border = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.30]
-                                 : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.32]
-                                             : BCVGlassBorderColor());
+    UIColor *border = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.55]
+                                 : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.55]
+                                             : [UIColor colorWithWhite:0.0 alpha:0.05]);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.layer.borderColor = border.CGColor;

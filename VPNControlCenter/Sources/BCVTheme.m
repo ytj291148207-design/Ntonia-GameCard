@@ -19,8 +19,8 @@ UIColor *BCVPanelBottomColor(void) { return BCVColor(0x05080F, 1.0); }
 UIColor *BCVGlassTextColor(void)          { return BCVColor(0x14202F, 1.0); }
 UIColor *BCVGlassSecondaryTextColor(void) { return BCVColor(0x5D6B80, 1.0); }
 UIColor *BCVGlassTertiaryTextColor(void)  { return BCVColor(0x7C8898, 1.0); }
-UIColor *BCVGlassRowColor(void)           { return [UIColor colorWithWhite:1.0 alpha:0.62]; }
-UIColor *BCVGlassRowPressedColor(void)    { return [UIColor colorWithWhite:1.0 alpha:0.86]; }
+UIColor *BCVGlassRowColor(void)           { return [UIColor colorWithWhite:1.0 alpha:0.80]; }
+UIColor *BCVGlassRowPressedColor(void)    { return [UIColor colorWithWhite:1.0 alpha:0.98]; }
 UIColor *BCVGlassBorderColor(void)        { return [UIColor colorWithWhite:0.0 alpha:0.065]; }
 UIColor *BCVGlassGreenTextColor(void)     { return BCVColor(0x15803A, 1.0); }
 UIColor *BCVGlassBlueTextColor(void)      { return BCVColor(0x0A6CFF, 1.0); }
