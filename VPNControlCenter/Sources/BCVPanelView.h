@@ -2,8 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// 展开面板背景：近不透明的深墨蓝，顶部一条蓝色高光，
-// 在模糊的控制中心背景上形成明确的边界和对比。
+// 展开面板容器：背景透明，完全露出 ControlCenterUIKit 画的
+// 随壁纸变色的原生毛玻璃 platter；这里只负责把内容裁成系统圆角。
 @interface BCVPanelView : UIView
 @property (nonatomic, assign) CGFloat cornerRadius;
 @end

@@ -39,8 +39,6 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
 @end
 
 @implementation BCVTileView {
-    UIVisualEffectView *_highlightGlass;
-    UIView *_highlightTint;
     UIView *_shakeHost;
     UIView *_pressView;
     UIView *_glyphView;
@@ -85,21 +83,9 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.motionEnabled = YES;
 
-    // 开启态：和“方向旋转锁”那类系统模块一样，铺一层原生透白玻璃。
-    // 未连接时完全透明，露出 ControlCenterUIKit 画的深色 platter。
-    _highlightGlass = [[UIVisualEffectView alloc] initWithEffect:
-                       [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialLight]];
-    _highlightGlass.userInteractionEnabled = NO;
-    _highlightGlass.layer.masksToBounds = YES;
-    _highlightGlass.layer.cornerCurve = kCACornerCurveContinuous;
-    _highlightGlass.alpha = 0.0;
-    [self insertSubview:_highlightGlass atIndex:0];
-
-    _highlightTint = [[UIView alloc] initWithFrame:self.bounds];
-    _highlightTint.userInteractionEnabled = NO;
-    _highlightTint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.88];
-    _highlightTint.alpha = 0.0;
-    [self insertSubview:_highlightTint atIndex:1];
+    // 背景完全交给系统 platter（providesOwnPlatter = NO）：
+    // 系统那层毛玻璃会随壁纸明暗/颜色自动变化，不在这里自绘任何底色。
+    // 开启态仅靠图标由白转蓝来表达，不叠加白色玻璃。
 
     _shakeHost = [[UIView alloc] initWithFrame:self.bounds];
     _shakeHost.userInteractionEnabled = NO;
@@ -424,9 +410,8 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
     BOOL on = _connected;
     BOOL busy = _busy;
 
-    // 背景完全交给 ControlCenterUIKit（providesOwnPlatter = NO）。
+    // 背景完全交给系统 platter（providesOwnPlatter = NO）：那层毛玻璃会随壁纸变色。
     // 这里只画地球：未连接白色，连上蓝色；连接中临时出现彗星。
-    // 开启后底变成透白，地球改用饱和蓝（浅蓝在白底上看不清）。
     UIColor *ink = on
         ? [UIColor colorWithRed:0.04 green:0.40 blue:0.98 alpha:1.0]
         : [UIColor colorWithWhite:1.0 alpha:0.95];
@@ -444,20 +429,6 @@ static void BCVSetLayerValue(CALayer *layer, NSString *keyPath, id value,
         : [[UIColor whiteColor] colorWithAlphaComponent:busy ? 0.62 : 0.36];
     BCVSetLayerValue(_orbitTrack, @"strokeColor", BCVCGColor(ringColor.CGColor), animated, 0.28);
     BCVSetLayerValue(_orbitTrack, @"opacity", @1.0, animated, 0.20);
-
-    // 开启 = 原生透白玻璃；关闭/断开过程淡出，露出系统深色 platter。
-    CGFloat glassAlpha = on ? 1.0 : 0.0;
-    if (animated) {
-        [UIView animateWithDuration:0.28 delay:0.0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-            self->_highlightGlass.alpha = glassAlpha;
-            self->_highlightTint.alpha = glassAlpha;
-        } completion:nil];
-    } else {
-        _highlightGlass.alpha = glassAlpha;
-        _highlightTint.alpha = glassAlpha;
-    }
 
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)[accent colorWithAlphaComponent:0.0].CGColor,

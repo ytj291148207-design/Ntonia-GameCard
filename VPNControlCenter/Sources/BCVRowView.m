@@ -165,14 +165,14 @@
     _accentBar.backgroundColor = accent;
     _accentBar.hidden = !(connected || selected);
 
-    // 白玻璃底上，行用纯白不透明才有层次；半透会透出壁纸颜色，显脏。
-    _baseColor = [UIColor whiteColor];
-    _highlightColor = [UIColor colorWithWhite:0.88 alpha:1.0];
+    // 系统毛玻璃上盖一层低透明黑玻璃：随壁纸透色但不脏，层次靠描边和透明度。
+    _baseColor = BCVGlassRowColor();
+    _highlightColor = BCVGlassRowPressedColor();
     self.backgroundColor = _baseColor;
 
-    UIColor *border = connected ? [BCVSuccessColor() colorWithAlphaComponent:0.60]
-                                 : (selected ? [BCVAccentColor() colorWithAlphaComponent:0.60]
-                                             : [UIColor colorWithWhite:0.0 alpha:0.045]);
+    UIColor *border = connected ? [BCVGlassGreenTextColor() colorWithAlphaComponent:0.85]
+                                 : (selected ? [BCVGlassBlueTextColor() colorWithAlphaComponent:0.85]
+                                             : BCVGlassBorderColor());
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.layer.borderColor = border.CGColor;

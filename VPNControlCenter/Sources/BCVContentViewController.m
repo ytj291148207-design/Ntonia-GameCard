@@ -217,18 +217,20 @@ static const CGFloat kBCVPanelSideInset = 12.0;
 
     _statusPill = [[BCVStatusPill alloc] initWithFrame:CGRectZero];
     _statusPill.translatesAutoresizingMaskIntoConstraints = NO;
-    _statusPill.style = BCVStatusPillStyleCard;
+    _statusPill.style = BCVStatusPillStyleOverlay;
     [_statusPill setState:BCVStatusPillStateOff text:@"未连接" animated:NO];
     [_headerView addSubview:_statusPill];
 
     _divider = [[UIView alloc] initWithFrame:CGRectZero];
     _divider.translatesAutoresizingMaskIntoConstraints = NO;
-    _divider.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.07];
+    _divider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     [_panelView addSubview:_divider];
 
     _scrollView = [[BCVScrollView alloc] initWithFrame:CGRectZero];
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     _scrollView.contentInset = UIEdgeInsetsMake(2.0, 0.0, 8.0, 0.0);
+    // 列表左右已对称居中；滚动条再往内收 3pt，贴着卡片右侧而不压圆角。
+    _scrollView.scrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 3.0);
     // 不用 UIScrollView 自己的 pan：在控制中心容器里它拿不到稳定的连续手势，
     // 表现就是“不跟手”。改由面板上的自定义 pan 直接驱动 contentOffset。
     _scrollView.panGestureRecognizer.enabled = NO;
@@ -289,14 +291,16 @@ static const CGFloat kBCVPanelSideInset = 12.0;
         [_footerLabel.heightAnchor constraintEqualToConstant:16.0],
 
         [_scrollView.topAnchor constraintEqualToAnchor:_divider.bottomAnchor constant:4.0],
+        // 左右对称各 12pt：列表在面板里真正居中。
         [_scrollView.leadingAnchor constraintEqualToAnchor:_panelView.leadingAnchor constant:kBCVPanelSideInset],
-        // 右侧多留 8pt：滚动指示器落在卡片外的空白里，不再压在列表上。
-        [_scrollView.trailingAnchor constraintEqualToAnchor:_panelView.trailingAnchor constant:-4.0],
+        [_scrollView.trailingAnchor constraintEqualToAnchor:_panelView.trailingAnchor constant:-kBCVPanelSideInset],
         [_scrollView.bottomAnchor constraintEqualToAnchor:_footerLabel.topAnchor constant:-4.0],
 
+        // 卡片填满内容区；滚动条用 scrollIndicatorInsets 往内收 3pt，
+        // 贴着列表右侧但不压卡片圆角。
         [_rowsStack.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor],
         [_rowsStack.leadingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.leadingAnchor],
-        [_rowsStack.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor constant:-8.0],
+        [_rowsStack.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor],
         [_rowsStack.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor],
 
         [_emptyView.centerXAnchor constraintEqualToAnchor:_scrollView.centerXAnchor],

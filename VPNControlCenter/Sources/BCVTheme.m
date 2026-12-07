@@ -16,15 +16,18 @@ UIColor *BCVDangerColor(void)   { return BCVColor(0xFF453A, 1.0); }
 UIColor *BCVPanelTopColor(void) { return BCVColor(0x0C1526, 1.0); }
 UIColor *BCVPanelBottomColor(void) { return BCVColor(0x05080F, 1.0); }
 
-UIColor *BCVGlassTextColor(void)          { return BCVColor(0x14202F, 1.0); }
-UIColor *BCVGlassSecondaryTextColor(void) { return BCVColor(0x5D6B80, 1.0); }
-UIColor *BCVGlassTertiaryTextColor(void)  { return BCVColor(0x7C8898, 1.0); }
-UIColor *BCVGlassRowColor(void)           { return [UIColor whiteColor]; }
-UIColor *BCVGlassRowPressedColor(void)    { return [UIColor colorWithWhite:0.88 alpha:1.0]; }
-UIColor *BCVGlassBorderColor(void)        { return [UIColor colorWithWhite:0.0 alpha:0.065]; }
-UIColor *BCVGlassGreenTextColor(void)     { return BCVColor(0x15803A, 1.0); }
-UIColor *BCVGlassBlueTextColor(void)      { return BCVColor(0x0A6CFF, 1.0); }
-UIColor *BCVGlassGrayTextColor(void)      { return BCVColor(0x7A8698, 1.0); }
+// 展开面板依赖系统那层随壁纸变色的毛玻璃，文字/行卡按系统深色玻璃观感：
+// 主文字白、次要文字白 0.7，行卡用低透明度黑玻璃（透出壁纸但不脏），
+// 选中蓝、已连接绿都用系统亮色，保证在任意壁纸下都清晰。
+UIColor *BCVGlassTextColor(void)          { return [UIColor colorWithWhite:1.0 alpha:0.96]; }
+UIColor *BCVGlassSecondaryTextColor(void) { return [UIColor colorWithWhite:1.0 alpha:0.68]; }
+UIColor *BCVGlassTertiaryTextColor(void)  { return [UIColor colorWithWhite:1.0 alpha:0.52]; }
+UIColor *BCVGlassRowColor(void)           { return [UIColor colorWithWhite:0.0 alpha:0.20]; }
+UIColor *BCVGlassRowPressedColor(void)    { return [UIColor colorWithWhite:0.0 alpha:0.32]; }
+UIColor *BCVGlassBorderColor(void)        { return [UIColor colorWithWhite:1.0 alpha:0.10]; }
+UIColor *BCVGlassGreenTextColor(void)     { return BCVColor(0x5BE07A, 1.0); }
+UIColor *BCVGlassBlueTextColor(void)      { return BCVColor(0x5EB0FF, 1.0); }
+UIColor *BCVGlassGrayTextColor(void)      { return [UIColor colorWithWhite:1.0 alpha:0.55]; }
 
 CGFloat BCVPanelCornerRadius(void) {
     static CGFloat cached = -1.0;

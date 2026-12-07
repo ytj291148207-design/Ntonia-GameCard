@@ -84,7 +84,7 @@
         default:
             textColor = BCVGlassGrayTextColor();
             dotColor = BCVColor(0x9AA6B6, 1.0);
-            background = [UIColor colorWithWhite:0.0 alpha:0.06];
+            background = [UIColor colorWithWhite:1.0 alpha:0.12];
             break;
     }
 
