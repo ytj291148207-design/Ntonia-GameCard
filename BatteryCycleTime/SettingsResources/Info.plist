@@ -2,14 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-    <key>CFBundleExecutable</key><string>BatteryCycleTimeSettings</string>
-    <key>CFBundleIdentifier</key><string>com.netskao.batterycycletime.settings</string>
-    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundlePackageType</key><string>BNDL</string>
-    <key>CFBundleShortVersionString</key><string>2.6</string>
-    <key>CFBundleVersion</key><string>2.6</string>
-    <key>MinimumOSVersion</key><string>15.0</string>
-    <key>NSPrincipalClass</key><string>BatteryCycleTimeSettingsController</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleExecutable</key>
+	<string>BatteryCycleTimeSettings</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.netskao.batterycycletime.settings</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>4.23</string>
+	<key>CFBundleVersion</key>
+	<string>4.23</string>
+	<key>MinimumOSVersion</key>
+	<string>15.0</string>
+	<key>NSPrincipalClass</key>
+	<string>BatteryCycleTimeSettingsController</string>
 </dict>
 </plist>

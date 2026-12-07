@@ -15,11 +15,15 @@ bin="$root/Library/MobileSubstrate/DynamicLibraries/BatteryCycleTime.dylib"
 prefs="$root/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings"
 plist="$root/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/Info.plist"
 pl="$root/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
+cc="$root/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/BatteryCycleTimeCC"
+ccplist="$root/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/Info.plist"
 [ -f "$bin" ] || { echo "Missing tweak payload: $bin"; exit 1; }
 [ -f "$prefs" ] || { echo "Missing settings bundle executable: $prefs"; exit 1; }
 [ -f "$plist" ] || { echo "Missing settings bundle Info.plist: $plist"; exit 1; }
 [ -f "$pl" ] || { echo "Missing PreferenceLoader entry: $pl"; exit 1; }
-chmod 0755 "$bin" "$prefs"
+[ -f "$cc" ] || { echo "Missing control center module: $cc"; exit 1; }
+[ -f "$ccplist" ] || { echo "Missing control center Info.plist: $ccplist"; exit 1; }
+chmod 0755 "$bin" "$prefs" "$cc"
 # Rewrite rootless substrate/rpath references for RootHide's .jbroot layout.
 ownid="$(otool -D "$bin" | tail -n +2 | head -n 1 || true)"
 deps="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -v -x -F "$ownid" || true)"
@@ -35,8 +39,11 @@ cur="$(otool -D "$bin" | tail -n +2 | head -n 1 || true)"
 if [ -n "$cur" ]; then install_name_tool -id "@loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/BatteryCycleTime.dylib" "$bin"; fi
 prefscur="$(otool -D "$prefs" | tail -n +2 | head -n 1 || true)"
 if [ -n "$prefscur" ]; then install_name_tool -id "/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings" "$prefs"; fi
+cccur="$(otool -D "$cc" | tail -n +2 | head -n 1 || true)"
+if [ -n "$cccur" ]; then install_name_tool -id "/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/BatteryCycleTimeCC" "$cc"; fi
 "$ldid" -S "$bin"
 "$ldid" -S "$prefs"
+"$ldid" -S "$cc"
 
 # arm64e 必须是 versioned/PAC ABI（cpusubtype 0x80000002）。
 # Linux 上的 clang 13 只能生成 0x02，那种包装进 arm64e 设备会让 objc_msgSend
@@ -75,4 +82,7 @@ dpkg-deb -x "$dst" "$work/verify"
 test -x "$work/verify/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/BatteryCycleTimeSettings"
 test -f "$work/verify/Library/PreferenceBundles/BatteryCycleTimeSettings.bundle/Info.plist"
 test -f "$work/verify/Library/PreferenceLoader/Preferences/BatteryCycleTimeSettings.plist"
-echo 'RootHide settings bundle and PreferenceLoader entry verified'
+test -x "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/BatteryCycleTimeCC"
+test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/Info.plist"
+test -f "$work/verify/Library/ControlCenter/Bundles/BatteryCycleTimeCC.bundle/icon.png"
+echo 'RootHide settings bundle, PreferenceLoader entry and control center module verified'

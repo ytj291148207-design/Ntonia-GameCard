@@ -117,7 +117,8 @@ static NSDate *gLastSampleDate = nil;      // 上一次采样时刻，用于电�
 static NSDate *gLastAppSample = nil;       // 上一次应用采样时刻，用于运行时长累加
 static NSMutableDictionary *gProcBase = nil; // pid -> 该进程上次采到的 CPU 秒数
 static NSString *gCPUSource = @"none";       // rusage4 / rusage2 / taskinfo / denied / none
-static NSString *gMAhSource = @"none";       // mobilegestalt / percent / none
+static NSString *gMAhSource = @"none";       // gauge / percent / none
+static NSTimeInterval gLastMahRead = 0;      // 上一次读库仑计残量的时刻（每 5 秒一次）
 static NSDictionary *gBundlePathMap = nil;   // bundle 路径 -> bundle id
 static NSDictionary *gBundleNames = nil;     // bundle id -> 显示名
 static NSDate *gBundleMapDate = nil;
@@ -371,12 +372,14 @@ static void BCStartCycle(NSDate *now) {
     gState[@"screenOffSeconds"] = @0;
     gState[@"cycleMah"] = @0;
     gState[@"cycleStartPercent"] = @(BCBatteryPercent());
-    // 不再用 MobileGestalt 的 BatteryCurrentCapacity 当 mAh：iOS 16 上这个值
-    // 返回的是电量百分比（49 就是 49%），做成差值会得到「剩余 49mAh」
-    // 「本轮放电 3139mAh」这种明显错的数字。这里只记百分比，放电量统一由
-    // 设置页按「百分比差 × 电池容量」换算，口径可解释、不会跑飞。
-    gState[@"cycleStartMah"] = @(-1);
-    gState[@"lastRemainingMah"] = @(-1);
+    // 起点残量：拔线这一刻读一次库仑计，作为本轮放电的基准（mAh 精度）。
+    // 只在这里记，绝不在 tick 里补——SpringBoard 重启后补记会把「重启那一刻
+    // 的残量」当成起点，本轮放电就会从 300mAh 突然掉到个位数，来回跳。
+    NSDictionary *startBat = BCReadChargeBattery();
+    double startRemaining = [startBat[@"currentMah"] doubleValue];
+    gState[@"cycleStartMah"] = @(startRemaining > 100 ? startRemaining : -1);
+    gState[@"lastRemainingMah"] = @(startRemaining > 100 ? startRemaining : -1);
+    gLastMahRead = 0;                 // 下一拍再读一次，跟上最新残量
     gState[@"firstPercentAfterStart"] = @(-1);
     gMAhSource = @"percent";
     gState[@"mAhSource"] = gMAhSource;
@@ -790,11 +793,11 @@ static void BCSample(void) {
                     BCFreezeCycle(now);                 // 插电：结束本轮，数值保留
                     gState[@"waitingForUnplug"] = @YES;
                     gDirty = YES;
-                } else if (BCFlag(@"hasStarted") || gSawFull) {
-                    BCStartCycle(now);                  // 拔线：从 0 开始新一轮
                 } else {
-                    gState[@"waitingForFullCharge"] = @YES;
-                    gDirty = YES;
+                    // 拔线就开新一轮，不再要求「首次必须先充满一次」：拔线时的
+                    // 电量和电池容量都读得到，满电只是让第一轮成为一次完整放电，
+                    // 不是数据前提。起点电量在诊断里能看到。
+                    BCStartCycle(now);
                 }
                 gCharging = charging;
                 gChargePending = 0;
@@ -805,9 +808,10 @@ static void BCSample(void) {
     // 3) 剩余屏幕时间结算
     if (BCFlag(@"active")) BCAdvanceTo(now);
 
-    // 4) 本轮放电量：SpringBoard 侧只记电量百分比，mAh 由设置页换算
-    //    （百分比差 × 电池容量）。不碰 AppleSmartBattery，也不再用
-    //    MobileGestalt — 它给的是百分比，当 mAh 用会算出离谱的数。
+    // 4) 本轮放电量：记库仑计残量（AppleRawCurrentCapacity），设置页用
+    //    「拔线残量 − 当前残量」得到本轮放电。这是 mAh 精度的差值，拔线几分钟
+    //    就有数，不用等电量掉到下一个整 1%。读不到库仑计时设置页会自动退回
+    //    「电量差 × 电池容量」。
     if (percent >= 0) {
         if (BCFlag(@"active") && !charging) {
             if (BCNumber(@"cycleStartPercent") <= 0) {
@@ -817,8 +821,21 @@ static void BCSample(void) {
                 gState[@"firstPercentAfterStart"] = @(percent);
             }
         }
-        gState[@"lastRemainingMah"] = @(-1);
-        gMAhSource = @"percent";
+    }
+    // IOKit 每秒匹配一次不划算，5 秒读一次足够：gas gauge 本身也是秒级、
+    // 且残量一步只有几 mAh。
+    if (now.timeIntervalSince1970 - gLastMahRead >= 5) {
+        gLastMahRead = now.timeIntervalSince1970;
+        NSDictionary *b = BCReadChargeBattery();
+        double remaining = [b[@"currentMah"] doubleValue];
+        if (remaining > 100) {
+            gState[@"lastRemainingMah"] = @(remaining);
+            // 起点只在 BCStartCycle 里写。这里绝不补：补的话，每次 SpringBoard
+            // 重启都会把当时的残量当成新起点，本轮放电瞬间归零再慢慢涨。
+            gMAhSource = (BCNumber(@"cycleStartMah") > 0) ? @"gauge" : @"percent";
+        } else {
+            gMAhSource = @"percent";
+        }
     }
     gState[@"mAhSource"] = gMAhSource;
     gLastSampleDate = now;
@@ -1002,15 +1019,18 @@ static void BCChargeBegin(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
     if (p < 0) p = BCBatteryPercent();
     if (p < 0) p = 0;
     double cur = [bat[@"currentMah"] doubleValue];
-    double temp = [bat[@"tempC"] doubleValue];
+    // 电池温度与「温度传感器」页、实时卡片走同一路（HID 的 gas gauge）：
+    // IOKit 的 Temperature 在 0.01°C 机型上会被算高 11°C，只做兜底。
+    NSDictionary *thermal = BCHIDThermalSummary(hid);
+    NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
+    double temp = [zones[@"battery"][@"v"] doubleValue];
+    if (!BCTempPlausible(temp)) temp = [bat[@"tempC"] doubleValue];
     BOOL hasTemp = BCTempPlausible(temp);
     double t = hasTemp ? temp : -1;
 
     // 开始那一刻的功率轨道、各区域温度，作为这条记录的基线
     NSDictionary *rails = BCHIDPowerRails(hid, bat);
     NSDictionary *hotInfo = BCChargeHot(hid, bat);
-    NSDictionary *thermal = BCHIDThermalSummary(hid);
-    NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
 
     NSMutableDictionary *live = [NSMutableDictionary dictionary];
     live[@"start"] = now;
@@ -1048,7 +1068,6 @@ static void BCChargeBegin(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
     live[@"lastW"] = rails[@"batW"] ?: @0;
     live[@"lastAmp"] = @(cur > 0 ? [bat[@"amperageMa"] doubleValue] : -1);
     live[@"lastRails"] = rails ?: @{};
-    live[@"estFull"] = @(-1);
     NSMutableArray *pts = [NSMutableArray array];
     [pts addObject:@{@"t": @0, @"p": @(p), @"temp": @(t),
                      @"hot": hotInfo[@"c"] ?: @(-1), @"w": rails[@"batW"] ?: @0, @"m": @0}];
@@ -1074,10 +1093,13 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
     if (p < 0) p = BCBatteryPercent();
     if (p < 0) p = [live[@"lastPercent"] doubleValue];   // 这一帧读不到就沿用上一帧，别把曲线打到 0
     double cur = [bat[@"currentMah"] doubleValue];
-    double cap = [bat[@"maxMah"] doubleValue];
     double volt = [bat[@"voltageMv"] doubleValue];
     double amp = [bat[@"amperageMa"] doubleValue];
-    double temp = [bat[@"tempC"] doubleValue];
+    // 电池温度：与「温度传感器」页、实时卡片同一路（HID gas gauge），IOKit 兜底
+    NSDictionary *thermal = BCHIDThermalSummary(hid);
+    NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
+    double temp = [zones[@"battery"][@"v"] doubleValue];
+    if (!BCTempPlausible(temp)) temp = [bat[@"tempC"] doubleValue];
     BOOL hasTemp = BCTempPlausible(temp);
     BOOL hasCurrent = (volt > 1000 && amp > 10);
     BOOL reachedFull = [live[@"fullAt"] isKindOfClass:[NSDate class]];
@@ -1139,8 +1161,6 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
             live[@"maxHotName"] = hotInfo[@"name"];
         }
     }
-    NSDictionary *thermal = BCHIDThermalSummary(hid);
-    NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
     if ([zones isKindOfClass:[NSDictionary class]]) {
         NSArray *pairs = @[@[@"battery", @"maxBatteryC"],
                            @[@"charger", @"maxChargerC"],
@@ -1149,22 +1169,6 @@ static void BCChargeSample(NSDate *now, NSDictionary *bat, NSDictionary *hid) {
             double c = [zones[pair[0]][@"v"] doubleValue];
             if (!BCTempPlausible(c)) continue;
             if (c > [live[pair[1]] doubleValue]) live[pair[1]] = @(c);
-        }
-    }
-
-    // 预计充满：最近 60 秒的实际增量；后半段掉速时这个估计会自动跟着变大
-    if (!reachedFull && p > 1 && p < 99.5 && cap > 100) {
-        NSMutableArray *pts = live[@"points"];
-        NSDictionary *base = nil;
-        for (NSDictionary *pt in [pts reverseObjectEnumerator]) {
-            if (elapsed - [pt[@"t"] doubleValue] >= 60) { base = pt; break; }
-        }
-        double baseM = [base[@"m"] doubleValue];
-        double baseT = [base[@"t"] doubleValue];
-        if (base && elapsed > baseT + 20 && mah - baseM > 0.5) {
-            double need = (100.0 - p) / 100.0 * cap;
-            double est = need / ((mah - baseM) / (elapsed - baseT));
-            live[@"estFull"] = @(MAX(0, MIN(est, 24 * 3600.0)));
         }
     }
 
@@ -1450,6 +1454,37 @@ static void BCStartTracker(void) {
     BCSample();
     BCSaveState(YES);
 }
+
+#pragma mark - 控制中心桥
+
+// 控制中心模块（BatteryCycleTimeCC.bundle）和本 tweak 住在同一个 SpringBoard 进程里。
+// 模块用 NSClassFromString 找到这个类，直接拿内存里的 gState：不用等 30 秒落盘，
+// 也不会撞上正在写的文件。tweak 被 Choicy 之类挡掉时模块会退回去读 state.plist。
+@interface BatteryCycleTimeBridge : NSObject
++ (NSDictionary *)summary;
+@end
+
+@implementation BatteryCycleTimeBridge
+
++ (NSDictionary *)summary {
+    if (!gState) return nil;
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    info[@"on"] = @(BCNumber(@"screenOnSeconds"));
+    info[@"off"] = @(BCNumber(@"screenOffSeconds"));
+    info[@"active"] = @(BCFlag(@"active"));
+    info[@"hasStarted"] = @(BCFlag(@"hasStarted"));
+    info[@"screenOn"] = @(gScreenOn == 1);
+    info[@"charging"] = @(gCharging);
+    info[@"percent"] = @(BCBatteryPercent());
+    info[@"lastTickScreenOn"] = @(BCFlag(@"lastTickScreenOn"));
+    if (BCDate(@"cycleStart")) info[@"start"] = BCDate(@"cycleStart");
+    if (BCDate(@"cycleEnd")) info[@"end"] = BCDate(@"cycleEnd");
+    if (BCDate(@"lastTick")) info[@"lastTick"] = BCDate(@"lastTick");
+    if (BCDate(@"lastHeartbeat")) info[@"heartbeat"] = BCDate(@"lastHeartbeat");
+    return info;
+}
+
+@end
 
 %ctor {
     @autoreleasepool {

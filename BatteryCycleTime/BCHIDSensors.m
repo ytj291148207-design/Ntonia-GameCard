@@ -122,6 +122,7 @@ static NSString *BCTempZone(NSString *name) {
         }
         return NO;
     };
+    if (has(@[@"unknown"])) return @"unnamed";
     if (has(@[@"modem", @"baseband", @"wifi", @"antenna", @"cellular", @"nfc", @"uwb", @"bt"])) return @"radio";
     if (has(@[@"cam"])) return @"camera";
     if (has(@[@"wlc", @"coil", @"magsafe", @"wireless", @"qi"])) return @"wireless";
@@ -144,18 +145,20 @@ NSString *BCTempZoneTitle(NSString *zone) {
     if ([zone isEqualToString:@"display"])  return @"屏幕";
     if ([zone isEqualToString:@"camera"])   return @"相机";
     if ([zone isEqualToString:@"surface"])  return @"外壳";
+    if ([zone isEqualToString:@"unnamed"])  return @"未命名";
     return @"其他";
 }
 
-// 「Unknown Source」这类名字是系统占位，不是传感器；值为 0 也不是温度
-// （充电中的手机不可能 0°C）。上一版只按 -40~150 过滤，于是把 0.0°C 当成了
-// 机身最高温显示出来。
+// 「Unknown Source」是系统没给名字的传感器。它的 0.0 是没数据，但 40~60 这种读数
+// 是真的——上一版一律按占位名丢掉，结果机身最高温一直偏低（真机实测有 19 颗这样
+// 的传感器，温度从 51.9 一路排到 42，全被扔了）。现在只拒绝明显不像机身温度的读数。
 static BOOL BCTempUsable(NSString *name, double c) {
     if (name.length == 0) return NO;
+    if ([name isEqualToString:@"?"]) return NO;
+    if (!(c > 1.0 && c < 110.0)) return NO;
     NSString *low = name.lowercaseString;
-    if ([low containsString:@"unknown"]) return NO;
-    if ([low isEqualToString:@"?"]) return NO;
-    return (c > 1.0 && c < 110.0);
+    if ([low containsString:@"unknown"]) return c > 20.0;
+    return YES;
 }
 
 #pragma mark - 对外接口
@@ -190,9 +193,9 @@ NSDictionary *BCReadHIDSensors(void) {
         NSString *why = nil;
         if (!ok) {
             NSString *low = name.lowercaseString;
-            if ([low containsString:@"unknown"] || [name isEqualToString:@"?"]) why = @"占位名";
-            else if (c <= 1.0) why = @"值为 0";
+            if (c <= 1.0) why = @"值为 0";
             else if (c >= 110.0) why = @"超出范围";
+            else if ([low containsString:@"unknown"]) why = @"低于 20°C";
             else why = @"不可用";
         }
         [all addObject:@{@"name": name, @"v": @(c), @"zone": zone,
@@ -224,9 +227,24 @@ double BCHIDPowerValue(NSDictionary *power, NSArray<NSString *> *nameFragments) 
     return -1;
 }
 
+// 单芯锂电的静息电压曲线（每 10% 一个点）。只在两条读数路径都给出不可信的
+// 低压时用来兜底：充电被温控暂停时，ChargingVoltage 会消失，IOKit 的 Voltage
+// 和 HID 的 VQ0l 都退回保护板输出侧的 3.3V 左右，乘电流会把电池功率算少 15%。
+static double BCOCVFromPercent(double pct) {
+    static const double v[] = {3.30, 3.55, 3.65, 3.72, 3.78, 3.82,
+                               3.87, 3.92, 3.98, 4.06, 4.18};
+    if (pct <= 0) return v[0];
+    if (pct >= 100) return v[10];
+    double pos = pct / 10.0;
+    int i = (int)pos;
+    if (i > 9) i = 9;
+    double f = pos - i;
+    return v[i] * (1.0 - f) + v[i + 1] * f;
+}
+
 // 充电器输入 → 电芯的功率轨道。
-// USB-C 用 VQ0u/IQ0u，MagSafe 用 VQ1u/IQ1u；电芯侧优先 VQ0l/VP0u + IQ0B，
-// HID 缺这一路时用 IOKit 的电压电流兜底（bat 传 nil 就不兜底）。
+// USB-C 用 VQ0u/IQ0u，MagSafe 用 VQ1u/IQ1u；电芯侧优先 IOKit 的电压电流，
+// HID（VP0u/VQ0l + IQ0B）只做兜底——bat 传 nil 时就只剩 HID 这一路。
 NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
     NSDictionary *power = [hid isKindOfClass:[NSDictionary class]] ? hid[@"power"] : nil;
     if (![power isKindOfClass:[NSDictionary class]]) power = @{};
@@ -243,17 +261,42 @@ NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
         }
     }
 
-    double batV = BCHIDPowerValue(power, @[@"VQ0l", @"VP0u"]);
-    double batA = BCHIDPowerValue(power, @[@"IQ0B"]);
-    BOOL hasBat = (batV > 2.0 && batV < 30.0 && batA > 0.02 && batA < 15.0);
-
-    if (!hasBat && [bat isKindOfClass:[NSDictionary class]]) {
+    // 电芯侧优先用 IOKit。A17/A18 这一代 HID 的 VQ0l 报的是保护板输出侧，
+    // 比电芯低 1V 左右（实测同一时刻 VQ0l 3.27V、充电 IC 4.34V），拿它乘电流
+    // 会把电池功率算少四分之一，效率看着只有 60%。HID 只在 IOKit 读不到时兜底。
+    double batV = -1, batA = -1;
+    BOOL hasBat = NO;
+    if ([bat isKindOfClass:[NSDictionary class]]) {
         double mv = [bat[@"voltageMv"] doubleValue];
         double ma = [bat[@"amperageMa"] doubleValue];
-        if (mv > 2000 && mv < 30000 && ma > 20 && ma < 15000) {
+        double pct = [bat[@"percent"] doubleValue];
+        // 电量 30% 以上时电芯不该低于 3.4V；对不上说明读的是别的节点。
+        BOOL implausible = (pct > 30 && mv < 3400);
+        if (mv > 2500 && mv < 5200 && ma > 20 && ma < 15000 && !implausible) {
             batV = mv / 1000.0;
             batA = ma / 1000.0;
             hasBat = YES;
+        }
+    }
+    if (!hasBat) {
+        double v = BCHIDPowerValue(power, @[@"VP0u", @"VQ0l"]);
+        double a = BCHIDPowerValue(power, @[@"IQ0B"]);
+        if (v > 2.0 && v < 5.2 && a > 0.02 && a < 15.0) {
+            batV = v;
+            batA = a;
+            hasBat = YES;
+        }
+    }
+    // 两条路都是「保护板输出侧」的低压时（温控暂停充电最常见：ChargingVoltage
+    // 消失，IOKit 的 Voltage 和 HID 的 VQ0l 一起掉到 3.3V），按电量估一个电芯电压。
+    // 电量 30% 以上的电芯不可能只有 3.3V，这个值虽然带 ±2% 误差，也比直接少算 15% 强。
+    BOOL batVEst = NO;
+    double pctForV = [bat isKindOfClass:[NSDictionary class]] ? [bat[@"percent"] doubleValue] : -1;
+    if (hasBat && pctForV > 30 && batV < 3.40) {
+        double est = BCOCVFromPercent(pctForV);
+        if (est > 3.45) {
+            batV = est;
+            batVEst = YES;
         }
     }
     if (!hasIn && ![power isKindOfClass:[NSDictionary class]]) return nil;
@@ -261,6 +304,11 @@ NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
 
     double inW  = hasIn ? inV * inA : 0;
     double batW = hasBat ? batV * batA : 0;
+    // MiniWatts 在 iPhone 17/18 上确认：高功率时 IQ0u 与 IQ0B 会同时只读到
+    // 一半，两边一起变小，效率看着反而正常，单看读数发现不了。能看出来的只有
+    // 「电芯功率明显大于口上功率」这一种：升压/多相也会这样，但差值通常在
+    // 3% 以内，超过 10% 基本就是输入侧读了半值。标出来，别把偏小的值当准确值。
+    BOOL inPartial = (hasIn && hasBat && inW > 0.5 && batW > inW * 1.10);
     // 口上功率低于电芯侧很常见（多相/升压），这时不硬算损耗与效率。
     double lossW = (hasIn && hasBat && inW >= batW) ? inW - batW : 0;
     double eff = (hasIn && hasBat && inW > 0.5 && batW > 0)
@@ -274,6 +322,8 @@ NSDictionary *BCHIDPowerRails(NSDictionary *hid, NSDictionary *bat) {
     m[@"hasIn"] = @(hasIn);
     m[@"hasBat"] = @(hasBat);
     m[@"wireless"] = @(wireless);
+    m[@"batVEst"] = @(batVEst);
+    m[@"inPartial"] = @(inPartial);
     if (hasIn) { m[@"inV"] = @(inV); m[@"inA"] = @(inA); }
     if (hasBat) { m[@"batV"] = @(batV); m[@"batA"] = @(batA); }
     return m;
@@ -298,7 +348,7 @@ NSDictionary *BCHIDThermalSummary(NSDictionary *hid) {
     if ([hid[@"all"] isKindOfClass:[NSArray class]]) m[@"all"] = hid[@"all"];
     // 显示用的顺序：电池 → 充电 IC → SoC → 无线 → 其他，各有就拿
     NSMutableArray *ordered = [NSMutableArray array];
-    for (NSString *key in @[@"battery", @"charger", @"soc", @"wireless", @"storage"]) {
+    for (NSString *key in @[@"battery", @"charger", @"soc", @"wireless", @"storage", @"unnamed"]) {
         NSDictionary *t = zones[key];
         if (t) [ordered addObject:t];
     }
@@ -312,4 +362,29 @@ NSDictionary *BCHIDThermalSummary(NSDictionary *hid) {
     m[@"main"] = ordered;
     if (temps.count) m[@"hottest"] = temps.firstObject;   // 已按温度降序
     return m;
+}
+
+// 电池保护板温度（gas gauge，单位 °C）。
+//
+// 只用来给 BatteryCharge.m 的单位判别当锚点：IOKit 的 Temperature 在不同机型上
+// 可能是 0.1K / 0.1°C / 0.01°C，同一个 raw 值能有 11°C 的两种解释——
+// 3159 按 0.1K 是 42.8°C，按 0.01°C 是 31.6°C。HID 这条路直接报 °C，
+// 不需要猜单位，拿它当裁判最省事。
+//
+// 1 秒缓存：充电采样和设置页都会每秒问一次，不必每次都枚举服务。
+double BCHIDBatteryTempC(void) {
+    static NSTimeInterval stamp = 0;
+    static double cached = -1;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (stamp > 0 && now - stamp < 1.0) return cached;
+    stamp = now;
+
+    cached = -1;
+    NSDictionary *hid = BCReadHIDSensors();
+    NSDictionary *thermal = BCHIDThermalSummary(hid);
+    NSDictionary *zones = [thermal isKindOfClass:[NSDictionary class]] ? thermal[@"zones"] : nil;
+    NSDictionary *b = [zones[@"battery"] isKindOfClass:[NSDictionary class]] ? zones[@"battery"] : nil;
+    double c = [b[@"v"] doubleValue];
+    if (c > 1.0 && c < 110.0) cached = c;
+    return cached;
 }
