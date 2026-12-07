@@ -3,7 +3,8 @@
 """把控制中心模块的 1×1 收起态和展开态按 1:1 画成排版预览。
 
 不是真机截图，是按 BCCPanel.m 里的字号 / 间距 / 颜色复刻的排版稿。
-4.24.7 起展开卡是固定深色底，两种模式下同一块卡、同一套白字。
+4.24.7 起不再自己铺深色卡：底板仍用系统毛玻璃（随深浅色变），
+文字统一纯白 + 一圈细黑描边，浅色毛玻璃上也清楚。
 """
 
 import math
@@ -19,11 +20,10 @@ FONT_MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# 卡片底色与文字色固定，不随主题变
-CARD = (18, 18, 20, 255)
 WHITE = (255, 255, 255, 255)
 WHITE_2 = (255, 255, 255, 230)
-WHITE_3 = (255, 255, 255, 172)
+WHITE_3 = (255, 255, 255, 178)
+STROKE = (0, 0, 0, 118)
 ORANGE = (255, 168, 33, 255)
 BLUE = (82, 135, 255, 255)
 
@@ -31,6 +31,7 @@ THEMES = {
     "dark": dict(
         bg=(22, 22, 24),
         bg2=(44, 44, 48),
+        platter=(50, 50, 54, 214),
         label=WHITE,
         secondary=WHITE_2,
         tertiary=WHITE_3,
@@ -38,9 +39,11 @@ THEMES = {
     "light": dict(
         bg=(203, 207, 216),
         bg2=(240, 241, 245),
-        label=(20, 20, 22),
-        secondary=(60, 60, 64),
-        tertiary=(104, 104, 110),
+        # 系统在浅色模式给的是一块很浅的灰白毛玻璃——正是上一版「蒙蒙的」的来源
+        platter=(246, 246, 249, 232),
+        label=WHITE,
+        secondary=WHITE_2,
+        tertiary=WHITE_3,
     ),
 }
 
@@ -57,13 +60,22 @@ def rounded(d, box, radius, fill):
     d.rounded_rectangle([px(v) for v in box], radius=px(radius), fill=fill)
 
 
-def text(d, xy, s, f, fill, anchor="la"):
+def rounded_layer(img, box, radius, fill):
+    """半透明圆角块：必须单独成层再 alpha 合成，直接画会覆盖而不是叠加。"""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ld.rounded_rectangle([px(v) for v in box], radius=px(radius), fill=fill)
+    img.alpha_composite(layer)
+
+
+def text(d, xy, s, f, fill, anchor="la", stroke=STROKE, sw=0.0):
+    """纯白实心字：底板已经暗化过，不需要描边。"""
     d.text((px(xy[0]), px(xy[1])), s, font=f, fill=fill, anchor=anchor)
 
 
 def center_text(d, cx, top, s, f, fill):
     box = d.textbbox((0, 0), s, font=f)
-    d.text((px(cx), px(top) - box[1]), s, font=f, fill=fill, anchor="ma")
+    text(d, (cx, top - box[1] / S), s, f, fill, anchor="ma")
 
 
 def sun(d, cx, cy, r, color):
@@ -102,14 +114,16 @@ def paste_logo(img, cx, top, side=42.0):
 
 def compact(img, d, ox, oy, t):
     side = 75.0
-    rounded(d, (ox, oy, ox + side, oy + side), 18, (255, 255, 255, 60))
+    rounded_layer(img, (ox, oy, ox + side, oy + side), 18, t["platter"])
     paste_logo(img, ox + side / 2, oy + (side - 42) / 2, 42)
 
 
 def expanded(img, d, ox, oy, t):
     # 真机实测：CC 给的展开高度约 163pt，宽度约 349pt。
     w, h = 349.0, 163.0
-    rounded(d, (ox, oy, ox + w, oy + h), 26, CARD)
+    rounded(d, (ox, oy, ox + w, oy + h), 26, t["platter"])
+    # 叠 45% 黑：只压暗，不盖住毛玻璃的模糊
+    rounded_layer(img, (ox, oy, ox + w, oy + h), 26, (0, 0, 0, 133))
 
     pad = 15.0
     footer_h = 12.0
@@ -185,8 +199,9 @@ def build(theme_name):
     d.ellipse([px(330), px(220), px(700), px(600)], fill=t["bg2"] + (70,))
 
     label_font = font(FONT_CN_MED, 10)
-    text(d, (28, 22), "1×1 收起", label_font, t["tertiary"])
-    text(d, (128, 22), "单击展开（深浅色模式同一块深色卡）", label_font, t["tertiary"])
+    text(d, (28, 22), "1×1 收起", label_font, t["tertiary"], stroke=(0, 0, 0, 0), sw=0)
+    text(d, (128, 22), "单击展开（系统毛玻璃底板轻暗化 + 纯白字）", label_font, t["tertiary"],
+         stroke=(0, 0, 0, 0), sw=0)
 
     compact(img, d, 28, 44, t)
     expanded(img, d, 128, 44, t)

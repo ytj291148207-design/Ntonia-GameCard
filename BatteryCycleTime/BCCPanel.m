@@ -28,11 +28,9 @@ static const CGFloat BCCExpandedHeight = 174.0;
 // 之前用动态色（浅色转近黑）是错的：这块卡片在两种模式下观感不一致，
 // 而且浅色毛玻璃 + 白字就是用户说的「蒙蒙的」。
 static UIColor *BCCPrimaryText(void)   { return [UIColor colorWithWhite:1.00 alpha:1.00]; }
-static UIColor *BCCSecondaryText(void) { return [UIColor colorWithWhite:1.00 alpha:0.90]; }
-static UIColor *BCCTertiaryText(void)  { return [UIColor colorWithWhite:1.00 alpha:0.70]; }
+static UIColor *BCCSecondaryText(void) { return [UIColor colorWithWhite:1.00 alpha:0.93]; }
+static UIColor *BCCTertiaryText(void)  { return [UIColor colorWithWhite:1.00 alpha:0.78]; }
 static UIColor *BCCTrackColor(void)    { return [UIColor colorWithWhite:1.00 alpha:0.16]; }
-// 近黑的卡片底：比纯黑留一点灰，压在亮色壁纸上不会像一块补丁。
-static UIColor *BCCCardColor(void)     { return [UIColor colorWithWhite:0.09 alpha:0.97]; }
 static UIColor *BCCOrange(void) {
     return [UIColor colorWithRed:1.00 green:0.66 blue:0.13 alpha:1.0];
 }
@@ -41,6 +39,17 @@ static UIColor *BCCBlue(void) {
 }
 static UIColor *BCCGreen(void) {
     return [UIColor colorWithRed:0.20 green:0.80 blue:0.36 alpha:1.0];
+}
+
+
+// 文字统一纯白，靠下面那层「暗化」把底板压深，白字才有对比度。
+// 不用描边：白字加黑边在浅色底上会变成空心字，比发灰更难看。
+static void BCCApplyText(UILabel *label) {
+    if (label.attributedText.length) label.text = label.attributedText.string;
+}
+
+static void BCCSetText(UILabel *label, NSString *text) {
+    label.text = text;
 }
 
 #pragma mark - 数据
@@ -152,9 +161,9 @@ static NSString *BCCPercentText(double part, double total) {
 @end
 
 @implementation BCCPanelView {
-    // 展开态的深色卡底：铺满整格，圆角跟着外面的 platter 走。
-    // 收起态不显示，只留透明 logo。
-    UIView *_cardBackdrop;
+    // 展开态的「暗化层」：铺在系统毛玻璃上，只压深亮度、不盖掉模糊，
+    // 为的是把白字的对比度从 1.5:1 拉到 4:1 以上。收起态不显示。
+    UIView *_dimmer;
 
     // 收起态（1×1）：只有一枚 logo，没有时间、没有进度条。
     UIImageView *_compactIcon;
@@ -241,17 +250,16 @@ static NSString *BCCPercentText(double part, double total) {
     tap.cancelsTouchesInView = NO;
     [self addGestureRecognizer:tap];
 
-    // ---- 深色卡底（只展开态可见）----
-    // 盖在系统毛玻璃上，深浅色模式下都是同一块深板，白字才有恒定对比度。
-    _cardBackdrop = [UIView new];
-    _cardBackdrop.userInteractionEnabled = NO;
-    _cardBackdrop.backgroundColor = BCCCardColor();
-    _cardBackdrop.layer.masksToBounds = YES;
-    _cardBackdrop.layer.cornerCurve = kCACornerCurveContinuous;
-    _cardBackdrop.layer.borderWidth = 0.5;
-    _cardBackdrop.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.10].CGColor;
-    _cardBackdrop.hidden = YES;
-    [self addSubview:_cardBackdrop];
+    // ---- 暗化层（只展开态可见）----
+    // 系统 platter 在浅色模式是灰白毛玻璃，白字压上去只有 1.5:1。
+    // 这里叠 45% 黑：模糊、透色、圆角都还是系统那层，只是整体沉一档。
+    _dimmer = [UIView new];
+    _dimmer.userInteractionEnabled = NO;
+    _dimmer.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.52];
+    _dimmer.layer.masksToBounds = YES;
+    _dimmer.layer.cornerCurve = kCACornerCurveContinuous;
+    _dimmer.hidden = YES;
+    [self addSubview:_dimmer];
 
     // ---- 收起态（1×1）----
     _compactIcon = [[UIImageView alloc] initWithImage:[self moduleLogo]];
@@ -290,13 +298,19 @@ static NSString *BCCPercentText(double part, double total) {
     NSArray *tints = @[BCCOrange(), BCCBlue(), BCCSecondaryText()];
     for (NSUInteger index = 0; index < symbols.count; index++) {
         UIView *box = [UIView new];
+        (void)box;
         // 图标比上一版大一圈：13pt 在 1×1 展开的卡上几乎看不见。
         // 图标按 26pt 出图，layout 时再按实际可用高度重建一次，避免放大糊掉。
         UIImageView *icon = [self makeSymbol:symbols[index] tint:tints[index] size:26];
-        UILabel *val = [self makeLabel:@"0:00:00" size:22 weight:UIFontWeightSemibold mono:YES];
+        // 白色时钟压在浅色毛玻璃上几乎没有轮廓，补一层很淡的暗影当描边。
+        icon.layer.shadowColor = [UIColor blackColor].CGColor;
+        icon.layer.shadowOpacity = 0.55;
+        icon.layer.shadowRadius = 1.6;
+        icon.layer.shadowOffset = CGSizeZero;
+        UILabel *val = [self makeLabel:@"0:00:00" size:20 weight:UIFontWeightSemibold mono:YES];
         val.textColor = BCCPrimaryText();
         // 第三列会写「电量 68%」，带中文，不能用等宽西文字体。
-        UILabel *pct = [self makeLabel:@"—" size:12 weight:UIFontWeightMedium mono:(index < 2)];
+        UILabel *pct = [self makeLabel:@"—" size:11.5 weight:UIFontWeightMedium mono:(index < 2)];
         pct.textColor = BCCSecondaryText();
         [box addSubview:icon];
         [box addSubview:val];
@@ -324,6 +338,12 @@ static NSString *BCCPercentText(double part, double total) {
     _footerLabel.textAlignment = NSTextAlignmentLeft;
     [self addSubview:_footerLabel];
 
+    for (UILabel *label in @[_headerLabel, _stateLabel, _footerLabel,
+                             _statValues[0], _statValues[1], _statValues[2],
+                             _statPercents[0], _statPercents[1], _statPercents[2]]) {
+        BCCApplyText(label);
+    }
+
     [self setExpanded:NO];
     return self;
 }
@@ -335,7 +355,7 @@ static NSString *BCCPercentText(double part, double total) {
 
 - (void)setExpanded:(BOOL)expanded {
     _expanded = expanded;
-    _cardBackdrop.hidden = !expanded;
+    _dimmer.hidden = !expanded;
     _compactIcon.hidden = expanded;
     NSArray *expandedViews = @[_headerLabel, _stateLabel, _stateDot, _barTrack, _footerLabel];
     for (UIView *view in expandedViews) view.hidden = !expanded;
@@ -361,23 +381,23 @@ static NSString *BCCPercentText(double part, double total) {
     BOOL hasData = s.hasStarted && total > 0.001;
 
     // ---- 展开态 ----
-    [_statValues[0] setText:hasData ? BCCTimeLong(on) : @"--:--"];
-    [_statValues[1] setText:hasData ? BCCTimeLong(off) : @"--:--"];
-    [_statValues[2] setText:hasData ? BCCTimeLong(total) : @"--:--"];
+    BCCSetText(_statValues[0], hasData ? BCCTimeLong(on) : @"--:--");
+    BCCSetText(_statValues[1], hasData ? BCCTimeLong(off) : @"--:--");
+    BCCSetText(_statValues[2], hasData ? BCCTimeLong(total) : @"--:--");
 
-    [_statPercents[0] setText:hasData ? BCCPercentText(on, total) : @"—"];
-    [_statPercents[1] setText:hasData ? BCCPercentText(off, total) : @"—"];
-    [_statPercents[2] setText:s.percent > 0 ? [NSString stringWithFormat:@"电量 %ld%%", (long)s.percent] : @""];
+    BCCSetText(_statPercents[0], hasData ? BCCPercentText(on, total) : @"—");
+    BCCSetText(_statPercents[1], hasData ? BCCPercentText(off, total) : @"—");
+    BCCSetText(_statPercents[2], s.percent > 0 ? [NSString stringWithFormat:@"电量 %ld%%", (long)s.percent] : @"");
 
     if (s.active) {
         _stateDot.backgroundColor = BCCGreen();
-        _stateLabel.text = @"进行中";
+        BCCSetText(_stateLabel, @"进行中");
     } else if (s.hasStarted) {
         _stateDot.backgroundColor = BCCTertiaryText();
-        _stateLabel.text = @"已结束";
+        BCCSetText(_stateLabel, @"已结束");
     } else {
         _stateDot.backgroundColor = BCCTertiaryText();
-        _stateLabel.text = @"未开始";
+        BCCSetText(_stateLabel, @"未开始");
     }
 
     static NSDateFormatter *formatter = nil;
@@ -388,14 +408,14 @@ static NSString *BCCPercentText(double part, double total) {
         formatter.dateFormat = @"M月d日 HH:mm";
     });
     if (s.start && s.active) {
-        _footerLabel.text = [NSString stringWithFormat:@"本轮开始于 %@", [formatter stringFromDate:s.start]];
+        BCCSetText(_footerLabel, [NSString stringWithFormat:@"本轮开始于 %@", [formatter stringFromDate:s.start]]);
     } else if (s.start && s.end) {
-        _footerLabel.text = [NSString stringWithFormat:@"%@ – %@",
-                             [formatter stringFromDate:s.start], [formatter stringFromDate:s.end]];
+        BCCSetText(_footerLabel, [NSString stringWithFormat:@"%@ – %@",
+                                  [formatter stringFromDate:s.start], [formatter stringFromDate:s.end]]);
     } else if (s.hasStarted) {
-        _footerLabel.text = @"本轮已结束";
+        BCCSetText(_footerLabel, @"本轮已结束");
     } else {
-        _footerLabel.text = @"充满拔线后开始记录";
+        BCCSetText(_footerLabel, @"充满拔线后开始记录");
     }
 
     _pendingOn = on;
@@ -451,9 +471,8 @@ static NSString *BCCPercentText(double part, double total) {
 
 #pragma mark 布局
 
-// 外面那层 platter 的圆角；探测不到就给 26（CC 模块常见值）。
-// 卡片铺满整格，圆角必须和 platter 对齐，否则四角会露出浅色底。
-- (CGFloat)cardCornerRadius {
+// 外面那层 platter 的圆角，探测不到就给 26（CC 模块常见值）。
+- (CGFloat)platterCornerRadius {
     UIView *view = self.superview;
     for (NSInteger depth = 0; view && depth < 8; depth++, view = view.superview) {
         if (view.layer.cornerRadius > 1.0) return view.layer.cornerRadius;
@@ -468,8 +487,8 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat height = self.bounds.size.height;
     if (width <= 1 || height <= 1) return;
 
-    _cardBackdrop.frame = self.bounds;
-    _cardBackdrop.layer.cornerRadius = [self cardCornerRadius];
+    _dimmer.frame = self.bounds;
+    _dimmer.layer.cornerRadius = [self platterCornerRadius];
 
     if (!self.expanded) {
         // 收起态只有一枚 logo，位置交给约束，这里不用管。
@@ -487,7 +506,6 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat footerBottom = 12.0;
     CGFloat footerY = height - footerBottom - footerHeight;
     _footerLabel.frame = CGRectMake(pad, footerY, width - pad * 2, footerHeight);
-    _footerLabel.font = [UIFont systemFontOfSize:(narrow ? 9.5 : 10.5) weight:UIFontWeightRegular];
 
     CGFloat barHeight = narrow ? 10.0 : 12.0;
     CGFloat barY = footerY - 10.0 - barHeight;
@@ -497,9 +515,7 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat titleY = narrow ? 11.0 : 13.0;
     CGFloat titleHeight = 17.0;
     _headerLabel.frame = CGRectMake(pad, titleY, width - pad * 2 - 72, titleHeight);
-    _headerLabel.font = [UIFont systemFontOfSize:(narrow ? 12.0 : 13.5) weight:UIFontWeightSemibold];
     _stateLabel.frame = CGRectMake(width - pad - 60, titleY, 60, titleHeight);
-    _stateLabel.font = [UIFont systemFontOfSize:(narrow ? 10.0 : 11.5) weight:UIFontWeightMedium];
     _stateDot.frame = CGRectMake(CGRectGetMinX(_stateLabel.frame) - 11,
                                  titleY + (titleHeight - 6.0) / 2.0, 6.0, 6.0);
 
@@ -511,8 +527,10 @@ static NSString *BCCPercentText(double part, double total) {
     CGFloat gap = narrow ? 4.0 : 8.0;
     CGFloat columnWidth = (width - pad * 2 - gap * 2) / 3.0;
 
-    CGFloat valueSize = narrow ? 16.0 : 20.0;
-    CGFloat percentSize = narrow ? 10.0 : 11.5;
+    // 字号固定在 init 里：改成 attributedText 之后 layout 里再改 font 不会生效，
+    // 窄屏交给 adjustsFontSizeToFitWidth 自动缩。
+    CGFloat valueSize = 20.0;
+    CGFloat percentSize = 11.5;
     CGFloat valueHeight = valueSize + 7.0;
     CGFloat percentHeight = percentSize + 5.0;
 
@@ -540,9 +558,7 @@ static NSString *BCCPercentText(double part, double total) {
 
         icon.frame = CGRectMake((columnWidth - iconSide) / 2.0, 0, iconSide, iconSide);
         value.frame = CGRectMake(0, iconSide + 3.0, columnWidth, valueHeight);
-        value.font = [UIFont monospacedDigitSystemFontOfSize:valueSize weight:UIFontWeightSemibold];
         percent.frame = CGRectMake(0, iconSide + 3.0 + valueHeight, columnWidth, percentHeight);
-        percent.font = [UIFont systemFontOfSize:percentSize weight:UIFontWeightMedium];
     }
 
     [self layoutExpandedBar];
