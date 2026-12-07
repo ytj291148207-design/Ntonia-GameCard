@@ -99,7 +99,7 @@ static NSString * const BCStateDir   = @"/var/mobile/Library/Preferences/Battery
 static NSString * const BCStateFile  = @"/var/mobile/Library/Preferences/BatteryCycleTime/state.plist";
 static NSString * const BCLegacyFile = @"/var/mobile/Library/Preferences/com.netskao.batterycycletime.plist";
 
-static const NSTimeInterval BCPollInterval  = 5.0;    // 屏幕 / 电池 / 进程采样周期
+static const NSTimeInterval BCPollInterval  = 3.0;    // 屏幕 / 电池 / 进程采样周期（亮屏/息屏检测 3 秒一次）
 static const NSTimeInterval BCFlushInterval = 30.0;   // 无变化时的落盘间隔
 static const NSTimeInterval BCMaxGap        = 3600.0; // 单次可补记的最大空档
 static const NSTimeInterval BCRestartGap    = 120.0;  // 进程重启后允许补记的空档（注销一般 10~40 秒）
