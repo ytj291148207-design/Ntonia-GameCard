@@ -8,7 +8,7 @@ on:
       - UITests/**
       - Scripts/**
       - project.yml
-      - .github/workflows/ntonia-files.yml
+      - .github/workflows/build.yml
   workflow_dispatch:
 permissions:
   contents: read
