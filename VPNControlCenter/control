@@ -1,7 +1,7 @@
 Package: com.brkr1.tweaks.betterccvpn
 Name: VPN切换
 Depends: mobilesubstrate, com.opa334.ccsupport, firmware (>= 15.0)
-Version: 3.3
+Version: 3.4
 Architecture: iphoneos-arm
 Description: 控制中心 VPN 开关：轻点连接/断开，长按切换配置。设置→控制中心→VPN切换提供「图标主体」统一调整矢量地球与 PNG 的大小和开关颜色，另有彗星、涟漪与 Filza 素材入口。
 Maintainer: Ntonia

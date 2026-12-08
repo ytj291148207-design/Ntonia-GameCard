@@ -62,6 +62,9 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     background.backgroundColor = fill;
     background.backgroundColorTransformer = nil;
     background.visualEffect = nil;
+    // 3.3 真机反馈卡片太宽：每个 cell 的背景左右各收 10pt，整张卡窄 20pt。
+    // 只缩背景，分组圆角与分隔线仍由系统按 section 计算。
+    background.backgroundInsets = NSDirectionalEdgeInsetsMake(0, 10, 0, 10);
     self.backgroundConfiguration = background;
     self.backgroundColor = fill;
     self.contentView.backgroundColor = fill;
@@ -155,7 +158,7 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 @end
 
 @interface BCVAppearanceSliderCell : BCVAppearanceCell
-@property (nonatomic, strong) UIStackView *headingLine;
+@property (nonatomic, strong) UIStackView *rowStack;
 @property (nonatomic, strong) UILabel *heading;
 @property (nonatomic, strong) UILabel *percentage;
 @property (nonatomic, strong) BCVAppearanceSlider *slider;
@@ -169,24 +172,28 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     self.selectionStyle = UITableViewCellSelectionStyleNone;
     _heading = BCVLabel(UIFontTextStyleBody, UIColor.labelColor);
     _heading.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    [_heading setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_heading setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     _percentage = BCVLabel(UIFontTextStyleHeadline, UIColor.systemBlueColor);
     _percentage.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleHeadline]
         scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:19 weight:UIFontWeightSemibold]];
+    _percentage.textAlignment = NSTextAlignmentRight;
+    [_percentage setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [_percentage setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     _slider = [[BCVAppearanceSlider alloc] init];
     _slider.minimumValue = 0.50f;
     _slider.tintColor = UIColor.systemBlueColor;
     _slider.accessibilityHint = @"以 5% 为一步调整。完成调整后保存。";
+    [_slider setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [_slider.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    _headingLine = [[UIStackView alloc] initWithArrangedSubviews:@[_heading, _percentage]];
-    _headingLine.spacing = 12;
-    _headingLine.alignment = UIStackViewAlignmentFirstBaseline;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_headingLine, _slider]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 10;
-    BCVInstallStack(self, stack);
-    // 比默认更松的上下留白，贴近系统设置里「标题—数值—整宽滑块」的呼吸感。
-    self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(14, 16, 14, 16);
+    [_slider.widthAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
+    // 一行三件：标题 → 滑块 → 百分比，百分比贴最右。
+    _rowStack = [[UIStackView alloc] initWithArrangedSubviews:@[_heading, _slider, _percentage]];
+    _rowStack.axis = UILayoutConstraintAxisHorizontal;
+    _rowStack.spacing = 12;
+    _rowStack.alignment = UIStackViewAlignmentCenter;
+    BCVInstallStack(self, _rowStack);
+    self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 16, 10, 16);
     _heading.isAccessibilityElement = NO;
     _percentage.isAccessibilityElement = NO;
     self.isAccessibilityElement = NO;
@@ -221,11 +228,13 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     [self bcv_updateHeadingLayout];
 }
 - (void)bcv_updateHeadingLayout {
+    CGFloat width = CGRectGetWidth(self.contentView.bounds);
     BOOL vertical = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)
-        || (CGRectGetWidth(self.contentView.bounds) > 0 && CGRectGetWidth(self.contentView.bounds) < 280);
-    self.headingLine.axis = vertical ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    self.headingLine.alignment = vertical ? UIStackViewAlignmentLeading : UIStackViewAlignmentFirstBaseline;
-    self.headingLine.spacing = vertical ? 2 : 12;
+        || (width > 0 && width < 300);
+    // 常规：标题—滑块—百分比同一行；超大字体或极窄卡片才退回三行，避免互相挤压。
+    self.rowStack.axis = vertical ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    self.rowStack.alignment = vertical ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
+    self.rowStack.spacing = vertical ? 6 : 12;
 }
 - (void)layoutSubviews {
     [self bcv_updateHeadingLayout];
@@ -320,6 +329,13 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 
 // Do not expose inherited PSListController table delegate callbacks to UIKit.
 // They expect private specifier-backed cells; forward only our own callbacks.
+@interface BCVAppearanceSettingsController (BCVSectionText)
+- (NSString *)bcv_headerTextForSection:(NSInteger)section;
+- (NSString *)bcv_footerTextForSection:(NSInteger)section;
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section;
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section;
+@end
+
 @interface BCVAppearanceTableAdapter : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, weak) BCVAppearanceSettingsController *owner;
 @end
@@ -334,13 +350,8 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     return [self.owner tableView:tableView cellForRowAtIndexPath:path];
 }
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return [self.owner tableView:tableView titleForHeaderInSection:section];
-}
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return [self.owner tableView:tableView titleForFooterInSection:section];
-}
-// 高度必须显式转发，否则 owner 里算好的多行脚注高度不会被 UITableView 采用。
+// 故意不实现 titleForHeader/Footer：一旦提供文字标题，UIKit 会在自定义页眉页脚之外
+// 再画一份默认标题，3.3 真机上就是两份说明文字叠在一起。文字只由下面的 view 提供。
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     return [self.owner tableView:tableView heightForHeaderInSection:section];
 }
@@ -349,7 +360,7 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     BCVAppearanceSectionView *view = [tableView dequeueReusableHeaderFooterViewWithIdentifier:@"section-header"];
-    view.caption.text = [self.owner tableView:tableView titleForHeaderInSection:section];
+    view.caption.text = [self.owner bcv_headerTextForSection:section];
     view.caption.accessibilityTraits = UIAccessibilityTraitHeader;
     [view bcv_applyTheme];
     return view;
@@ -357,7 +368,7 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
     // 页眉与页脚分开复用池，避免共享 identifier 时拿到错高度/错角色。
     BCVAppearanceSectionView *view = [tableView dequeueReusableHeaderFooterViewWithIdentifier:@"section-footer"];
-    view.caption.text = [self.owner tableView:tableView titleForFooterInSection:section];
+    view.caption.text = [self.owner bcv_footerTextForSection:section];
     view.caption.accessibilityTraits = UIAccessibilityTraitStaticText;
     [view bcv_applyTheme];
     return view;
@@ -565,7 +576,7 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return (section == 0 || section == 3) ? 3 : 2;
 }
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+- (NSString *)bcv_headerTextForSection:(NSInteger)section {
     switch (section) {
         case 0: return @"图标主体";
         case 1: return @"彗星";
@@ -573,7 +584,7 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
         default: return @"素材与重置";
     }
 }
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+- (NSString *)bcv_footerTextForSection:(NSInteger)section {
     switch (section) {
         case 0: return @"矢量地球与透明 PNG 共用这一套大小和颜色：有有效 CustomGlyph.png 时显示 PNG，否则显示矢量地球。大小 50%–150%，每步 5%。";
         case 1: return @"大小 50%–200%，每步 5%，松手后保存。默认保留多层配色，色块仅作高光参考。";
@@ -633,10 +644,10 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     return ceil(CGRectGetHeight(rect)) + 18.0;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    return [self bcv_captionHeightForText:[self tableView:tableView titleForHeaderInSection:section] inTable:tableView];
+    return [self bcv_captionHeightForText:[self bcv_headerTextForSection:section] inTable:tableView];
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return [self bcv_captionHeightForText:[self tableView:tableView titleForFooterInSection:section] inTable:tableView];
+    return [self bcv_captionHeightForText:[self bcv_footerTextForSection:section] inTable:tableView];
 }
 
 - (NSString *)bcv_titleForColorKey:(NSString *)key {
@@ -860,17 +871,27 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     [self bcv_showPendingWriteFailure];
 }
 
+// 隐根（RootHide）的 bundle 在 /var/containers/Bundle/Application/.jbroot-XXXX/...
+// 后缀每次重启都变。运行中的 NSBundle 就指向当前真实位置，直接取它，
+// 无根会自动是 /var/jb/...、有根是 /Library/...，不需要猜 jbroot 后缀。
+- (NSString *)bcv_glyphFolderPath {
+    NSString *path = [NSBundle bundleForClass:[BCVAppearanceSettingsController class]].bundlePath;
+    if (path.length && [path.lastPathComponent isEqualToString:@"BetterCCVPN.bundle"]) return path;
+    return BCVGlyphFolderPath;
+}
+
 - (void)bcv_openGlyphFolder {
     if (self.presentedViewController) return;
-    // 目录不存在时先建好，Filza 跳过去才有落脚点。
-    if (![NSFileManager.defaultManager fileExistsAtPath:BCVGlyphFolderPath]) {
-        [NSFileManager.defaultManager createDirectoryAtPath:BCVGlyphFolderPath
+    NSString *folder = [self bcv_glyphFolderPath];
+    // 数据目录可能还没建过；bundle 目录一定存在，按需创建即可。
+    if (![NSFileManager.defaultManager fileExistsAtPath:folder]) {
+        [NSFileManager.defaultManager createDirectoryAtPath:folder
                                withIntermediateDirectories:YES attributes:nil error:nil];
     }
     UIApplication *application = UIApplication.sharedApplication;
-    NSURL *viewURL = [NSURL URLWithString:[@"filza://view" stringByAppendingString:BCVGlyphFolderPath]];
-    NSURL *fallbackURL = [NSURL URLWithString:[@"filza://" stringByAppendingString:BCVGlyphFolderPath]];
-    if (!viewURL) { [self bcv_showFilzaMissing]; return; }
+    NSURL *viewURL = [NSURL URLWithString:[@"filza://view" stringByAppendingString:folder]];
+    NSURL *fallbackURL = [NSURL URLWithString:[@"filza://" stringByAppendingString:folder]];
+    if (!viewURL) { [self bcv_showFilzaMissing:folder]; return; }
     __weak typeof(self) weakSelf = self;
     [application openURL:viewURL options:@{} completionHandler:^(BOOL success) {
         if (success || !fallbackURL) return;
@@ -883,19 +904,19 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
         typeof(self) self = weakSelf;
         if (!self) return;
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-            [self bcv_showFilzaMissing];
+            [self bcv_showFilzaMissing:folder];
         }
     });
 }
 
-- (void)bcv_showFilzaMissing {
+- (void)bcv_showFilzaMissing:(NSString *)folder {
     if (self.presentedViewController) return;
-    NSString *message = [NSString stringWithFormat:@"没有检测到可用 Filza，或无法打开它的文件视图。\n\n请把 CustomGlyph.png 放进：\n%@\n\n也可以在 Filza 中手动进入该目录。", BCVGlyphFolderPath];
+    NSString *message = [NSString stringWithFormat:@"没有检测到可用 Filza，或无法打开它的文件视图。\n\n当前素材目录：\n%@\n\n也可以在 Filza 中手动进入该目录。", folder];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"打开素材文件夹"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         (void)action;
-        UIPasteboard.generalPasteboard.string = BCVGlyphFolderPath;
+        UIPasteboard.generalPasteboard.string = folder;
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -903,12 +924,13 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 
 - (void)bcv_showPNGHelp {
     if (self.presentedViewController) return;
-    NSString *message = [NSString stringWithFormat:@"图标主体优先使用 CustomGlyph.png，没有有效 PNG 时显示矢量地球；两者共用同一套大小与颜色。\n\nPNG 只取透明轮廓，忽略原图 RGB。放入：\n%@\n\n也可以点上一行「打开素材文件夹」用 Filza 直达。替换后关闭再打开控制中心。\n\n本页不导入或删除素材，不执行 VPN 操作。", BCVGlyphFilePath];
+    NSString *folder = [self bcv_glyphFolderPath];
+    NSString *message = [NSString stringWithFormat:@"图标主体优先使用 CustomGlyph.png，没有有效 PNG 时显示矢量地球；两者共用同一套大小与颜色。\n\nPNG 只取透明轮廓，忽略原图 RGB。两个位置都可用：\n\n1）模块目录（「打开素材文件夹」直达；隐根下路径随重启变化）：\n%@/CustomGlyph.png\n\n2）偏好目录（路径固定，推荐长期使用）：\n%@\n\n替换后关闭再打开控制中心。本页不导入或删除素材，不执行 VPN 操作。", folder, BCVGlyphFilePath];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PNG 安装与使用说明"
         message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"复制参考路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"复制模块路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         (void)action;
-        UIPasteboard.generalPasteboard.string = BCVGlyphFilePath;
+        UIPasteboard.generalPasteboard.string = folder;
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];

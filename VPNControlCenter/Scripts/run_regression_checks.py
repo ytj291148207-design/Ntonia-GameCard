@@ -163,11 +163,19 @@ check('Icon body folder opens in Filza with a copy-path fallback',
       'filza://view' in settings and
       '/var/mobile/Library/Preferences/com.brkr1.tweaks.betterccvpn' in settings and
       'bcv_showFilzaMissing' in settings and
-      'UIPasteboard.generalPasteboard.string = BCVGlyphFolderPath' in settings)
+      'UIPasteboard.generalPasteboard.string = folder' in settings and
+      'bundleForClass:[BCVAppearanceSettingsController class]' in settings)
 check('Section captions get explicit multiline height so descriptions cannot overlap',
       'heightForFooterInSection:(NSInteger)section' in settings and
       'boundingRectWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)' in settings and
       'preferredMaxLayoutWidth' in settings)
+check('No data-source title strings beside custom header/footer views',
+      'titleForHeaderInSection' not in settings and
+      'titleForFooterInSection' not in settings and
+      'section-header' in settings and 'section-footer' in settings)
+check('Slider row is title, slider, percentage with narrower card background',
+      'initWithArrangedSubviews:@[_heading, _slider, _percentage]' in settings and
+      'background.backgroundInsets = NSDirectionalEdgeInsetsMake(0, 10, 0, 10);' in settings)
 cell_theme = settings.split('@implementation BCVAppearanceCell',1)[1].split('@end',1)[0]
 check('Cards explicitly own dynamic background, content and selected-state colors',
       all(token in cell_theme for token in ('UIBackgroundConfiguration listGroupedCellConfiguration',

@@ -56,19 +56,19 @@ def png(path):
 
 notes=[]
 for scheme,prefix,arch in [('Rootless','var/jb','iphoneos-arm64'),('RootHide','','iphoneos-arm64e')]:
-    path=DIST/f'VPN切换_3.3_{scheme}.deb';assert path.is_file(),path
+    path=DIST/f'VPN切换_3.4_{scheme}.deb';assert path.is_file(),path
     fields=subprocess.check_output(['dpkg-deb','-f',str(path),'Package','Version','Architecture','Icon','Description'],text=True)
     metadata=dict(line.split(': ',1) for line in fields.splitlines() if ': ' in line)
     icon_url='https://raw.githubusercontent.com/ytj291148207-design/VPNControlCenter/vpn-3.0-sileo-icon/VPNControlCenter/Resources/IconSquare.png'
     description=next(line.removeprefix('Description: ') for line in (ROOT/'control').read_text().splitlines() if line.startswith('Description: '))
-    assert metadata=={'Package':'com.brkr1.tweaks.betterccvpn','Version':'3.3',
+    assert metadata=={'Package':'com.brkr1.tweaks.betterccvpn','Version':'3.4',
                       'Architecture':arch,'Icon':icon_url,'Description':description},metadata
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['dpkg-deb','-x',str(path),tmp],check=True)
         bundle=pathlib.Path(tmp)/prefix/'Library/ControlCenter/Bundles/BetterCCVPN.bundle'
         assert bundle.is_dir(),bundle
         info=plistlib.loads((bundle/'Info.plist').read_bytes())
-        for key,value in {'CFBundleName':'VPN切换','CFBundleExecutable':'BetterCCVPN','NSPrincipalClass':'BCVModule','CFBundleShortVersionString':'3.3','CFBundleVersion':'34','MinimumOSVersion':'15.0','CCSPreferencesRootListController':'BCVAppearanceSettingsController'}.items():assert info.get(key)==value,(key,info.get(key))
+        for key,value in {'CFBundleName':'VPN切换','CFBundleExecutable':'BetterCCVPN','NSPrincipalClass':'BCVModule','CFBundleShortVersionString':'3.4','CFBundleVersion':'35','MinimumOSVersion':'15.0','CCSPreferencesRootListController':'BCVAppearanceSettingsController'}.items():assert info.get(key)==value,(key,info.get(key))
         assert info['CCSModuleSize']['Portrait']=={'Width':1,'Height':1}
         icons=['Icon.png','Icon@2x.png','Icon@3x.png','IconSquare.png','SettingsIcon.png','SettingsIcon@2x.png','SettingsIcon@3x.png']
         imageinfo={name:png(bundle/name) for name in icons}
