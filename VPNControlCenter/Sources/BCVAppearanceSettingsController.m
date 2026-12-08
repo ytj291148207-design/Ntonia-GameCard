@@ -893,20 +893,22 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     NSURL *fallbackURL = [NSURL URLWithString:[@"filza://" stringByAppendingString:folder]];
     if (!viewURL) { [self bcv_showFilzaMissing:folder]; return; }
     __weak typeof(self) weakSelf = self;
+    // 只信 openURL 的明确回调：成功即结束；失败才试 fallback；两者都明确失败才提示。
+    // 3.4 用「1.2s 后仍在前台」当失败判据，切换动画稍慢或 Preferences 进程状态不按常规
+    // 变化时，明明已经跳到 Filza 也会误报。
     [application openURL:viewURL options:@{} completionHandler:^(BOOL success) {
-        if (success || !fallbackURL) return;
+        if (success) return;
+        if (!fallbackURL) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf bcv_showFilzaMissing:folder]; });
+            return;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [UIApplication.sharedApplication openURL:fallbackURL options:@{} completionHandler:nil];
+            [UIApplication.sharedApplication openURL:fallbackURL options:@{} completionHandler:^(BOOL fallbackSuccess) {
+                if (fallbackSuccess) return;
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf bcv_showFilzaMissing:folder]; });
+            }];
         });
     }];
-    // Filza 未安装时 completion 不一定回调，用 1.2s 后是否仍在前台兜底。
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        typeof(self) self = weakSelf;
-        if (!self) return;
-        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-            [self bcv_showFilzaMissing:folder];
-        }
-    });
 }
 
 - (void)bcv_showFilzaMissing:(NSString *)folder {
