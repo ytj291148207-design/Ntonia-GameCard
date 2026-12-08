@@ -1,0 +1,3 @@
+# BatteryCycleTime build artifacts
+
+b33972be26a783d7d35fdb3c416323f6f6ab6247
