@@ -55,7 +55,7 @@ for formula in [
     'CGFloat tailThickness = MIN(MAX(1.3, side * 0.038) * cometScale, 2.0 * cometRoom);',
     'CGFloat dotDiameter = MIN(MAX(2.3, side * 0.049) * cometScale, 2.0 * cometRoom);',
     'CGFloat coreDiameter = dotDiameter * 0.44;',
-    'CGFloat haloSize = MIN(side * 0.154 * cometScale, cometRoom * M_SQRT2 / 1.28);',
+    'CGFloat haloSize = MIN(side * 0.22 * cometScale, cometRoom * M_SQRT2 / 1.28);',
     'CGFloat pngLimit = MIN(MAX(0.0, orbitRadius - _orbitTrack.lineWidth - 0.5), safeRadius * M_SQRT1_2);',
     'CGFloat pngHalfSide = MIN((globeRadius + globeLineWidth * 0.5) * _glyphSize, pngLimit);',
     '_customGlobeLayer.frame = CGRectMake(center.x - pngHalfSide, center.y - pngHalfSide, 2.0 * pngHalfSide, 2.0 * pngHalfSide);',

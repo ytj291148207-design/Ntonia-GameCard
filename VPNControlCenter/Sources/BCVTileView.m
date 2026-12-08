@@ -348,16 +348,21 @@ static BOOL BCVWriteGlyphNote(NSString *path, NSString *text, NSError **error) {
     _headHalo.type = kCAGradientLayerRadial;
     _headHalo.startPoint = CGPointMake(0.5, 0.5);
     _headHalo.endPoint = CGPointMake(1.0, 1.0);
-    _headHalo.colors = @[(id)[BCVAccentBrightColor() colorWithAlphaComponent:0.62].CGColor,
-                         (id)[BCVAccentColor() colorWithAlphaComponent:0.20].CGColor,
+    _headHalo.colors = @[(id)[BCVAccentBrightColor() colorWithAlphaComponent:0.86].CGColor,
+                         (id)[BCVAccentColor() colorWithAlphaComponent:0.36].CGColor,
                          (id)[BCVAccentColor() colorWithAlphaComponent:0.0].CGColor];
-    _headHalo.locations = @[@0.0, @0.42, @1.0];
+    _headHalo.locations = @[@0.0, @0.40, @1.0];
     _headHalo.opacity = 0.0;
     [_cometLayer addSublayer:_headHalo];
 
     _headDot = [CALayer layer];
     _headDot.backgroundColor = BCVAccentBrightColor().CGColor;
     _headDot.cornerRadius = 1.75;
+    // 头部加一层同色辉光，让彗星看起来在发光，而不是一个实心点。
+    _headDot.shadowColor = BCVAccentBrightColor().CGColor;
+    _headDot.shadowOpacity = 0.95f;
+    _headDot.shadowRadius = 4.0;
+    _headDot.shadowOffset = CGSizeZero;
     [_cometLayer addSublayer:_headDot];
 
     _headCore = [CALayer layer];
@@ -631,7 +636,8 @@ static BOOL BCVWriteGlyphNote(NSString *path, NSString *text, NSError **error) {
 
     CGPoint head = CGPointMake(center.x + orbitRadius, center.y);
     // 柔光是方形图层，按最远角而非仅半边估算，并计入成功时 1.28× 弹跳。
-    CGFloat haloSize = MIN(side * 0.154 * cometScale, cometRoom * M_SQRT2 / 1.28);
+    // 3.6 放大光晕并提高亮度，让彗星有明显的发光感。
+    CGFloat haloSize = MIN(side * 0.22 * cometScale, cometRoom * M_SQRT2 / 1.28);
     _headHalo.bounds = CGRectMake(0, 0, haloSize, haloSize);
     _headHalo.position = head;
 
@@ -639,6 +645,7 @@ static BOOL BCVWriteGlyphNote(NSString *path, NSString *text, NSError **error) {
     _headDot.bounds = CGRectMake(0, 0, dotDiameter, dotDiameter);
     _headDot.position = head;
     _headDot.cornerRadius = dotDiameter / 2.0;
+    _headDot.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_headDot.bounds].CGPath;
 
     CGFloat coreDiameter = dotDiameter * 0.44;
     _headCore.bounds = CGRectMake(0, 0, coreDiameter, coreDiameter);
@@ -824,26 +831,28 @@ static BOOL BCVWriteGlyphNote(NSString *path, NSString *text, NSError **error) {
             (id)danger.CGColor,
         ], animated, 0.12);
         BCVSetLayerValue(_headHalo, @"colors", @[
-            (id)[danger colorWithAlphaComponent:0.55].CGColor,
-            (id)[danger colorWithAlphaComponent:0.18].CGColor,
+            (id)[danger colorWithAlphaComponent:0.82].CGColor,
+            (id)[danger colorWithAlphaComponent:0.32].CGColor,
             (id)[danger colorWithAlphaComponent:0.0].CGColor,
         ], animated, 0.12);
         BCVSetLayerValue(_headDot, @"backgroundColor", BCVCGColor(danger.CGColor), animated, 0.12);
+        BCVSetLayerValue(_headDot, @"shadowColor", BCVCGColor(danger.CGColor), animated, 0.12);
         BCVSetLayerValue(_headCore, @"backgroundColor", BCVCGColor([UIColor whiteColor].CGColor), animated, 0.12);
         return;
     }
     BCVSetLayerValue(_tailGradient, @"colors", @[
         (id)BCVColorWithRelativeAlpha(accent, 0.0).CGColor,
-        (id)BCVColorWithRelativeAlpha(bright, 0.34).CGColor,
-        (id)BCVColorWithRelativeAlpha(bright, 0.92).CGColor,
+        (id)BCVColorWithRelativeAlpha(bright, 0.46).CGColor,
+        (id)BCVColorWithRelativeAlpha(bright, 1.0).CGColor,
         (id)tip.CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headHalo, @"colors", @[
-        (id)BCVColorWithRelativeAlpha(bright, 0.58).CGColor,
-        (id)BCVColorWithRelativeAlpha(accent, 0.22).CGColor,
+        (id)BCVColorWithRelativeAlpha(bright, 0.86).CGColor,
+        (id)BCVColorWithRelativeAlpha(accent, 0.38).CGColor,
         (id)BCVColorWithRelativeAlpha(accent, 0.0).CGColor,
     ], animated, 0.32);
     BCVSetLayerValue(_headDot, @"backgroundColor", BCVCGColor(bright.CGColor), animated, 0.32);
+    BCVSetLayerValue(_headDot, @"shadowColor", BCVCGColor(bright.CGColor), animated, 0.32);
     BCVSetLayerValue(_headCore, @"backgroundColor", BCVCGColor(tip.CGColor), animated, 0.32);
 }
 

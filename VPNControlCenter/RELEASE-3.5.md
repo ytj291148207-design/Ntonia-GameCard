@@ -1,14 +1,16 @@
-# VPN切换 3.5 · Filza 跳转误报修复
+# VPN切换 3.5 · Filza 跳转修复 + 彗星发光
 
-版本：3.5 / build 36。其余功能与 3.4 相同。
+版本：3.5 / build 36。包含 3.4 的全部布局改动。
 
-## 问题
+## 一、Filza 跳转误报
 
-3.4 点「打开素材文件夹」，Filza 能跳过去，但设置页同时弹出「没有检测到可用 Filza」的提示。
+### 问题
 
-## 原因
+3.4 点「打开素材文件夹」，Filza 能跳过去，但设置页同时弹出「没有检测到可用 Filza」。
 
-3.4 的兜底逻辑是：
+### 原因
+
+3.4 用时间兜底判断失败：
 
 ```objc
 dispatch_after(1.2 秒, ^{
@@ -18,38 +20,34 @@ dispatch_after(1.2 秒, ^{
 });
 ```
 
-它假设「跳转成功 → 1.2 秒内设置 app 一定离开前台」。实际有两个问题：
+它假设「跳转成功 → 1.2 秒内设置一定离开前台」。实际切换动画或 Filza 冷启动可能超过 1.2 秒，Preferences 进程的状态也不一定按普通 App 的生命周期变化，于是已经跳成功仍被判失败。
 
-1. 设置 → Filza 的切换动画、Filza 冷启动可能超过 1.2 秒，检查时设置仍是 Active；
-2. Preferences 宿主进程的 `applicationState` 不一定按普通 App 的生命周期变化。
+### 修复
 
-结果就是：URL 已经成功打开，兜底仍判定失败并弹窗。
-
-## 修复
-
-删除基于 `applicationState` 的时间兜底，只信 `openURL:options:completionHandler:` 的明确结果：
+删除 `applicationState` 时间兜底，只信 `openURL:options:completionHandler:`：
 
 ```objc
 [application openURL:viewURL options:@{} completionHandler:^(BOOL success) {
-    if (success) return;                       // 成功，不再提示
-    // 失败才尝试 filza:// 回退
+    if (success) return;
     [application openURL:fallbackURL options:@{} completionHandler:^(BOOL fallbackSuccess) {
         if (fallbackSuccess) return;
-        [self bcv_showFilzaMissing:folder];    // 两次都明确失败才提示
+        [self bcv_showFilzaMissing:folder];
     }];
 }];
 ```
 
-- Filza 已安装：第一个 URL 成功，completion 返回 YES，不弹任何窗；
-- Filza 未安装：两次 `openURL` 都返回 NO，才提示并给出复制路径；
-- completion 在后台线程回调，统一切回主线程再弹窗。
+Filza 已安装时第一个 URL 返回 YES，不再弹任何窗；两次都明确失败才提示并给出复制路径。completion 在后台线程，统一切回主线程再弹窗。
 
-## 兼容
+## 二、彗星发光
 
-路径解析仍用 `[NSBundle bundleForClass:...].bundlePath`，隐根 `.jbroot-XXXX` 变化自动跟随。偏好域与十个键不变。
+- 头部光晕尺寸 `side * 0.154` → `side * 0.22`，不透明度 0.58 → 0.86，中段 0.22 → 0.38；
+- 头部圆点加同色 `shadow`：`shadowOpacity 0.95`、`shadowRadius 4`、`shadowOffset` 为零，并在布局时同步 `shadowPath`；
+- 尾部渐变中段 0.34 → 0.46、近头 0.92 → 1.0；
+- 自定义彗星颜色与失败红光都会同步 `shadowColor`；
+- 光晕仍受 `cometRoom` 限幅，385 种磁贴尺寸几何测试通过；「减少动态效果」逻辑未改。
 
 ## 构建与核验
 
-分支 `vpn-3.5-filza-callback`，产物分支 `dist-3.5`。本地回归 22,271 + 464,213 条断言、43 项源码接线检查（新增「只在 openURL 明确失败后提示」）全部通过。
+分支 `vpn-3.5-filza-callback`，产物分支 `dist-3.5`。本地 22,271 + 464,213 条断言、43 项源码接线检查、38 种尺寸几何测试全部通过。
 
-**未真机验证**：本版修复依据 3.4 真机的误报现象与 API 契约，仍需安装后确认「跳转成功不弹窗、卸载 Filza 时能提示」。
+**未真机验证**：发光强度与实际观感、Filza 跳转成功不弹窗、卸载 Filza 时的提示，需要装包确认。
