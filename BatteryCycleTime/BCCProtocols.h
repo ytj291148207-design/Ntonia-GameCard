@@ -37,13 +37,13 @@ typedef struct CCUILayoutSize {
 - (void)dismissPresentedContentAnimated:(BOOL)animated completion:(void (^)(void))completion;
 @end
 
-// 控制中心发给模块的上下文。requestExpandModule / requestCollapseModule 是
-// 「以编程方式展开/收起自己」的官方入口，但它是异步派发的，单击时作为兜底使用；
-// 主路径直接命令模块容器（setExpanded:animated:），抬手就进转场动画。
+// 控制中心发给模块的上下文。requestExpandModule 是「以编程方式展开自己」的
+// 官方入口；dismissModule 是官方收起入口（真实协议里没有 requestCollapseModule，
+// 那个名字是臆造的，永远调不通）。两者都走系统正常转场，不与容器手势打架。
 @protocol CCUIContentModuleContext <NSObject>
 @optional
 - (void)requestExpandModule;
-- (void)requestCollapseModule;
+- (void)dismissModule;
 @end
 
 @protocol CCUIContentModule <NSObject>

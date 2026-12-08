@@ -985,30 +985,21 @@ static NSString *BCCPercentText(double part, double total) {
     if (now - _lastCommandTime < 0.10) return;
     _lastCommandTime = now;
 
-    NSUInteger token = ++_commandToken;
+    // 作废还在路上的展开兜底块，避免它趁收起时又补一条展开命令。
+    ++_commandToken;
     _pendingExpand = NO;
 
-    BOOL sent = [self commandContainerExpanded:NO];
-    if (!sent) {
-        id context = self.moduleContext;
-        if (context && [context respondsToSelector:@selector(requestCollapseModule)]) {
-            ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestCollapseModule));
-        }
+    // 收起只用官方 dismissModule：直接命令容器 setExpanded:NO: 会和系统
+    // 展开态 platter 的点击收起手势 / 转场状态机打架，这正是「展开后点卡片
+    // 卡死」的根因。dismissModule 走系统正常收起流程，安全。
+    id context = self.moduleContext;
+    if (context && [context respondsToSelector:@selector(dismissModule)]) {
+        ((void (*)(id, SEL))objc_msgSend)(context, @selector(dismissModule));
+        return;
     }
 
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf->_commandToken != token) return;
-        if (!strongSelf.expanded) return;
-        id context = strongSelf.moduleContext;
-        if (context && [context respondsToSelector:@selector(requestCollapseModule)]) {
-            ((void (*)(id, SEL))objc_msgSend)(context, @selector(requestCollapseModule));
-        } else {
-            [strongSelf commandContainerExpanded:NO];
-        }
-    });
+    // 兜底：极老系统没有 dismissModule 才退回直接命令容器收起。
+    [self commandContainerExpanded:NO];
 }
 
 // 容器已经处在目标状态就直接算成功：兜底块和官方转场撞在一起时，
