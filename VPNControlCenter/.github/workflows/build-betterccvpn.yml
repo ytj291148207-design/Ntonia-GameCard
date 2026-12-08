@@ -1,0 +1,122 @@
+name: Build VPN 3.3 appearance settings
+
+on:
+  push:
+    branches: [vpn-3.3-icon-body]
+    paths:
+      - 'VPNControlCenter/**'
+      - '.github/workflows/build-betterccvpn.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      THEOS: /Users/runner/theos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Cache Theos and SDK
+        id: theos-cache
+        uses: actions/cache@v4
+        with:
+          path: /Users/runner/theos
+          key: vpn-theos-ios16.5-intel-v1
+
+      - name: Install Theos and ldid
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/bin"
+          curl -fsSL --retry 3 https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_macosx_x86_64 -o "$THEOS/bin/ldid"
+          chmod +x "$THEOS/bin/ldid"
+          mkdir -p "$THEOS/sdks"
+          curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/sdk.tar.xz"
+          tar -xf "$RUNNER_TEMP/sdk.tar.xz" -C "$THEOS/sdks"
+          rm "$RUNNER_TEMP/sdk.tar.xz"
+
+      - name: Install package tools
+        run: |
+          brew list dpkg >/dev/null 2>&1 || brew install dpkg
+          brew list xz >/dev/null 2>&1 || brew install xz
+
+      - name: Run executable production-policy regression tests
+        run: |
+          set -euo pipefail
+          cd VPNControlCenter
+          python3 Scripts/run_regression_checks.py dist/regression-checks.json
+          python3 Tests/effect_geometry_test.py > dist/effect-geometry.json
+
+      - name: Build signed Rootless arm64 and arm64e
+        run: |
+          set -euo pipefail
+          export PATH="$THEOS/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd VPNControlCenter
+          test -s "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/Preferences.framework/Preferences.tbd"
+          make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
+          mkdir -p dist
+          cp packages/*.deb "dist/VPN切换_3.3_Rootless.deb"
+          MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
+          test -x "$MODULE"
+          lipo "$MODULE" -verify_arch arm64 arm64e
+          otool -D "$MODULE"
+
+      - name: Build signed RootHide package
+        run: |
+          set -euo pipefail
+          export PATH="$THEOS/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd VPNControlCenter
+          bash roothide-repack.sh "dist/VPN切换_3.3_Rootless.deb" "dist/VPN切换_3.3_RootHide.deb"
+
+      - name: Validate final packages and source invariants
+        run: |
+          set -euo pipefail
+          export PATH="$THEOS/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd VPNControlCenter
+          python3 Scripts/verify_test_packages.py dist
+          shasum -a 256 dist/*.deb | tee dist/SHA256SUMS.txt
+
+      - name: Package exact build source
+        run: |
+          python3 - <<'PY'
+          import pathlib, zipfile
+          root=pathlib.Path('.')
+          project=root/'VPNControlCenter'
+          out=project/'dist/VPN切换_3.3_Source.zip'
+          with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(project.rglob('*')):
+                  rel=p.relative_to(project)
+                  if not p.is_file() or any(x in {'.git','.theos','packages','dist','__pycache__'} for x in rel.parts):
+                      continue
+                  z.write(p, 'VPNControlCenter/'+str(rel))
+              z.write('.github/workflows/build-betterccvpn.yml','.github/workflows/build-betterccvpn.yml')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPN-3.3-appearance-settings-${{ github.run_number }}
+          path: VPNControlCenter/dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish packages to dist-3.3 branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd VPNControlCenter/dist
+          rm -rf publish && mkdir publish && cd publish
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp ../*.deb ../VPN切换_3.3_Source.zip .
+          git add -A
+          git commit -qm "VPN切换 3.3 build ${GITHUB_RUN_NUMBER}"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:dist-3.3
