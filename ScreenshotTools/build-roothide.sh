@@ -23,16 +23,17 @@ PREFS="$WORK/payload/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Sc
 PREFS_INFO="$WORK/payload/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist"
 [ -f "$PREFS_INFO" ] || cp "$ROOT/Settings/Info.plist" "$PREFS_INFO"
 LDID="${THEOS:-$HOME/theos}/bin/ldid"
-deps="$(otool -L "$DYLIB" | tail -n +2 | awk '{print $1}' || true)"
-printf '%s\n' "$deps" | while IFS= read -r dep; do
-  [ -n "$dep" ] || continue
-  case "$dep" in
-    *[Ss]ubstrate*) install_name_tool -change "$dep" "@loader_path/.jbroot/usr/lib/libsubstrate.dylib" "$DYLIB" ;;
-  esac
+for arch in arm64 arm64e; do
+  deps="$(otool -arch "$arch" -L "$DYLIB" | rg -i 'substrate' | awk '{print $1}' || true)"
+  while IFS= read -r dep; do
+    [ -n "$dep" ] || continue
+    install_name_tool -change "$dep" "@loader_path/.jbroot/usr/lib/libsubstrate.dylib" -arch "$arch" "$DYLIB"
+  done <<< "$deps"
 done
-if otool -L "$DYLIB" | tail -n +2 | grep -i substrate | grep -vF '@loader_path/.jbroot/usr/lib/libsubstrate.dylib'; then
-  echo 'unresolved substrate dependency'; exit 1
-fi
+for arch in arm64 arm64e; do
+  unresolved="$(otool -arch "$arch" -L "$DYLIB" | tail -n +2 | rg -i 'substrate' | rg -vF '@loader_path/.jbroot/usr/lib/libsubstrate.dylib' || true)"
+  [ -z "$unresolved" ] || { printf 'unresolved %s substrate dependency: %s\\n' "$arch" "$unresolved"; exit 1; }
+done
 for bin in "$DYLIB" "$PREFS"; do
   [ -f "$bin" ] || { echo "missing bundle executable $bin"; exit 1; }
   chmod 0755 "$bin"

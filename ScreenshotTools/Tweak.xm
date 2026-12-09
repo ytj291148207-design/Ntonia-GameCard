@@ -312,7 +312,7 @@ static id STPref(NSString *key, id fallback) {
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [[UIColor colorWithWhite:0.94 alpha:1] setFill]; CGContextFillRect(ctx.CGContext, (CGRect){CGPointZero, size});
         for (NSUInteger i = 0; i < count; i++) {
-            UIImage *image = [self normalizedImage:images[i] maxWidth:1200]; if (!image) continue;
+            UIImage *image = [self normalizedImage:images[i] maxWidth:2000]; if (!image) continue;
             NSUInteger col = i % columns, row = i / columns;
             CGRect tile = CGRectMake(gutter + col * (tileWidth + gutter), gutter + row * (tileHeight + gutter), tileWidth, tileHeight);
             CGFloat scale = MIN(tile.size.width / image.size.width, tile.size.height / image.size.height);
