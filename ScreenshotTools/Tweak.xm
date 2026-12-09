@@ -270,7 +270,7 @@ static void STInstallToolbar(UIViewController *controller) {
         [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         button.accessibilityLabel = titles[i];
-        button.accessibilityHint = [i == 0 ? @"从相册按顺序选择连续截图并拼成长图" : @"从相册多选图片并排版为拼图"];
+        button.accessibilityHint = (i == 0 ? @"从相册按顺序选择连续截图并拼成长图" : @"从相册多选图片并排版为拼图");
         button.tag = 8000 + i;
         [button addTarget:[STScreenshotToolCoordinator shared] action:@selector(buttonPressed:) forControlEvents:UIControlEventTouchUpInside];
         [stack addArrangedSubview:button];
