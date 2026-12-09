@@ -8,7 +8,9 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <limits.h>
+#import <stdlib.h>
 #import <dlfcn.h>
+#import <mach-o/dyld.h>
 
 // ---------------------------------------------------------------------------
 // 版本 0.1.27（iOS 16.0–17.3.1，无根 / 隐根）
@@ -692,6 +694,116 @@ static UIColor *STSecondaryText(void) {
 @end
 
 // ---------------------------------------------------------------------------
+// MARK: - 素材目录路径上报
+//
+// 设置页跑在「设置」进程里：隐根（roothide）下那里没有 /var/jb 这个真实路径，
+// 也未必注入得到 libroot，所以自己解析不出 /var/containers/Bundle/Application/
+// .jbroot-XXXX/... 这种真实路径。SpringBoard 侧解析是可靠的（模块本身就是从那里
+// 加载的），于是这里算好一份写到 mobile 可读的位置：
+//     /var/mobile/Library/Preferences/com.ytj.cclighttime.materialpath.plist
+// 设置页优先读它；读不到再回退到扫描 .jbroot-*。
+// ---------------------------------------------------------------------------
+
+static NSString * const kCCMaterialPathPlist = @"/var/mobile/Library/Preferences/com.ytj.cclighttime.materialpath.plist";
+static NSString * const kCCMaterialRelativePath = @"/Library/ControlCenter/Bundles/CCLightTimeModule.bundle";
+
+static NSString *CCLTRealPath(NSString *path) {
+    if (path.length == 0) return nil;
+    char buffer[PATH_MAX];
+    if (realpath(path.fileSystemRepresentation, buffer) == NULL) return nil;
+    return [NSString stringWithUTF8String:buffer];
+}
+
+static NSString *CCLTJBrootFromEnvironment(void) {
+    const char *env = getenv("JBROOT");
+    if (env == NULL || env[0] == '\0') return nil;
+    return [NSString stringWithUTF8String:env];
+}
+
+// 已加载镜像（libroot.dylib 等）的路径里通常带着真实的 .jbroot-XXXX。
+static NSString *CCLTJBrootFromLoadedImages(void) {
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name == NULL) continue;
+        NSString *image = [NSString stringWithUTF8String:name];
+        NSRange range = [image rangeOfString:@".jbroot-"];
+        if (range.location == NSNotFound) continue;
+        NSString *root = [image substringToIndex:range.location];
+        if ([root hasSuffix:@"/"]) root = [root substringToIndex:root.length - 1];
+        if (root.length > 0) return root;
+    }
+    return nil;
+}
+
+static NSString *CCLTJBrootFromScan(void) {
+    NSArray<NSString *> *parents = @[@"/var/containers/Bundle/Application",
+                                     @"/private/var/containers/Bundle/Application"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *parent in parents) {
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:parent error:NULL];
+        for (NSString *entry in entries) {
+            if (![entry hasPrefix:@".jbroot-"]) continue;
+            return [parent stringByAppendingPathComponent:entry];
+        }
+    }
+    return nil;
+}
+
+static BOOL CCLTDirectoryExists(NSString *path) {
+    BOOL isDir = NO;
+    return path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir;
+}
+
+static void CCLTPublishMaterialPath(Class moduleClass) {
+    NSString *bundlePath = nil;
+    if (moduleClass != Nil) bundlePath = [NSBundle bundleForClass:moduleClass].bundlePath;
+    if (bundlePath.length == 0) return;
+
+    // 无根的 /var/jb 是真软链，保持这个稳定可读的写法；
+    // 隐根要走真实路径，否则「设置」进程解析不到。
+    BOOL varJBIsSymlink = [[NSFileManager defaultManager] destinationOfSymbolicLinkAtPath:@"/var/jb" error:NULL] != nil;
+    NSString *resolved = nil;
+    NSString *jbroot = nil;
+
+    if (varJBIsSymlink && [bundlePath hasPrefix:@"/var/jb/"]) {
+        resolved = bundlePath;
+    } else {
+        resolved = CCLTRealPath(bundlePath) ?: bundlePath;
+        NSRange marker = [resolved rangeOfString:@".jbroot-"];
+        if (marker.location != NSNotFound) {
+            jbroot = [resolved substringToIndex:marker.location];
+            if ([jbroot hasSuffix:@"/"]) jbroot = [jbroot substringToIndex:jbroot.length - 1];
+        }
+    }
+
+    if (jbroot.length == 0) {
+        NSString *candidateRoot = CCLTJBrootFromLoadedImages() ?: CCLTJBrootFromEnvironment() ?: CCLTJBrootFromScan();
+        if (candidateRoot.length > 0) {
+            jbroot = candidateRoot;
+            NSString *candidate = [candidateRoot stringByAppendingString:kCCMaterialRelativePath];
+            if (CCLTDirectoryExists(candidate)) resolved = candidate;
+        }
+    }
+
+    if (resolved.length == 0) return;
+
+    NSDictionary *payload = @{
+        @"bundlePath": resolved,
+        @"jbroot": jbroot.length > 0 ? jbroot : @"",
+        @"roothide": @(jbroot.length > 0 && [jbroot rangeOfString:@".jbroot-"].location != NSNotFound),
+        @"updatedAt": @([[NSDate date] timeIntervalSince1970]),
+    };
+    BOOL ok = [payload writeToFile:kCCMaterialPathPlist atomically:YES];
+    if (ok) {
+        [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @(0644)}
+                                         ofItemAtPath:kCCMaterialPathPlist
+                                                error:NULL];
+    }
+    NSLog(@"[CCLightTime] publish material path %@ (jbroot=%@) ok=%d", resolved, jbroot ?: @"-", ok);
+}
+
+// ---------------------------------------------------------------------------
 // MARK: - 模块
 // ---------------------------------------------------------------------------
 
@@ -703,6 +815,7 @@ static UIColor *STSecondaryText(void) {
         _contentViewController = [STTimeoutPickerController new];
         _contentViewController.module = self;
         NSLog(@"[CCLightTime] custom CCUIContentModule initialized controller=%@", _contentViewController);
+        CCLTPublishMaterialPath([self class]);
     }
     return self;
 }
@@ -713,6 +826,8 @@ static UIColor *STSecondaryText(void) {
     _contentModuleContext = context;
     NSLog(@"[CCLightTime] setContentModuleContext %@ id=%@ delegate=%@",
           context, context.moduleIdentifier, context.delegate);
+    // 控制中心里加过模块之后路径一定存在，这里再上报一次，覆盖重装 bootstrap 换编号的情况。
+    CCLTPublishMaterialPath([self class]);
 }
 
 - (UIViewController<CCUIContentModuleContentViewController> *)contentViewController {

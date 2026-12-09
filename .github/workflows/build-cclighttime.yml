@@ -115,7 +115,7 @@ jobs:
             "CCLightTime/dist/CCLightTime_${VER}_rootless.deb#CCLightTime_${VER}_rootless.deb" \
             "CCLightTime/dist/CCLightTime_${VER}_roothide.deb#CCLightTime_${VER}_roothide.deb" \
             --title "CCLightTime ${VER} · iOS 16–17.3.1（无根 / 隐根）" \
-            --notes "修复点击设置页闪退：设置页改为普通 UIViewController + UITableView，去掉 PSListController/PSSpecifier 与 jbroot() 直调；素材路径仍按 .jbroot-XXXX 动态跟随。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
+            --notes "修复隐根设置页误判「素材目录不存在」：由 SpringBoard 侧模块解析真实 .jbroot-XXXX 路径并写入 com.ytj.cclighttime.materialpath.plist，设置页优先读取，另加扫描 .jbroot-*/镜像路径兜底，并新增「复制诊断信息」。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-# build-trigger: 2026-12-10 00:45:00 UTC
+# build-trigger: 2026-12-10 01:20:00 UTC
