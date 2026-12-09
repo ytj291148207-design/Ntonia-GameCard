@@ -137,7 +137,8 @@ static const NSInteger kSTToolbarTag = 0x53545442;
     if (maxOverlap <= minOverlap) return 0;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
     size_t rowBytes = sampleW;
-    uint8_t *bufA = calloc(ah * rowBytes, 1), *bufB = calloc(bh * rowBytes, 1);
+    uint8_t *bufA = (uint8_t *)calloc(ah * rowBytes, 1);
+    uint8_t *bufB = (uint8_t *)calloc(bh * rowBytes, 1);
     if (!bufA || !bufB) { free(bufA); free(bufB); CGColorSpaceRelease(cs); return 0; }
     CGContextRef ca = CGBitmapContextCreate(bufA, sampleW, ah, 8, rowBytes, cs, kCGImageAlphaNone);
     CGContextRef cb = CGBitmapContextCreate(bufB, sampleW, bh, 8, rowBytes, cs, kCGImageAlphaNone);
@@ -293,11 +294,11 @@ static void STInstallToolbar(UIViewController *controller) {
 %hook SSSScreenshotsViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    STInstallToolbar(self);
+    STInstallToolbar((UIViewController *)self);
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    STInstallToolbar(self);
+    STInstallToolbar((UIViewController *)self);
 }
 %end
 
