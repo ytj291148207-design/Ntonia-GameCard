@@ -46,8 +46,23 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 - 展开只依赖 requestPickerExpansion 的单次授权；请求发出后 5 秒内若未收到过渡回调就清掉授权，避免旧手势状态残留。
 - 长按在 compact UIButton touch-up 时间检查处过滤掉，不设置展开授权。系统没有 native context 时只写日志，不显示伪造大卡片的普通弹窗。
 
+## 设置页（设置 → 控制中心 → 自动锁定cc模块）
+
+- 点击「设置 → 控制中心」里的本模块，会 push 一个原生 PSListController 页面：
+  **用 Filza 打开素材目录** / **复制素材路径** / **重新检测路径**，页脚实时显示当前素材目录。
+- 设置页由独立的 `CCLightTimePrefs.dylib` 提供，只注入 `com.apple.Preferences`；
+  CCSupport 从模块 `Info.plist` 的 `CCSPreferencesRootListController` 读取类名并 push。
+- 隐根（roothide）的素材目录在
+  `/var/containers/Bundle/Application/.jbroot-XXXXXXXXXXXX/Library/ControlCenter/Bundles/CCLightTimeModule.bundle`，
+  `.jbroot-` 后面那串编号每次重装都会变。设置页按「模块类所在 bundle → `jbroot()` → 本 dylib 路径反推 → `/var/jb` 兜底」
+  的顺序动态解析，**不需要手动改路径**；无根设备固定落在 `/var/jb/Library/ControlCenter/Bundles/CCLightTimeModule.bundle`。
+
 ## 版本
 
+- **0.1.28（RootHide `0.1.28+roothide.1`）**
+  - 新增「设置 → 控制中心」模块设置页：一键用 Filza 打开素材目录，可复制路径、重新检测路径。
+  - 隐根素材路径按 `.jbroot-XXXX` 动态解析，重装后编号变化也能自动跟随；无根仍为 `/var/jb`。
+  - 模块 bundle 不再链接 ControlCenterUIKit，避免在设置进程里额外加载 CCUI 框架。
 - **0.1.27（RootHide `0.1.27+roothide.1`）**
   - Sileo 包图标与“设置 → 控制中心”列表换成新的「时钟+锁」图（更粗的圆环、U 形锁环 + 钥匙孔），四边为纯渐变，**无描边、无虚影**。
   - CC 磁贴同步换图，锁周围留 20px 透明护城河，105/70/35 三档均不粘连；不再使用外框细线。

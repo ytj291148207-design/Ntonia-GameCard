@@ -20,7 +20,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-VERSIONS = {"rootless": "0.1.27", "roothide": "0.1.27+roothide.1"}
+VERSIONS = {"rootless": "0.1.28", "roothide": "0.1.28+roothide.1"}
 ARCHS = {"rootless": "iphoneos-arm64", "roothide": "iphoneos-arm64e"}
 ROOT_PARTS = {"rootless": ("var", "jb", "Library", "ControlCenter", "Bundles"),
               "roothide": ("Library", "ControlCenter", "Bundles")}
@@ -131,10 +131,14 @@ def main(deb, scheme=None):
     require(arch == ARCHS[scheme], f"DEB Architecture mismatch: {arch!r}")
 
     root = Path(*ROOT_PARTS[scheme]) / "CCLightTimeModule.bundle"
-    dirs = {root}
-    for parent in root.parents:
-        if parent != Path("."):
-            dirs.add(parent)
+    prefs_dir = Path(*ROOT_PARTS[scheme]) / "Library/MobileSubstrate/DynamicLibraries"
+    prefs_dylib = prefs_dir / "CCLightTimePrefs.dylib"
+    prefs_plist = prefs_dir / "CCLightTimePrefs.plist"
+    dirs = {root, prefs_dir}
+    for base in (root, prefs_dylib):
+        for parent in base.parents:
+            if parent != Path("."):
+                dirs.add(parent)
 
     expected = {"Package": "com.minis.cclighttime", "Version": VERSIONS[scheme],
                 "Architecture": ARCHS[scheme], "Name": "自动锁定cc模块",
@@ -162,7 +166,7 @@ def main(deb, scheme=None):
         # Resources; roothide-repack.sh drops it to avoid case-insensitive
         # Icon@3x / icon@3x collisions on the device.
         extra = {"icon@3x.png"} if scheme == "rootless" else set()
-        require(got_files == {root / f for f in FILES | extra},
+        require(got_files == {root / f for f in FILES | extra} | {prefs_dylib, prefs_plist},
                 "unexpected/missing package payload files")
 
         bundle = dest / root
@@ -170,8 +174,9 @@ def main(deb, scheme=None):
         require(stat.S_IMODE(binary.stat().st_mode) == 0o755, "module mode must be 0755")
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
         for key, value in {"CFBundleExecutable": "CCLightTimeModule", "CFBundlePackageType": "BNDL",
-                           "CFBundleShortVersionString": "0.1.27", "CFBundleVersion": "20",
-                           "NSPrincipalClass": "STTimeoutModule"}.items():
+                           "CFBundleShortVersionString": "0.1.28", "CFBundleVersion": "21",
+                           "NSPrincipalClass": "STTimeoutModule",
+                           "CCSPreferencesRootListController": "CCLightTimePrefsController"}.items():
             require(info.get(key) == value, f"Info.plist {key} mismatch")
         advertised = set(info.get("CFBundleIconFiles", []))
         require(advertised >= {"Icon", "Icon@2x", "SettingsIcon", "SettingsIcon@2x",
@@ -192,6 +197,15 @@ def main(deb, scheme=None):
                     "CCModuleGlyph@3x.png differs from art/cc-glyph-source.png")
 
         check_macho(binary)
+
+        # 设置页 dylib：只在 com.apple.Preferences 注入，必须带 arm64/arm64e 与签名。
+        require(stat.S_IMODE((dest / prefs_dylib).stat().st_mode) == 0o755, "prefs dylib mode must be 0755")
+        check_macho(dest / prefs_dylib)
+        require(b"CCLightTimePrefsController" in (dest / prefs_dylib).read_bytes(),
+                "prefs dylib does not contain CCLightTimePrefsController")
+        filter_info = plistlib.loads((dest / prefs_plist).read_bytes())
+        require(filter_info.get("Filter", {}).get("Bundles") == ["com.apple.Preferences"],
+                "prefs filter must target com.apple.Preferences")
     print(f"{scheme} DEB verified: package/version, payload, principal class, icons, signed arm64/arm64e MH_DYLIB")
 
 

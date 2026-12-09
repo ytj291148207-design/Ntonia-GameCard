@@ -42,9 +42,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.27</string>
+	<string>0.1.28</string>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>21</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>
@@ -57,6 +57,8 @@
 	</array>
 	<key>NSPrincipalClass</key>
 	<string>STTimeoutModule</string>
+	<key>CCSPreferencesRootListController</key>
+	<string>CCLightTimePrefsController</string>
 	<key>ModuleSize</key>
 	<dict>
 		<key>columns</key>
