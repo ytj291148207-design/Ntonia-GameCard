@@ -66,7 +66,7 @@ static void LHTrackAndApply(UIView *view) {
 }
 
 static void LHApplyDateHeader(SBFLockScreenDateView *dateView) {
-    if (!LHEnabled() && !dateView) return;
+    if (!dateView) return;
     // Target only the date subtitle and weather views. Never hide arbitrary direct
     // children: the clock and its containers must remain untouched.
     LHTrackAndApply(LHDateSubtitleView(dateView));
