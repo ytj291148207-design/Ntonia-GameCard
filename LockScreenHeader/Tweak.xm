@@ -141,10 +141,19 @@ static void LHRefresh(void) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ LHRefresh(); }); return; }
     Class dateClass = NSClassFromString(@"SBFLockScreenDateView");
     if (!dateClass) return;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    UIApplication *application = UIApplication.sharedApplication;
+    NSMutableSet<UIWindow *> *windows = [NSMutableSet set];
+    for (UIScene *scene in application.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) LHVisit(window, dateClass);
+        [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
     }
+    // SpringBoard on some iOS 16 builds still exposes its lock-screen windows
+    // through UIApplication.windows rather than the app scene registry.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [windows addObjectsFromArray:application.windows ?: @[]];
+#pragma clang diagnostic pop
+    for (UIWindow *window in windows) LHVisit(window, dateClass);
 }
 
 static void LHUIViewSetHidden(id self, SEL cmd, BOOL hidden) {
