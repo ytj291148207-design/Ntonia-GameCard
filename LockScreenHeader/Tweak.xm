@@ -95,7 +95,10 @@ static void LHRefreshVisibleLockScreens(void) {
     }
     Class dateClass = NSClassFromString(@"SBFLockScreenDateView");
     if (!dateClass) return;
-    for (UIWindow *window in UIApplication.sharedApplication.windows) LHVisitView(window, dateClass);
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) LHVisitView(window, dateClass);
+    }
 }
 
 %hook SBFLockScreenDateView
