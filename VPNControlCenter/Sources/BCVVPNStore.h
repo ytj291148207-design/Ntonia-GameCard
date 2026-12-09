@@ -17,7 +17,7 @@ typedef NS_ENUM(NSUInteger, BCVVPNGrade) {
 @property (nonatomic, assign, getter=isSelected) BOOL selected;
 @property (nonatomic, strong) PSSpecifier *specifier;
 
-- (NSString *)kindTitle;   // 个人 VPN / 企业 VPN / App VPN
+- (NSString *)kindTitle;   // 中性文案「VPN 配置」，不按不可靠的 grade 标注企业/个人
 @end
 
 @interface BCVVPNStore : NSObject

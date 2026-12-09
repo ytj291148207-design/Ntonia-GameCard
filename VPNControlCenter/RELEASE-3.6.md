@@ -31,7 +31,21 @@ BOOL installed = [application canOpenURL:viewURL];
 
 `Info.plist` 的 `LSApplicationQueriesSchemes = filza` 保留，保证 `canOpenURL` 能正确返回。
 
-## 二、移除无用素材
+## 二、VPN 类型文案
+
+展开列表此前按 `service-grade` 显示「个人 VPN / 企业 VPN / App VPN」。实际系统 specifier 对第三方 App 的 VPN 配置也可能返回 `0`（企业），于是 Shadowrocket、爱思这类 App VPN 全被标成「企业 VPN」。
+
+这个字段不足以可靠区分，3.6 统一改为中性文案：
+
+```objc
+- (NSString *)kindTitle {
+    return @"VPN 配置";
+}
+```
+
+列表行显示「VPN 配置」「VPN 配置 · 当前配置」，不再做可能错误的类型断言。切换逻辑仍使用原 grade，不受影响。
+
+## 三、移除无用素材
 
 `Resources/GlobeGlyph@3x.png` 在源码中没有任何引用（不是图标、不是 UI 资源、也不在默认 PNG 素材路径），属于历史遗留，已从 Resources 删除。打包后的 bundle 中不再出现该文件。
 

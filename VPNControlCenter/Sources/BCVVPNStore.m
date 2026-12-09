@@ -10,12 +10,10 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
 
 @implementation BCVVPNEntry
 - (NSString *)kindTitle {
-    switch (self.grade) {
-        case BCVVPNGradePersonal:   return @"个人 VPN";
-        case BCVVPNGradeEnterprise: return @"企业 VPN";
-        case BCVVPNGradeApp:        return @"App VPN";
-    }
-    return @"VPN";
+    // 系统 specifier 的 service-grade 在第三方 App 的 VPN 配置上也可能给 0，
+    // 无法据此可靠区分「企业 / 个人 / App」。统一用中性文案，
+    // 避免把 Shadowrocket 这类 App VPN 误标成「企业 VPN」。
+    return @"VPN 配置";
 }
 - (NSString *)description {
     return [NSString stringWithFormat:@"<BCVVPNEntry %@ grade=%lu connected=%d selected=%d>",
