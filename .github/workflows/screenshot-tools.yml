@@ -4,6 +4,7 @@ on:
     branches: [screenshot-tools-prototype]
     paths:
       - 'ScreenshotTools/**'
+      - 'publish_screenshot_branch.py'
       - '.github/workflows/screenshot-tools.yml'
   workflow_dispatch:
 
@@ -46,18 +47,25 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 DEBUG=0
           mkdir -p dist
-          cp packages/*.deb dist/ScreenshotTools_0.1.0_Rootless.deb
+          cp packages/*.deb dist/ScreenshotTools_0.2.0_Rootless.deb
           ./build-roothide.sh
-          dpkg-deb -f dist/ScreenshotTools_0.1.0_Rootless.deb Package Version Architecture Depends
+          dpkg-deb -f dist/ScreenshotTools_0.2.0_Rootless.deb Package Version Architecture Depends
           dpkg-deb -f dist/ScreenshotTools_RootHide.deb Package Version Architecture Depends
+          rm -rf /tmp/verify-rootless /tmp/verify-roothide
           mkdir -p /tmp/verify-rootless /tmp/verify-roothide
-          dpkg-deb -x dist/ScreenshotTools_0.1.0_Rootless.deb /tmp/verify-rootless
+          dpkg-deb -x dist/ScreenshotTools_0.2.0_Rootless.deb /tmp/verify-rootless
           dpkg-deb -x dist/ScreenshotTools_RootHide.deb /tmp/verify-roothide
+          test -f /tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
+          test -f /tmp/verify-rootless/var/jb/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
+          test -f /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
+          test -f /tmp/verify-roothide/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
           lipo /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e
+          lipo /tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings -verify_arch arm64 arm64e
           lipo /tmp/verify-roothide/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e
+          lipo /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings -verify_arch arm64 arm64e
           shasum -a 256 dist/*.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: ScreenshotTools-0.1.0-${{ github.run_number }}
+          name: ScreenshotTools-0.2.0-${{ github.run_number }}
           path: ScreenshotTools/dist/*.deb
           if-no-files-found: error

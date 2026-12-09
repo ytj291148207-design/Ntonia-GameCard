@@ -1,29 +1,21 @@
-# 截图工具实验版 0.1.0
+# 截图工具实验版 0.2.0
 
-目标：iOS 15.0–17.3.1 越狱环境下，在系统截图编辑界面提供“长截图”和“拼图”入口。该包是独立测试 tweak，不改 Ntonia 游戏卡片源码/主分支。
+独立越狱 tweak，目标 iOS 15.0–17.3.1。代码与构建放在 `ytj291148207-design/Ntonia-GameCard` 的独立分支 `screenshot-tools-prototype`，不改 `main`。
 
-## 当前原型范围
-- `ScreenshotTools` hooks `SSSScreenshotsViewController` in the `ScreenshotServicesService` process (iOS 15 and iOS 17 runtime-header declarations were checked).
-- 使用系统 `PHPickerViewController` 从照片图库按选择顺序选取 2–6 张图；不请求完整 Photos 图库权限。
-- 长截图尝试用灰度行相似度估计相邻图重叠并垂直拼接；匹配失败时退化为无重叠纵向接图。
-- 拼图以两列卡片输出。结果交给 iOS 系统分享面板，用户可选择存到照片、文件或其他 App。
-- 保留原系统截图编辑/标注/分享按钮行为；不改写系统截图文件。
+## 本版流程
+- 在系统截图编辑预览页显示加大的“长截图”“拼图”按钮；尺寸可以在“设置 → 截图工具”调节。
+- 按钮不再打开 Photos 相册选择器，而是读取 `SSSScreenshotsViewController.visibleScreenshots` 当前队列中的截图，按队列顺序获取编辑后图像。
+- 长截图最多处理设置的 2–10 张，尝试用带纹理行匹配估计相邻图重叠。拼图把当前队列排成两列，最多 10 张。输出超大图有限制。
+- 处理完成后默认通过 iOS `SSScreenshotAssetManager` 注册保存到照片图库；自动保存可关闭，关闭时走系统分享面板。
+- 设置提供顶部裁切、底部裁切、按钮大小、参与截图数和自动保存开关。
 
-## 边界和风险
-- 这是实验性接入：截图 UI 是 Apple 私有实现，尽管 iOS 15/17 runtime headers 均有 `SSSScreenshotsViewController`，未在真机确认 view 生命周期、窗口层级和相册 picker 能否从截图服务进程呈现。
-- 本版**不是**自动滚动捕获。用户需先用游戏/网页自身滚动，连续截图后手动选图；无自动读取其他 App 的屏幕内容。
-- 自动重叠匹配目前是灰度抽样启发式算法，复杂背景、动画、状态栏/导航栏变化、缩放不同可能错位；选图顺序需由用户确认。
-- iOS 的 Photos picker 可选择截图或其他图片，本版没有截图类型过滤；只处理用户主动选择的内容。
-- 安装后首测建议做好越狱环境恢复准备。若截图服务异常/安全模式，移除 `com.netskao.screenshottools` 并重启 SpringBoard。
+## 重要限制
+- 系统截图预览当前队列就是输入：插件不会访问 Photos 中其它历史截图。如果系统预览只持有一张，本版会提示“预览队列不足两张”，不能凭空获取之前已关闭的截图。
+- **这仍不是自动滚动捕获。** 需要用户先手动滚动和连续截图，再打开这批截图所在的系统预览。是否能保留多张预览，取决于 iOS 截图界面的实际队列行为；必须真机验证。
+- 顶部裁切默认 7.5%，底部裁切默认 0%，针对不同状态栏/工具栏布局可在设置调节。裁切是百分比启发式，不保证适合所有机型；过多会裁掉正文。
+- 重叠检测为启发式，截图缺少纹理、位置/缩放不一致、状态栏/底栏内容变化时仍可能错位。无匹配时会直接接图；当前代码还没做逐机型自动顶/底栏检测。
+- Photos 保存调用 Apple 私有 `SSScreenshotAssetManager`，是否在所有越狱、系统隐私授权和截图服务上下文成功写入图库须真机验证。若失败，会尝试显示错误提示。
+- 插件只注入 `ScreenshotServicesService`；截图服务进程 UI 生命周期、工具条位置、设置入口、PhotoLibrary 写入都需在 iOS 15–17.3.1 实机验收。
 
 ## 构建
-GitHub Actions workflow `.github/workflows/screenshot-tools.yml` 在独立分支 `screenshot-tools-prototype` 构建 Rootless 与 RootHide 两个 DEB，并上传 Actions artifact。根目录 `ScreenshotTools/` 为独立 Theos 子工程。
-
-## 真机测试建议
-1. 确认设备 iOS 15.0–17.3.1 与 Rootless/RootHide 类型；只装匹配的一个包。
-2. 普通截图，观察系统预览下沿是否出现工具条；测试系统标注、取消、完成/删除仍正常。
-3. 各选 2 张、3 张连续滚动截图测试长图；测试 2–6 张图拼图；取消 picker、选取非截图、非连续图、不同方向/分辨率图。
-4. 分享页选择“存储图像”并检查照片尺寸、方向、清晰度和拼接缝。
-5. 记录 ScreenshotServicesService 是否闪退、越狱日志和截图原图供修复。
-
-未真机编译/安装/运行验证。
+`.github/workflows/screenshot-tools.yml` 只在此分支构建 Rootless 和 RootHide DEB，并上传 Actions artifact。真机安装前，确认设备环境并只安装对应的一包；若截图服务出错，卸载插件并 respring/重启。
