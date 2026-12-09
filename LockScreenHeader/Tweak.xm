@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <substrate.h>
 
 @interface SBFLockScreenDateView : UIView
@@ -11,136 +12,173 @@
 
 static CFStringRef const LHDomain = CFSTR("com.netskao.lockscreenheader");
 static CFStringRef const LHChanged = CFSTR("com.netskao.lockscreenheader/preferences.changed");
-static const void *LHRequestedSubtitleHiddenKey = &LHRequestedSubtitleHiddenKey;
-static const void *LHOriginalWidgetHiddenKey = &LHOriginalWidgetHiddenKey;
-static BOOL LHApplyingSystemValue = NO;
+static const void *LHDesiredHiddenKey = &LHDesiredHiddenKey;
+static const void *LHTrackedHeaderViewKey = &LHTrackedHeaderViewKey;
+static const void *LHRequestedSubtitleKey = &LHRequestedSubtitleKey;
+static BOOL LHSystemSetterActive = NO;
+static BOOL LHRawVisibilityChange = NO;
 static BOOL LHEnabled(void);
-static void (*LHOrigSetInlineComplicationView)(id, SEL, UIView *);
-
-static void LHSetInlineComplicationView(id self, SEL _cmd, UIView *widget) {
-    if (widget && !objc_getAssociatedObject(widget, LHOriginalWidgetHiddenKey)) {
-        objc_setAssociatedObject(widget, LHOriginalWidgetHiddenKey, @(widget.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (LHOrigSetInlineComplicationView) LHOrigSetInlineComplicationView(self, _cmd, widget);
-    if (widget) {
-        NSNumber *wasHidden = objc_getAssociatedObject(widget, LHOriginalWidgetHiddenKey);
-        widget.hidden = LHEnabled() ? YES : wasHidden.boolValue;
-    }
-}
+static void (*LHOrigUIViewSetHidden)(id, SEL, BOOL);
+static void (*LHOrigInlineSetter)(id, SEL, UIView *);
 
 static BOOL LHSystemSupported(void) {
     NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
     if (v.majorVersion < 15 || v.majorVersion > 17) return NO;
     if (v.majorVersion == 17 && v.minorVersion > 3) return NO;
-    if (v.majorVersion == 17 && v.minorVersion == 3 && v.patchVersion > 1) return NO;
-    return YES;
+    return !(v.majorVersion == 17 && v.minorVersion == 3 && v.patchVersion > 1);
 }
 
 static BOOL LHEnabled(void) {
     if (!LHSystemSupported()) return NO;
-    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("HideHeaderInfo"), LHDomain);
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("HideHeaderInfo"), LHDomain);
     BOOL enabled = YES;
-    if (value) {
-        if (CFGetTypeID(value) == CFBooleanGetTypeID()) enabled = CFBooleanGetValue((CFBooleanRef)value);
-        else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            int number = 0;
-            CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &number);
-            enabled = number != 0;
+    if (v) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) enabled = CFBooleanGetValue((CFBooleanRef)v);
+        else if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int n = 0; CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &n); enabled = n != 0;
         }
-        CFRelease(value);
+        CFRelease(v);
     }
     return enabled;
 }
 
-static void LHSetSubtitleHidden(SBFLockScreenDateView *view, BOOL hidden) {
-    if (![view respondsToSelector:@selector(setSubtitleHidden:)]) return;
-    LHApplyingSystemValue = YES;
-    view.subtitleHidden = hidden;
-    LHApplyingSystemValue = NO;
+static UIView *LHTimeLabel(SBFLockScreenDateView *dateView) {
+    SEL getter = NSSelectorFromString(@"_timeLabel");
+    if ([dateView respondsToSelector:getter]) return ((id (*)(id, SEL))objc_msgSend)(dateView, getter);
+    Ivar ivar = class_getInstanceVariable([dateView class], "_timeLabel");
+    return ivar ? object_getIvar(dateView, ivar) : nil;
 }
 
-static void LHApplyToDateView(SBFLockScreenDateView *view) {
+static BOOL LHContains(UIView *root, UIView *target) {
+    if (!root || !target) return NO;
+    if (root == target) return YES;
+    for (UIView *child in root.subviews) if (LHContains(child, target)) return YES;
+    return NO;
+}
+
+static void LHSetHiddenWithoutTracking(UIView *view, BOOL hidden) {
+    if (!view || !LHOrigUIViewSetHidden) return;
+    LHRawVisibilityChange = YES;
+    LHOrigUIViewSetHidden(view, @selector(setHidden:), hidden);
+    LHRawVisibilityChange = NO;
+}
+
+static void LHUIViewSetHidden(id self, SEL cmd, BOOL hidden) {
+    UIView *view = (UIView *)self;
+    if (!LHRawVisibilityChange && objc_getAssociatedObject(view, LHTrackedHeaderViewKey)) {
+        if (!LHSystemSetterActive) objc_setAssociatedObject(view, LHDesiredHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (LHEnabled()) hidden = YES;
+    }
+    if (LHOrigUIViewSetHidden) LHOrigUIViewSetHidden(self, cmd, hidden);
+}
+
+static void LHTrackDateViewChildren(SBFLockScreenDateView *dateView) {
+    UIView *clock = LHTimeLabel(dateView);
+    if (!clock) return; // fail closed only for header, never hide the clock blindly
     BOOL enabled = LHEnabled();
-    NSNumber *requested = objc_getAssociatedObject(view, LHRequestedSubtitleHiddenKey);
-    if (!requested) {
-        BOOL current = view.isSubtitleHidden;
-        requested = @(current);
-        objc_setAssociatedObject(view, LHRequestedSubtitleHiddenKey, requested, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    LHSetSubtitleHidden(view, enabled ? YES : requested.boolValue);
-
-    UIView *widget = nil;
-    if ([view respondsToSelector:@selector(inlineComplicationView)]) {
-        widget = view.inlineComplicationView;
-    }
-    if (widget) {
-        NSNumber *originalHidden = objc_getAssociatedObject(widget, LHOriginalWidgetHiddenKey);
-        if (!originalHidden) {
-            originalHidden = @(widget.hidden);
-            objc_setAssociatedObject(widget, LHOriginalWidgetHiddenKey, originalHidden, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *child in [dateView.subviews copy]) {
+        if (LHContains(child, clock)) continue;
+        if (!objc_getAssociatedObject(child, LHTrackedHeaderViewKey)) {
+            objc_setAssociatedObject(child, LHTrackedHeaderViewKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(child, LHDesiredHiddenKey, @(child.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        widget.hidden = enabled ? YES : originalHidden.boolValue;
+        NSNumber *requested = objc_getAssociatedObject(child, LHDesiredHiddenKey);
+        LHSetHiddenWithoutTracking(child, enabled ? YES : requested.boolValue);
     }
 }
 
-static void LHVisitView(UIView *view, Class dateClass) {
-    if ([view isKindOfClass:dateClass]) LHApplyToDateView((SBFLockScreenDateView *)view);
-    for (UIView *child in [view.subviews copy]) LHVisitView(child, dateClass);
+static void LHApplyDateView(SBFLockScreenDateView *dateView) {
+    BOOL enabled = LHEnabled();
+    // Snapshot and conceal add-on children before the system setter can mutate
+    // their visibility, so disabling the switch can restore their prior state.
+    LHTrackDateViewChildren(dateView);
+    if ([dateView respondsToSelector:@selector(setSubtitleHidden:)]) {
+        NSNumber *requested = objc_getAssociatedObject(dateView, LHRequestedSubtitleKey);
+        if (!requested) {
+            requested = @(dateView.isSubtitleHidden);
+            objc_setAssociatedObject(dateView, LHRequestedSubtitleKey, requested, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        LHSystemSetterActive = YES;
+        dateView.subtitleHidden = enabled ? YES : requested.boolValue;
+        LHSystemSetterActive = NO;
+    }
+    // Some weather tweaks insert their icon and temperature as independent direct
+    // children of SBFLockScreenDateView, not in inlineComplicationView/subtitle.
+    LHTrackDateViewChildren(dateView);
 }
 
-static void LHRefreshVisibleLockScreens(void) {
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ LHRefreshVisibleLockScreens(); });
-        return;
-    }
+static void LHVisit(UIView *view, Class dateClass) {
+    if ([view isKindOfClass:dateClass]) LHApplyDateView((SBFLockScreenDateView *)view);
+    for (UIView *child in [view.subviews copy]) LHVisit(child, dateClass);
+}
+
+static void LHRefresh(void) {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ LHRefresh(); }); return; }
     Class dateClass = NSClassFromString(@"SBFLockScreenDateView");
     if (!dateClass) return;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) LHVisitView(window, dateClass);
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) LHVisit(window, dateClass);
     }
 }
 
 %hook SBFLockScreenDateView
 
 - (void)setSubtitleHidden:(BOOL)hidden {
-    if (!LHApplyingSystemValue) {
-        objc_setAssociatedObject(self, LHRequestedSubtitleHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // Capture the add-on's intended visibility before the native setter updates it.
+    LHTrackDateViewChildren(self);
+    if (!LHSystemSetterActive) {
+        objc_setAssociatedObject(self, LHRequestedSubtitleKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     %orig(LHEnabled() ? YES : hidden);
-    UIView *widget = nil;
-    if ([self respondsToSelector:@selector(inlineComplicationView)]) widget = self.inlineComplicationView;
-    if (widget) {
-        NSNumber *originalHidden = objc_getAssociatedObject(widget, LHOriginalWidgetHiddenKey);
-        if (!originalHidden) {
-            originalHidden = @(widget.hidden);
-            objc_setAssociatedObject(widget, LHOriginalWidgetHiddenKey, originalHidden, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        widget.hidden = LHEnabled() ? YES : originalHidden.boolValue;
-    }
+    LHTrackDateViewChildren(self);
 }
 
 - (void)layoutSubviews {
     %orig;
-    LHApplyToDateView(self);
+    LHApplyDateView(self);
 }
 
+- (void)didMoveToSuperview {
+    %orig;
+    LHApplyDateView(self);
+}
+
+- (void)didAddSubview:(UIView *)subview {
+    %orig;
+    // Weather addons create their icon/temperature labels after initial layout.
+    // Catch each insertion into the lock-screen date row immediately.
+    LHTrackDateViewChildren(self);
+}
 
 %end
 
-static void LHPreferencesChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
-    dispatch_async(dispatch_get_main_queue(), ^{ LHRefreshVisibleLockScreens(); });
+static void LHSetInlineComplicationView(id self, SEL cmd, UIView *widget) {
+    if (LHOrigInlineSetter) LHOrigInlineSetter(self, cmd, widget);
+    if (widget) {
+        if (!objc_getAssociatedObject(widget, LHTrackedHeaderViewKey)) {
+            objc_setAssociatedObject(widget, LHTrackedHeaderViewKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(widget, LHDesiredHiddenKey, @(widget.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        NSNumber *requested = objc_getAssociatedObject(widget, LHDesiredHiddenKey);
+        LHSetHiddenWithoutTracking(widget, LHEnabled() ? YES : requested.boolValue);
+    }
+}
+
+static void LHPreferencesChanged(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef info) {
+    dispatch_async(dispatch_get_main_queue(), ^{ LHRefresh(); });
 }
 
 %ctor {
     if (!LHSystemSupported()) return;
     %init;
+    MSHookMessageEx(UIView.class, @selector(setHidden:), (IMP)LHUIViewSetHidden, (IMP *)&LHOrigUIViewSetHidden);
     Class dateClass = NSClassFromString(@"SBFLockScreenDateView");
     SEL inlineSetter = NSSelectorFromString(@"setInlineComplicationView:");
     if (dateClass && [dateClass instancesRespondToSelector:inlineSetter]) {
-        MSHookMessageEx(dateClass, inlineSetter, (IMP)LHSetInlineComplicationView, (IMP *)&LHOrigSetInlineComplicationView);
+        MSHookMessageEx(dateClass, inlineSetter, (IMP)LHSetInlineComplicationView, (IMP *)&LHOrigInlineSetter);
     }
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, LHPreferencesChanged,
                                     LHChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    dispatch_async(dispatch_get_main_queue(), ^{ LHRefreshVisibleLockScreens(); });
+    dispatch_async(dispatch_get_main_queue(), ^{ LHRefresh(); });
 }
