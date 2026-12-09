@@ -23,6 +23,7 @@
 //     否则表格数据源与内部状态不一致。
 // 现在就是一个普通 UIViewController + UITableView，只保留空的
 // setSpecifier: / setParentController: 等兜底（Preferences 按老流程调用也不会崩）。
+// 0.1.31 起页面上只留一行「用 Filza 打开素材目录」，路径解析逻辑不变。
 //
 // 0.1.30 起素材路径解析顺序（第一个真实存在的目录胜出）：
 //   0. 模块（SpringBoard 侧）上报的真实路径
@@ -224,24 +225,6 @@ static NSString *CCResolveMaterialPath(void) {
     return gCCResolvedMaterialPath;
 }
 
-static NSString *CCSchemeLabel(NSString *path) {
-    if ([path rangeOfString:@".jbroot-"].location != NSNotFound) return @"隐根 roothide";
-    if ([path hasPrefix:@"/var/jb"] || [path hasPrefix:@"/private/preboot"]) return @"无根 rootless";
-    return @"路径待确认";
-}
-
-static NSString *CCDiagnosticsText(void) {
-    NSMutableString *text = [NSMutableString string];
-    [text appendString:@"CCLightTime 路径诊断\n"];
-    [text appendFormat:@"系统: %@ %@\n", UIDevice.currentDevice.systemName, UIDevice.currentDevice.systemVersion];
-    [text appendFormat:@"最终路径: %@\n来源: %@\n", CCResolveMaterialPath(), gCCResolvedSource ?: @"?"];
-    [text appendString:@"\n--- 解析记录 ---\n"];
-    for (NSString *line in gCCDiagnostics) {
-        [text appendFormat:@"%@\n", line];
-    }
-    return text;
-}
-
 #pragma mark - 设置页
 
 @interface CCLightTimePrefsController : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -249,8 +232,6 @@ static NSString *CCDiagnosticsText(void) {
 
 @implementation CCLightTimePrefsController {
     UITableView *_ccTableView;
-    NSTimeInterval _ccLastActionTime;
-    BOOL _ccDidAutoRefresh;
 }
 
 - (void)setSpecifier:(id)specifier {
@@ -283,21 +264,6 @@ static NSString *CCDiagnosticsText(void) {
     _ccTableView = tableView;
 }
 
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    // 模块可能刚在 SpringBoard 里加载完、还没来得及上报路径，
-    // 停 1 秒再检测一次，避免看到「目录不存在」的误报。
-    if (_ccDidAutoRefresh) return;
-    _ccDidAutoRefresh = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!CCIsDirectory(CCResolveMaterialPath())) {
-            gCCResolvedMaterialPath = nil;
-            gCCResolvedSource = nil;
-            [self->_ccTableView reloadData];
-        }
-    });
-}
-
 #pragma mark UITableViewDataSource / Delegate
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -305,7 +271,7 @@ static NSString *CCDiagnosticsText(void) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 4;
+    return 1;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -315,14 +281,7 @@ static NSString *CCDiagnosticsText(void) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
     }
 
-    NSString *title = nil;
-    switch (indexPath.row) {
-        case 0: title = @"用 Filza 打开素材目录"; break;
-        case 1: title = @"复制素材路径"; break;
-        case 2: title = @"重新检测路径"; break;
-        default: title = @"复制诊断信息"; break;
-    }
-    cell.textLabel.text = title;
+    cell.textLabel.text = @"用 Filza 打开素材目录";
     cell.textLabel.textAlignment = NSTextAlignmentCenter;
     cell.textLabel.textColor = [UIColor systemBlueColor];
     cell.textLabel.font = [UIFont systemFontOfSize:17.0];
@@ -330,39 +289,9 @@ static NSString *CCDiagnosticsText(void) {
     return cell;
 }
 
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    NSString *path = CCResolveMaterialPath();
-    BOOL exists = CCIsDirectory(path);
-    NSString *scheme = CCSchemeLabel(path);
-
-    if (!exists) {
-        return [NSString stringWithFormat:
-                @"暂未定位到素材目录（%@）。\n\n"
-                @"请先打开一次控制中心，让模块在桌面上加载一次，再点上面的「重新检测路径」。\n"
-                @"如果仍不行，点「复制诊断信息」把内容发给我。",
-                scheme];
-    }
-
-    return [NSString stringWithFormat:
-            @"把自定义图标或素材放进素材目录，替换后注销（Respring）即可生效。\n\n"
-            @"当前素材目录（%@）：\n%@\n\n"
-            @"路径来源：%@。隐根安装目录里 .jbroot- 后面那串编号每次重装都会变，本页自动跟随，不需要手动改。",
-            scheme, path, gCCResolvedSource.length > 0 ? gCCResolvedSource : @"自动检测"];
-}
-
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-
-    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
-    if (now - _ccLastActionTime < 0.6) return;
-    _ccLastActionTime = now;
-
-    switch (indexPath.row) {
-        case 0: [self cc_openMaterialFolder]; break;
-        case 1: [self cc_copyMaterialPath]; break;
-        case 2: [self cc_refreshMaterialPath]; break;
-        default: [self cc_copyDiagnostics]; break;
-    }
+    [self cc_openMaterialFolder];
 }
 
 #pragma mark 动作
@@ -374,39 +303,6 @@ static NSString *CCDiagnosticsText(void) {
         return;
     }
     [self cc_openPathInFilza:path];
-}
-
-- (void)cc_copyMaterialPath {
-    NSString *path = CCResolveMaterialPath();
-    [UIPasteboard generalPasteboard].string = path;
-    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [generator impactOccurred];
-
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已复制素材路径"
-                                                                   message:path
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-- (void)cc_refreshMaterialPath {
-    gCCResolvedMaterialPath = nil;
-    gCCResolvedSource = nil;
-    [_ccTableView reloadData];
-    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [generator impactOccurred];
-}
-
-- (void)cc_copyDiagnostics {
-    [UIPasteboard generalPasteboard].string = CCDiagnosticsText();
-    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [generator impactOccurred];
-
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已复制诊断信息"
-                                                                   message:@"如果路径不对，把这段内容发给我即可。"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark Filza
@@ -453,22 +349,17 @@ static NSString *CCDiagnosticsText(void) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"素材目录不存在"
                                                                    message:[NSString stringWithFormat:
                                                                             @"没有找到：\n%@\n\n"
-                                                                            @"隐根设备请先打开一次控制中心，让模块在桌面上加载一次，"
-                                                                            @"再回来点「重新检测路径」。",
+                                                                            @"请先打开一次控制中心，让模块在桌面上加载一次，再回来重试。",
                                                                             path]
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [UIPasteboard generalPasteboard].string = path;
-    }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)cc_presentFilzaUnavailableAlert:(NSString *)path {
-    [UIPasteboard generalPasteboard].string = path;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"打不开 Filza"
                                                                    message:[NSString stringWithFormat:
-                                                                            @"设备上可能没有安装 Filza。素材路径已复制：\n%@",
+                                                                            @"设备上可能没有安装 Filza。\n\n素材目录：\n%@",
                                                                             path]
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];

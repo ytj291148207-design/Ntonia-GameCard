@@ -48,8 +48,8 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 设置页（设置 → 控制中心 → 自动锁定cc模块）
 
-- 点击「设置 → 控制中心」里的本模块，会 push 一个设置页：
-  **用 Filza 打开素材目录** / **复制素材路径** / **重新检测路径** / **复制诊断信息**，页脚实时显示当前素材目录与路径来源。
+- 点击「设置 → 控制中心」里的本模块，会 push 一个设置页，页面上只有一行
+  **用 Filza 打开素材目录**（0.1.31 起去掉了复制路径 / 重新检测 / 诊断信息与页脚说明）。
 - 设置页由独立的 `CCLightTimePrefs.dylib` 提供，只注入 `com.apple.Preferences`；
   CCSupport 从模块 `Info.plist` 的 `CCSPreferencesRootListController` 读取类名并 push。
 - 0.1.29 起设置页是普通 `UIViewController + UITableView`，不再继承 `PSListController`、
@@ -67,12 +67,13 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 版本
 
+- **0.1.31（RootHide `0.1.31+roothide.1`）**
+  - 设置页精简：只保留「用 Filza 打开素材目录」一行，去掉复制路径 / 重新检测 / 诊断信息与页脚说明。
+  - 路径解析逻辑不变（模块上报 + `.jbroot-*` 扫描兜底），解析过程仍打在系统日志 `[CCLightTimePrefs]` 里。
 - **0.1.30（RootHide `0.1.30+roothide.1`）**
   - 修复隐根下设置页显示「素材目录不存在」（误判成无根 `/var/jb`）：模块在 SpringBoard 里解析真实
     `.jbroot-XXXX` 路径并写入 `com.ytj.cclighttime.materialpath.plist`，设置页优先读取。
-  - 设置页新增扫描 `/var/containers/Bundle/Application/.jbroot-*` 与「已加载镜像路径」两条兜底，
-    并新增「复制诊断信息」，路径不对时可直接把解析记录发出来。
-  - 页脚显示「路径来源」，隐根/无根判断按真实路径判定。
+  - 设置页新增扫描 `/var/containers/Bundle/Application/.jbroot-*` 与「已加载镜像路径」两条兜底。
 - **0.1.29（RootHide `0.1.29+roothide.1`）**
   - 修复点击「设置 → 控制中心 → 自动锁定cc模块」闪退：设置页改为普通 UIViewController + UITableView，
     去掉 PSListController / PSSpecifier 依赖，去掉 dlsym 调用 `jbroot()` 的不确定签名。
