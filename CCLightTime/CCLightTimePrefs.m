@@ -1,7 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
-#import <objc/message.h>
 #import <dlfcn.h>
 #import <string.h>
 
@@ -10,20 +9,23 @@
 //
 // CCSupport 在「设置 → 控制中心」列表里读到本模块 Info.plist 的
 // CCSPreferencesRootListController 后，会 push 这个控制器：
-//     PSListController *vc = [[cls alloc] init];
+//     UIViewController *vc = [[cls alloc] init];
 //     [self.navigationController pushViewController:vc animated:YES];
 //
-// 页面只做一件事：用 Filza 打开当前安装位置里的素材目录。
+// 0.1.29 起不再继承 PSListController，也不使用 PSSpecifier：
+//   * 旧实现重写 -init / -initWithSpecifier: 有相互递归的风险；
+//   * PSSpecifier 的 identifier / buttonAction 是私有属性，版本间不保证存在；
+//   * PSSpecifier 数组需要同时写回 PSListController 的 _specifiers ivar，
+//     否则表格数据源与内部状态不一致。
+// 现在就是一个普通 UIViewController + UITableView，只保留一个空的
+// -setSpecifier: 兜底（Preferences 若按 PSListController 处理也不会崩）。
 //
-// 隐根（roothide）把越狱根目录放在
-//     /var/containers/Bundle/Application/.jbroot-XXXXXXXXXXXX/
-// 里，.jbroot- 后面那串十六进制每次重装都会变，所以这里不写死路径，
-// 按下面的顺序动态解析（第一个真实存在的目录胜出）：
-//   1. 模块类 STTimeoutModule 所在的 bundle —— 就是 CCSupport 刚加载的那个包；
-//   2. roothide libroot 的 jbroot() 函数把 /Library/... 转成真实路径；
-//   3. 本 dylib 自己的路径反推根目录（/var/jb 或 .jbroot-XXXX）再拼相对路径；
-//   4. /var/jb/... 兜底（无根）。
-// 无根设备 1、3、4 都会落到 /var/jb/Library/ControlCenter/Bundles/...
+// 素材路径解析（第一个真实存在的目录胜出）：
+//   1. 模块类 STTimeoutModule 所在的 bundle —— CCSupport 刚加载的那个包，最准；
+//   2. 本 dylib 自己的路径反推根目录（/var/jb 或 .jbroot-XXXX）再拼相对路径；
+//   3. /var/jb/Library/ControlCenter/Bundles/CCLightTimeModule.bundle（无根）；
+//   4. /Library/ControlCenter/Bundles/CCLightTimeModule.bundle（隐根经 libroot 重定向）。
+// 全程不调用 jbroot()（不同版本 libroot 的函数签名不一致，直接 dlsym 调用有崩溃风险）。
 // ---------------------------------------------------------------------------
 
 static NSString * const kCCMaterialRelativePath = @"/Library/ControlCenter/Bundles/CCLightTimeModule.bundle";
@@ -31,32 +33,7 @@ static NSString * const kCCBundleName = @"CCLightTimeModule.bundle";
 static NSString * const kCCPrefsDylibSuffix = @"/Library/MobileSubstrate/DynamicLibraries/CCLightTimePrefs.dylib";
 static NSString * const kCCModuleClassName = @"STTimeoutModule";
 
-// Preferences.framework 在「设置」进程里一定是已加载的，这里只声明用到的部分，
-// 符号交给 -undefined dynamic_lookup 在运行时解析。
-@interface PSSpecifier : NSObject
-+ (instancetype)emptyGroupSpecifier;
-+ (instancetype)preferenceSpecifierNamed:(NSString *)name
-                                 target:(id)target
-                                    set:(SEL)setter
-                                    get:(SEL)getter
-                                 detail:(Class)detail
-                                   cell:(NSInteger)cell
-                                   edit:(Class)edit;
-- (void)setProperty:(id)value forKey:(NSString *)key;
-- (id)propertyForKey:(NSString *)key;
-@property (nonatomic, assign) SEL buttonAction;
-@property (nonatomic, copy) NSString *identifier;
-@end
-
-@interface PSListController : UIViewController
-- (NSArray *)specifiers;
-- (void)reloadSpecifiers;
-@end
-
-enum {
-    kCCPSGroupCell = 0,
-    kCCPSButtonCell = 2,
-};
+static NSString *gCCResolvedMaterialPath = nil;
 
 #pragma mark - 路径解析
 
@@ -74,22 +51,6 @@ static NSString *CCCurrentDylibPath(void) {
     return [NSString stringWithUTF8String:info.dli_fname];
 }
 
-// roothide libroot 导出：NSString *jbroot(NSString *path)
-static NSString *CCJBRootPath(void) {
-    typedef NSString *(*CCJBRootFunction)(NSString *);
-    static CCJBRootFunction function = NULL;
-    static BOOL lookedUp = NO;
-    if (!lookedUp) {
-        lookedUp = YES;
-        function = (CCJBRootFunction)dlsym(RTLD_DEFAULT, "jbroot");
-    }
-    if (function == NULL) return nil;
-    NSString *converted = function(kCCMaterialRelativePath);
-    return [converted isKindOfClass:[NSString class]] ? converted : nil;
-}
-
-static NSString *gCCResolvedMaterialPath = nil;
-
 static NSString *CCResolveMaterialPath(void) {
     if (gCCResolvedMaterialPath.length > 0) return gCCResolvedMaterialPath;
 
@@ -101,14 +62,13 @@ static NSString *CCResolveMaterialPath(void) {
         if (bundlePath.length > 0) [candidates addObject:bundlePath];
     }
 
-    NSString *jbrootPath = CCJBRootPath();
-    if (jbrootPath.length > 0) [candidates addObject:jbrootPath];
-
     NSString *dylibPath = CCCurrentDylibPath();
-    NSRange suffixRange = dylibPath.length > 0 ? [dylibPath rangeOfString:kCCPrefsDylibSuffix] : NSMakeRange(NSNotFound, 0);
-    if (suffixRange.location != NSNotFound) {
-        NSString *root = [dylibPath substringToIndex:suffixRange.location];
-        [candidates addObject:[root stringByAppendingString:kCCMaterialRelativePath]];
+    if (dylibPath.length > 0) {
+        NSRange suffixRange = [dylibPath rangeOfString:kCCPrefsDylibSuffix];
+        if (suffixRange.location != NSNotFound) {
+            NSString *root = [dylibPath substringToIndex:suffixRange.location];
+            [candidates addObject:[root stringByAppendingString:kCCMaterialRelativePath]];
+        }
     }
 
     [candidates addObject:[@"/var/jb" stringByAppendingString:kCCMaterialRelativePath]];
@@ -116,6 +76,7 @@ static NSString *CCResolveMaterialPath(void) {
 
     for (NSString *candidate in candidates) {
         if (![candidate.lastPathComponent isEqualToString:kCCBundleName]) continue;
+        NSLog(@"[CCLightTimePrefs] candidate=%@ exists=%d", candidate, CCIsDirectory(candidate));
         if (CCIsDirectory(candidate)) {
             gCCResolvedMaterialPath = candidate;
             return candidate;
@@ -130,113 +91,104 @@ static BOOL CCIsRootHidePath(NSString *path) {
 
 #pragma mark - 设置页
 
-@interface CCLightTimePrefsController : PSListController
+@interface CCLightTimePrefsController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @end
 
 @implementation CCLightTimePrefsController {
-    NSArray *_ccSpecifiers;
+    UITableView *_ccTableView;
     NSTimeInterval _ccLastActionTime;
-}
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        self.title = @"自动锁定";
-    }
-    return self;
-}
-
-// 个别系统版本会用 initWithSpecifier: 创建详情控制器。
-- (instancetype)initWithSpecifier:(PSSpecifier *)specifier {
-    return [self init];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+
     self.title = @"自动锁定";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+
+    UITableView *tableView = [[UITableView alloc] initWithFrame:self.view.bounds
+                                                          style:UITableViewStyleInsetGrouped];
+    tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    tableView.backgroundColor = [UIColor clearColor];
+    tableView.dataSource = self;
+    tableView.delegate = self;
+    tableView.rowHeight = 46.0;
+    [self.view addSubview:tableView];
+    _ccTableView = tableView;
 }
 
-- (NSArray *)specifiers {
-    if (_ccSpecifiers != nil) return _ccSpecifiers;
-
-    NSMutableArray *specifiers = [NSMutableArray array];
-
-    PSSpecifier *actionsGroup = [PSSpecifier emptyGroupSpecifier];
-    [actionsGroup setProperty:@"把自定义图标或素材放进素材目录，替换后注销（Respring）即可生效。"
-                       forKey:@"footerText"];
-    [specifiers addObject:actionsGroup];
-
-    PSSpecifier *open = [PSSpecifier preferenceSpecifierNamed:@"用 Filza 打开素材目录"
-                                                       target:self
-                                                          set:NULL
-                                                          get:NULL
-                                                       detail:Nil
-                                                         cell:kCCPSButtonCell
-                                                         edit:Nil];
-    open.identifier = @"cc.openMaterial";
-    [open setProperty:@YES forKey:@"enabled"];
-    open.buttonAction = @selector(cc_openMaterialFolder);
-    [specifiers addObject:open];
-
-    PSSpecifier *copy = [PSSpecifier preferenceSpecifierNamed:@"复制素材路径"
-                                                       target:self
-                                                          set:NULL
-                                                          get:NULL
-                                                       detail:Nil
-                                                         cell:kCCPSButtonCell
-                                                         edit:Nil];
-    copy.identifier = @"cc.copyMaterialPath";
-    [copy setProperty:@YES forKey:@"enabled"];
-    copy.buttonAction = @selector(cc_copyMaterialPath);
-    [specifiers addObject:copy];
-
-    PSSpecifier *refresh = [PSSpecifier preferenceSpecifierNamed:@"重新检测路径"
-                                                          target:self
-                                                             set:NULL
-                                                             get:NULL
-                                                          detail:Nil
-                                                            cell:kCCPSButtonCell
-                                                            edit:Nil];
-    refresh.identifier = @"cc.refreshMaterialPath";
-    [refresh setProperty:@YES forKey:@"enabled"];
-    refresh.buttonAction = @selector(cc_refreshMaterialPath);
-    [specifiers addObject:refresh];
-
-    PSSpecifier *pathGroup = [PSSpecifier emptyGroupSpecifier];
-    [pathGroup setProperty:[self cc_pathDescription] forKey:@"footerText"];
-    [specifiers addObject:pathGroup];
-
-    _ccSpecifiers = [specifiers copy];
-    return _ccSpecifiers;
+// Preferences 若按 PSListController 的流程设置 specifier / 父控制器，这里兜底，
+// 避免因为不是 PSListController 子类而收到 unrecognized selector。
+- (void)setSpecifier:(id)specifier {
 }
 
-- (void)reloadSpecifiers {
-    _ccSpecifiers = nil;
-    [super reloadSpecifiers];
+- (void)setParentController:(id)parentController {
 }
 
-#pragma mark 路径文案
+- (void)setRootController:(id)rootController {
+}
 
-- (NSString *)cc_pathDescription {
+- (void)setPreferenceValue:(id)value specifier:(id)specifier {
+}
+
+#pragma mark UITableViewDataSource / Delegate
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return 3;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString * const identifier = @"cc.action";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (cell == nil) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
+    }
+
+    NSString *title = nil;
+    switch (indexPath.row) {
+        case 0: title = @"用 Filza 打开素材目录"; break;
+        case 1: title = @"复制素材路径"; break;
+        default: title = @"重新检测路径"; break;
+    }
+    cell.textLabel.text = title;
+    cell.textLabel.textAlignment = NSTextAlignmentCenter;
+    cell.textLabel.textColor = [UIColor systemBlueColor];
+    cell.textLabel.font = [UIFont systemFontOfSize:17.0];
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     NSString *path = CCResolveMaterialPath();
-    NSString *scheme = CCIsRootHidePath(path) ? @"隐根 roothide" : @"无根 rootless";
+    BOOL rootHide = CCIsRootHidePath(path);
     return [NSString stringWithFormat:
+            @"把自定义图标或素材放进素材目录，替换后注销（Respring）即可生效。\n\n"
             @"当前素材目录（%@）：\n%@\n\n"
             @"隐根安装目录里 .jbroot- 后面那串编号每次重装都会变，本页会自动读取当前路径，不需要手动改。",
-            scheme, path];
+            rootHide ? @"隐根 roothide" : @"无根 rootless", path];
 }
 
-#pragma mark 按钮
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
-- (BOOL)cc_actionAllowed {
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
-    if (now - _ccLastActionTime < 0.6) return NO;
+    if (now - _ccLastActionTime < 0.6) return;
     _ccLastActionTime = now;
-    return YES;
+
+    switch (indexPath.row) {
+        case 0: [self cc_openMaterialFolder]; break;
+        case 1: [self cc_copyMaterialPath]; break;
+        default: [self cc_refreshMaterialPath]; break;
+    }
 }
+
+#pragma mark 动作
 
 - (void)cc_openMaterialFolder {
-    if (![self cc_actionAllowed]) return;
     NSString *path = CCResolveMaterialPath();
     if (!CCIsDirectory(path)) {
         [self cc_presentMissingDirectoryAlert:path];
@@ -246,7 +198,6 @@ static BOOL CCIsRootHidePath(NSString *path) {
 }
 
 - (void)cc_copyMaterialPath {
-    if (![self cc_actionAllowed]) return;
     NSString *path = CCResolveMaterialPath();
     [UIPasteboard generalPasteboard].string = path;
     UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
@@ -260,9 +211,8 @@ static BOOL CCIsRootHidePath(NSString *path) {
 }
 
 - (void)cc_refreshMaterialPath {
-    if (![self cc_actionAllowed]) return;
     gCCResolvedMaterialPath = nil;
-    [self reloadSpecifiers];
+    [_ccTableView reloadData];
     UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [generator impactOccurred];
 }

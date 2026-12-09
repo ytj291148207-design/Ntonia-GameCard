@@ -115,7 +115,7 @@ jobs:
             "CCLightTime/dist/CCLightTime_${VER}_rootless.deb#CCLightTime_${VER}_rootless.deb" \
             "CCLightTime/dist/CCLightTime_${VER}_roothide.deb#CCLightTime_${VER}_roothide.deb" \
             --title "CCLightTime ${VER} · iOS 16–17.3.1（无根 / 隐根）" \
-            --notes "新增设置页：设置 → 控制中心 → 点模块即可用 Filza 打开素材目录；隐根素材路径按 .jbroot-XXXX 动态跟随，重装换号也无需改路径。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
+            --notes "修复点击设置页闪退：设置页改为普通 UIViewController + UITableView，去掉 PSListController/PSSpecifier 与 jbroot() 直调；素材路径仍按 .jbroot-XXXX 动态跟随。rootless：/var/jb；roothide：/Library。构建号 ${GITHUB_RUN_NUMBER}。"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-# build-trigger: 2026-12-09 18:30:00 UTC
+# build-trigger: 2026-12-10 00:35:00 UTC

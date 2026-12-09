@@ -48,10 +48,13 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 设置页（设置 → 控制中心 → 自动锁定cc模块）
 
-- 点击「设置 → 控制中心」里的本模块，会 push 一个原生 PSListController 页面：
+- 点击「设置 → 控制中心」里的本模块，会 push 一个设置页：
   **用 Filza 打开素材目录** / **复制素材路径** / **重新检测路径**，页脚实时显示当前素材目录。
 - 设置页由独立的 `CCLightTimePrefs.dylib` 提供，只注入 `com.apple.Preferences`；
   CCSupport 从模块 `Info.plist` 的 `CCSPreferencesRootListController` 读取类名并 push。
+- 0.1.29 起设置页是普通 `UIViewController + UITableView`，不再继承 `PSListController`、
+  也不用 `PSSpecifier`：旧的 `-init` / `-initWithSpecifier:` 互相调用会递归闪退，
+  且 `PSSpecifier` 的私有属性在各系统版本上不保证存在。
 - 隐根（roothide）的素材目录在
   `/var/containers/Bundle/Application/.jbroot-XXXXXXXXXXXX/Library/ControlCenter/Bundles/CCLightTimeModule.bundle`，
   `.jbroot-` 后面那串编号每次重装都会变。设置页按「模块类所在 bundle → `jbroot()` → 本 dylib 路径反推 → `/var/jb` 兜底」
@@ -59,6 +62,11 @@ RootHide/rootless 实机路径：/var/jb/Library/ControlCenter/Bundles/CCLightTi
 
 ## 版本
 
+- **0.1.29（RootHide `0.1.29+roothide.1`）**
+  - 修复点击「设置 → 控制中心 → 自动锁定cc模块」闪退：设置页改为普通 UIViewController + UITableView，
+    去掉 PSListController / PSSpecifier 依赖，去掉 dlsym 调用 `jbroot()` 的不确定签名。
+  - 素材路径仍按「模块 bundle → dylib 路径反推 → /var/jb → /Library（libroot）」动态解析，
+    隐根 `.jbroot-XXXX` 编号变化自动跟随。
 - **0.1.28（RootHide `0.1.28+roothide.1`）**
   - 新增「设置 → 控制中心」模块设置页：一键用 Filza 打开素材目录，可复制路径、重新检测路径。
   - 隐根素材路径按 `.jbroot-XXXX` 动态解析，重装后编号变化也能自动跟随；无根仍为 `/var/jb`。
