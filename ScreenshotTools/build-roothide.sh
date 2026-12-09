@@ -27,5 +27,5 @@ fi
 LDID="${THEOS:-$HOME/theos}/bin/ldid"
 "$LDID" -S "$DYLIB"
 mkdir -p "$ROOT/dist"
-dpkg-deb -Zlzma --root-owner-group -b "$WORK/payload" "$ROOT/dist/ScreenshotTools_RootHide.deb"
+dpkg-deb -Zxz --root-owner-group -b "$WORK/payload" "$ROOT/dist/ScreenshotTools_RootHide.deb"
 dpkg-deb -f "$ROOT/dist/ScreenshotTools_RootHide.deb" Package Version Architecture Depends
