@@ -42,10 +42,18 @@ static UIView *LHViewForSelector(id object, NSString *selectorName) {
     return ((id (*)(id, SEL))objc_msgSend)(object, selector);
 }
 
-static UIView *LHDateSubtitleView(SBFLockScreenDateView *dateView) {
-    Ivar ivar = class_getInstanceVariable([dateView class], "_dateSubtitleView");
+static UIView *LHViewForIvar(SBFLockScreenDateView *dateView, const char *name) {
+    Ivar ivar = class_getInstanceVariable([dateView class], name);
     id value = ivar ? object_getIvar(dateView, ivar) : nil;
     return [value isKindOfClass:UIView.class] ? value : nil;
+}
+
+static UIView *LHActiveSubtitleView(SBFLockScreenDateView *dateView) {
+    // iOS 16 keeps the currently displayed date/custom subtitle in this ivar.
+    // It is a sibling of _timeLabel, not a wrapper around the clock.
+    UIView *active = LHViewForIvar(dateView, "_activeSubtitleView");
+    if (active) return active;
+    return LHViewForIvar(dateView, "_dateSubtitleView");
 }
 
 static void LHSetHiddenRaw(UIView *view, BOOL hidden) {
@@ -69,7 +77,7 @@ static void LHApplyDateHeader(SBFLockScreenDateView *dateView) {
     if (!dateView) return;
     // Target only the date subtitle and weather views. Never hide arbitrary direct
     // children: the clock and its containers must remain untouched.
-    LHTrackAndApply(LHDateSubtitleView(dateView));
+    LHTrackAndApply(LHActiveSubtitleView(dateView));
     LHTrackAndApply(LHViewForSelector(dateView, @"inlineComplicationView"));
     LHTrackAndApply(LHViewForSelector(dateView, @"conditionsImageView"));
     LHTrackAndApply(LHViewForSelector(dateView, @"temperatureLabel"));
@@ -112,6 +120,21 @@ static void LHUIViewSetHidden(id self, SEL cmd, BOOL hidden) {
     %orig;
     // In WeatherDate-style tweaks, the image and temperature are inserted as
     // independent children after the date view has already been laid out.
+    LHApplyDateHeader(self);
+}
+
+- (void)_updateActiveSubtitleView {
+    %orig;
+    LHApplyDateHeader(self);
+}
+
+- (void)setCustomSubtitleView:(UIView *)view {
+    %orig;
+    LHApplyDateHeader(self);
+}
+
+- (void)setInlineComplicationView:(UIView *)view {
+    %orig;
     LHApplyDateHeader(self);
 }
 
