@@ -2,11 +2,19 @@
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <dlfcn.h>
 #import <stdlib.h>
 #import <stdint.h>
 #import <math.h>
 
 static const NSInteger kSTToolbarTag = 0x53545442;
+static const void *kSTBarWidthConstraintKey=&kSTBarWidthConstraintKey;
+static const void *kSTBarHeightConstraintKey=&kSTBarHeightConstraintKey;
+static void STInstallToolbar(UIViewController *controller);
+static void STSettingsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    UIViewController *controller=(__bridge UIViewController *)observer;
+    dispatch_async(dispatch_get_main_queue(),^{ STInstallToolbar(controller); });
+}
 
 static UIImage *STThumbnail(NSData *data, size_t maxPixel) {
     if (!data.length) return nil;
@@ -23,6 +31,17 @@ static UIImage *STThumbnail(NSData *data, size_t maxPixel) {
     UIImage *image=[UIImage imageWithCGImage:cg scale:1.0 orientation:UIImageOrientationUp];
     CGImageRelease(cg);
     return image;
+}
+
+static UIImage *STScreenshotCompatibleImage(UIImage *image) {
+    if (!image) return nil;
+    static id (*convertImage)(id)=NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        void *handle=dlopen("/System/Library/PrivateFrameworks/ScreenshotServices.framework/ScreenshotServices",RTLD_LAZY|RTLD_LOCAL);
+        if (handle) convertImage=(id(*)(id))dlsym(handle,"SSCGImageBackedImageFromImage");
+    });
+    return convertImage?convertImage(image):image;
 }
 
 @interface SSSScreenshot : NSObject
@@ -147,7 +166,7 @@ static id STPref(NSString *key, id fallback) {
             [self showMessage:message host:host];
         });
     };
-    ((void(*)(id,SEL,id,id,id))objc_msgSend)(asset,registerSel,image,opts,completion);
+    ((void(*)(id,SEL,id,id,id))objc_msgSend)(asset,registerSel,STScreenshotCompatibleImage(image),opts,completion);
 }
 
 - (void)showMessage:(NSString *)message host:(UIViewController *)host {
@@ -307,8 +326,12 @@ static void STInstallToolbar(UIViewController *controller) {
     if (existing) {
         CGFloat scale=MAX(1.0,MIN(2.8,[STPref(@"STButtonScale",@1.65) doubleValue]));
         CGFloat maxWidth=MAX(200.0,MIN(360.0,CGRectGetWidth(root.bounds)-20.0));
-        existing.transform=CGAffineTransformIdentity;
-        CGRect frame=existing.frame; frame.size.width=MIN(maxWidth,280.0*scale); frame.size.height=MIN(84.0,52.0*scale); existing.frame=frame;
+        NSLayoutConstraint *widthConstraint=objc_getAssociatedObject(existing,kSTBarWidthConstraintKey);
+        NSLayoutConstraint *heightConstraint=objc_getAssociatedObject(existing,kSTBarHeightConstraintKey);
+        CGFloat desiredWidth=MIN(maxWidth,280.0*scale),desiredHeight=MIN(84.0,52.0*scale);
+        if (widthConstraint) widthConstraint.constant=desiredWidth;
+        if (heightConstraint) heightConstraint.constant=desiredHeight;
+        [existing.superview layoutIfNeeded];
         return;
     }
     [[STScreenshotToolCoordinator shared] bindHost:controller];
@@ -340,11 +363,15 @@ static void STInstallToolbar(UIViewController *controller) {
     [bar.contentView addSubview:stack];
     [root addSubview:bar];
     UILayoutGuide *safe = root.safeAreaLayoutGuide;
+    NSLayoutConstraint *barWidthConstraint=[bar.widthAnchor constraintEqualToConstant:barWidth];
+    NSLayoutConstraint *barHeightConstraint=[bar.heightAnchor constraintEqualToConstant:barHeight];
+    objc_setAssociatedObject(bar,kSTBarWidthConstraintKey,barWidthConstraint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar,kSTBarHeightConstraintKey,barHeightConstraint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [NSLayoutConstraint activateConstraints:@[
         [bar.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
         [bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-112],
-        [bar.widthAnchor constraintEqualToConstant:barWidth],
-        [bar.heightAnchor constraintEqualToConstant:barHeight],
+        barWidthConstraint,
+        barHeightConstraint,
         [stack.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:6],
         [stack.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor constant:-6],
         [stack.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor constant:3],
@@ -352,14 +379,20 @@ static void STInstallToolbar(UIViewController *controller) {
     ]];
 }
 
-%hook SSSScreenshotsViewController
+%hook SSScreenshotsViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    STInstallToolbar((UIViewController *)self);
+    UIViewController *controller=(UIViewController *)self;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)controller,STSettingsChanged,CFSTR("com.netskao.screenshottools.settingschanged"),NULL,CFNotificationSuspensionBehaviorCoalesce);
+    STInstallToolbar(controller);
 }
 - (void)viewDidLayoutSubviews {
     %orig;
     STInstallToolbar((UIViewController *)self);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)self,CFSTR("com.netskao.screenshottools.settingschanged"),NULL);
+    %orig;
 }
 %end
 
