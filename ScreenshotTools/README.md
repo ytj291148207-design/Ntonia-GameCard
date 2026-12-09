@@ -1,21 +1,20 @@
-# 截图工具实验版 0.2.0
+# ScreenshotTools 0.2.0（实验版）
 
-独立越狱 tweak，目标 iOS 15.0–17.3.1。代码与构建放在 `ytj291148207-design/Ntonia-GameCard` 的独立分支 `screenshot-tools-prototype`，不改 `main`。
+独立越狱插件，目标 iOS 15.0–17.3.1；仓库 `ytj291148207-design/Ntonia-GameCard` 的 `screenshot-tools-prototype` 分支，未改 main。
 
-## 本版流程
-- 在系统截图编辑预览页显示加大的“长截图”“拼图”按钮；尺寸可以在“设置 → 截图工具”调节。
-- 按钮不再打开 Photos 相册选择器，而是读取 `SSSScreenshotsViewController.visibleScreenshots` 当前队列中的截图，按队列顺序获取编辑后图像。
-- 长截图最多处理设置的 2–10 张，尝试用带纹理行匹配估计相邻图重叠。拼图把当前队列排成两列，最多 10 张。输出超大图有限制。
-- 处理完成后默认通过 iOS `SSScreenshotAssetManager` 注册保存到照片图库；自动保存可关闭，关闭时走系统分享面板。
-- 设置提供顶部裁切、底部裁切、按钮大小、参与截图数和自动保存开关。
+## 当前流程
+- 在系统截图编辑预览页增加较大的「长截图」「拼图」按钮。
+- 点击后直接读取 `SSSScreenshotsViewController.visibleScreenshots` 当前预览持有的截图，不再打开相册挑图。
+- 最多处理设置页指定的 2–10 张；长图会尝试自动匹配相邻截图重叠，拼图生成双列版面。
+- 默认调用 ScreenshotServices 的照片资产管理器保存结果到照片；关闭「处理后自动保存」则打开分享面板。
+- 设置页提供顶部裁切、底部裁切、按钮大小、参与张数、自动保存开关。
 
-## 重要限制
-- 系统截图预览当前队列就是输入：插件不会访问 Photos 中其它历史截图。如果系统预览只持有一张，本版会提示“预览队列不足两张”，不能凭空获取之前已关闭的截图。
-- **这仍不是自动滚动捕获。** 需要用户先手动滚动和连续截图，再打开这批截图所在的系统预览。是否能保留多张预览，取决于 iOS 截图界面的实际队列行为；必须真机验证。
-- 顶部裁切默认 7.5%，底部裁切默认 0%，针对不同状态栏/工具栏布局可在设置调节。裁切是百分比启发式，不保证适合所有机型；过多会裁掉正文。
-- 重叠检测为启发式，截图缺少纹理、位置/缩放不一致、状态栏/底栏内容变化时仍可能错位。无匹配时会直接接图；当前代码还没做逐机型自动顶/底栏检测。
-- Photos 保存调用 Apple 私有 `SSScreenshotAssetManager`，是否在所有越狱、系统隐私授权和截图服务上下文成功写入图库须真机验证。若失败，会尝试显示错误提示。
-- 插件只注入 `ScreenshotServicesService`；截图服务进程 UI 生命周期、工具条位置、设置入口、PhotoLibrary 写入都需在 iOS 15–17.3.1 实机验收。
+## 限制与测试边界
+- 输入严格限于**当前截图编辑器队列**，不扫描相册历史照片。若当前预览只有一张，插件会提示队列不足两张；用户需在系统允许的截图流程中先连续截取多张并进入这些截图所在的预览。
+- 不是自动滚动截屏。顶部裁切是百分比启发式（默认 7.5%），不同设备状态栏/方向可能仍需调节；不要把裁切调太大以免吃正文。
+- 自动重叠是灰度纹理抽样算法，复杂背景、滚动位置差异、动画、上下固定栏和方向变化仍可能造成接缝错位。
+- 写入照片库使用 Apple 私有 ScreenshotServices API。虽然接口按公开 runtime/source 头核对，**截图队列是否包含全部连续截图、图库权限及最终保存行为均未真机验证**。
+- 不改动原始截图。装包前确认 Rootless/RootHide 类型，只安装匹配的一份；如 ScreenshotServices 崩溃，卸载插件后重启设备。
 
 ## 构建
-`.github/workflows/screenshot-tools.yml` 只在此分支构建 Rootless 和 RootHide DEB，并上传 Actions artifact。真机安装前，确认设备环境并只安装对应的一包；若截图服务出错，卸载插件并 respring/重启。
+GitHub Actions `.github/workflows/screenshot-tools.yml` 在独立分支生成 Rootless 与 RootHide DEB，并验证两个切片和 Settings bundle。源码改动已推送后等待 CI 产物；本地 Theos Linux clang 无法启动。

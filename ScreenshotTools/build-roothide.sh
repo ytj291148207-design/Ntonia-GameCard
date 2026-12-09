@@ -20,6 +20,8 @@ chmod 0755 "$WORK/payload/Library/MobileSubstrate/DynamicLibraries/ScreenshotToo
 perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version: (.*)$/Version: $1+roothide/m; s/^Depends:.*$/Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 17.4)/m' "$WORK/payload/DEBIAN/control"
 DYLIB="$WORK/payload/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
 PREFS="$WORK/payload/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings"
+PREFS_INFO="$WORK/payload/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist"
+[ -f "$PREFS_INFO" ] || cp "$ROOT/Settings/Info.plist" "$PREFS_INFO"
 LDID="${THEOS:-$HOME/theos}/bin/ldid"
 deps="$(otool -L "$DYLIB" | tail -n +2 | awk '{print $1}' || true)"
 printf '%s\n' "$deps" | while IFS= read -r dep; do

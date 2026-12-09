@@ -14,9 +14,11 @@ BUNDLE_NAME = ScreenshotToolsSettings
 ScreenshotToolsSettings_FILES = Settings/Settings.m
 ScreenshotToolsSettings_INSTALL_PATH = /Library/PreferenceBundles
 ScreenshotToolsSettings_RESOURCE_DIRS = Settings/Resources
+ScreenshotToolsSettings_RESOURCE_DIRS = Settings/Resources
 ScreenshotToolsSettings_CFLAGS = -fobjc-arc -fno-autolink
 ScreenshotToolsSettings_LDFLAGS = -undefined dynamic_lookup
 ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit
+ScreenshotToolsSettings_INSTALL = 1
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 include $(THEOS_MAKE_PATH)/bundle.mk

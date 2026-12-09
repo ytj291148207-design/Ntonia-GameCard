@@ -4,7 +4,7 @@
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>CFBundleExecutable</key><string>ScreenshotToolsSettings</string>
-  <key>CFBundleIdentifier</key><string>com.netskao.screenshottools.settings</string>
+  <key>CFBundleIdentifier</key><string>com.netskao.screenshottools</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>ScreenshotToolsSettings</string>
   <key>CFBundlePackageType</key><string>BNDL</string>

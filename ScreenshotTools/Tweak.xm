@@ -94,7 +94,7 @@ static id STPref(NSString *key, id fallback) {
     if (queue.count>limit) queue=[queue subarrayWithRange:NSMakeRange(queue.count-limit,limit)];
     BOOL collageMode=(sender.tag==8001);
     if (queue.count==0 && editor.currentScreenshot) queue=@[editor.currentScreenshot];
-    if ((!collageMode && queue.count<2) || queue.count==0) {
+    if (queue.count<2) {
         [self showMessage:@"截图预览队列里不足两张。请先连续截取多张，再从系统截图预览中点击长截图或拼图。" host:host];
         return;
     }
@@ -114,16 +114,16 @@ static id STPref(NSString *key, id fallback) {
         }];
     }];
     dispatch_group_notify(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSMutableArray<UIImage *> *images=[NSMutableArray array];
-        for (id value in slots) if ([value isKindOfClass:UIImage.class]) [images addObject:value];
-        if (images.count<2) {
-            dispatch_async(dispatch_get_main_queue(),^{ [self showMessage:@"没有取到预览截图，请重试。" host:host]; }); return;
-        }
-        CGFloat topCrop=[STPref(@"STTopCropPercent",@7.5) doubleValue];
+    NSMutableArray<UIImage *> *images=[NSMutableArray array];
+    for (id value in slots) if ([value isKindOfClass:UIImage.class]) [images addObject:value];
+    if (images.count<2) {
+        dispatch_async(dispatch_get_main_queue(),^{ [self showMessage:@"没有取到预览截图，请重试。" host:host]; }); return;
+    }
+    CGFloat topCrop=[STPref(@"STTopCropPercent",@5.0) doubleValue];
         CGFloat bottomCrop=[STPref(@"STBottomCropPercent",@0.0) doubleValue];
         NSMutableArray<UIImage *> *prepared=[NSMutableArray array];
         for (UIImage *source in images) {
-            UIImage *normalized=[self normalizedImage:source maxWidth:1600];
+            UIImage *normalized=[self normalizedImage:source maxWidth:2000];
             UIImage *cropped=normalized?[self image:normalized croppingTopPercent:topCrop bottomPercent:bottomCrop]:nil;
             if (cropped) [prepared addObject:cropped];
         }
@@ -138,14 +138,21 @@ static id STPref(NSString *key, id fallback) {
 
 - (UIImage *)image:(UIImage *)image croppingTopPercent:(CGFloat)topPercent bottomPercent:(CGFloat)bottomPercent {
     if (!image.CGImage) return nil;
-    size_t w=CGImageGetWidth(image.CGImage), h=CGImageGetHeight(image.CGImage);
-    size_t top=(size_t)floor(h*MAX(0.0,MIN(0.14,topPercent/100.0)));
-    size_t bottom=(size_t)floor(h*MAX(0.0,MIN(0.16,bottomPercent/100.0)));
-    if (top+bottom>=h) return nil;
-    CGImageRef part=CGImageCreateWithImageInRect(image.CGImage,CGRectMake(0,top,w,h-top-bottom));
-    if (!part) return nil;
-    UIImage *out=[UIImage imageWithCGImage:part scale:image.scale orientation:UIImageOrientationUp];
-    CGImageRelease(part); return out;
+    UIImage *upright=[self normalizedImage:image maxWidth:2000];
+    if (!upright) return nil;
+    CGFloat width=upright.size.width,height=upright.size.height;
+    CGFloat top=floor(height*MAX(0.0,MIN(0.14,topPercent/100.0)));
+    CGFloat bottom=floor(height*MAX(0.0,MIN(0.16,bottomPercent/100.0)));
+    if (top+bottom>=height) return nil;
+    CGSize outputSize=CGSizeMake(width,height-top-bottom);
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
+    format.scale=1.0;format.opaque=YES;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:outputSize format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [[UIColor whiteColor] setFill];
+        CGContextFillRect(context.CGContext,(CGRect){CGPointZero,outputSize});
+        [upright drawInRect:CGRectMake(0,-top,width,height)];
+    }];
 }
 
 - (void)saveImageToPhotos:(UIImage *)image host:(UIViewController *)host title:(NSString *)title {
@@ -160,7 +167,8 @@ static id STPref(NSString *key, id fallback) {
     SEL saveLocation=NSSelectorFromString(@"setSaveLocation:");
     if ([opts respondsToSelector:saveLocation]) ((void(*)(id,SEL,NSUInteger))objc_msgSend)(opts,saveLocation,0);
     id asset=((id(*)(id,SEL))objc_msgSend)(manager,shared);
-    void (^completion)(BOOL,NSString *)=^(BOOL success,NSString *identifier) {
+    void (^completion)(NSString *,NSError *)=^(NSString *identifier,NSError *error) {
+        BOOL success=(identifier!=nil && error==nil);
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *message=success?@"已保存到照片图库。":@"照片图库保存失败，请检查系统照片权限。";
             [self showMessage:message host:host];
@@ -395,11 +403,3 @@ static void STInstallToolbar(UIViewController *controller) {
     %orig;
 }
 %end
-
-
-%ctor {
-    @autoreleasepool {
-        %init;
-        NSLog(@"[ScreenshotTools] loaded in %@", NSProcessInfo.processInfo.processName);
-    }
-}
