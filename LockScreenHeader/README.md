@@ -1,4 +1,7 @@
-# 锁屏信息隐藏 0.1.1
+# 锁屏信息隐藏 0.1.2
+
+## 0.1.2 时钟保留修复
+0.1.1 在特定视图层级下把大号时间所在容器误判为需隐藏内容。0.1.2 不再隐藏所有日期视图直接子项；改为只处理私有 `_dateSubtitleView`、`inlineComplicationView` 和（若第三方天气插件提供）`conditionsImageView` / `temperatureLabel`。不会再钩住 `subtitleHidden`，时钟及它的容器不在目标集合内。遇到未知天气层级时宁可保留显示，也不隐藏不确定视图。
 
 ## 0.1.1 修复说明
 上一版只通过日期视图的 `subtitleHidden` 和 `inlineComplicationView` 属性隐藏系统副标题，未覆盖天气插件直接添加到 `SBFLockScreenDateView` 的温度/天气图标子视图。0.1.1 增加对日期视图非时钟直接子视图的跟踪，并拦截它们之后重新显示的操作；时钟由 `_timeLabel` 识别并明确保留。
