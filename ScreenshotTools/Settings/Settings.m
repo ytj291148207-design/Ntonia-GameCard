@@ -9,7 +9,7 @@
     [super viewDidLoad];
     NSArray *loaded=[super specifiers];
     if (loaded.count==0) {
-        NSArray *fromPlist=[self loadSpecifiersFromPlistName:@"Root" target:self];
+        NSMutableArray *fromPlist=[self loadSpecifiersFromPlistName:@"Root" target:self];
         if (fromPlist.count) {
             [self setSpecifiers:fromPlist];
             [self reloadSpecifiers];
