@@ -67,7 +67,8 @@ static id STPref(NSString *key, id fallback) {
 
 - (void)buttonPressed:(UIButton *)sender {
     UIViewController *host=self.host;
-    if (![host isKindOfClass:SSSScreenshotsViewController.class]) return;
+    Class screenshotsController=NSClassFromString(@"SSSScreenshotsViewController");
+    if (!screenshotsController || ![host isKindOfClass:screenshotsController]) return;
     SSSScreenshotsViewController *editor=(SSSScreenshotsViewController *)host;
     NSArray<SSSScreenshot *> *queue=editor.visibleScreenshots;
     NSUInteger limit=MAX(2,MIN(10,[STPref(@"STMaxScreenshots",@10) unsignedIntegerValue]));
