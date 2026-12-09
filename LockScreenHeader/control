@@ -1,6 +1,6 @@
 Package: com.netskao.lockscreenheader
 Name: 锁屏信息隐藏
-Version: 0.1.3
+Version: 0.1.4
 Architecture: iphoneos-arm64
 Description: 一键隐藏锁屏时间上方的日期/天气内联信息，保留大号时间。适配 iOS 15.0–17.3.1。
 Maintainer: Huayuarc

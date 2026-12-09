@@ -1,7 +1,7 @@
-# 锁屏信息隐藏 0.1.3
+# 锁屏信息隐藏 0.1.4
 
-## 0.1.3 日期副标题修复
-iOS 16 的活动副标题存放于 `SBFLockScreenDateView` 的 `_activeSubtitleView`，而非始终使用 `_dateSubtitleView`。0.1.3 优先隐藏当前活动副标题，并在 `_updateActiveSubtitleView`、`setCustomSubtitleView:` 和内联组件更新后重新应用；仍不隐藏整个日期视图或大号时钟。0.1.2 仅处理静态 `_dateSubtitleView` 等组件，因此用户实测日期仍可见。
+## 0.1.4 系统日期副标题修复
+0.1.3 仍未影响原生日期。0.1.4 同时使用 SpringBoard 的 `subtitleHidden` 开关，并处理 `_activeSubtitleView`、`_dateSubtitleView`、`_customSubtitleView` 和内联小组件。只钩住日期副标题类，不隐藏日期视图容器或大号时间。用户目标环境：iOS 16 + RootHide。
 
 ## 0.1.1 修复说明
 上一版只通过日期视图的 `subtitleHidden` 和 `inlineComplicationView` 属性隐藏系统副标题，未覆盖天气插件直接添加到 `SBFLockScreenDateView` 的温度/天气图标子视图。0.1.1 增加对日期视图非时钟直接子视图的跟踪，并拦截它们之后重新显示的操作；时钟由 `_timeLabel` 识别并明确保留。
