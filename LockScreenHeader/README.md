@@ -1,5 +1,8 @@
 # 锁屏信息隐藏 0.1.1
 
+## 0.1.1 修复说明
+上一版只通过日期视图的 `subtitleHidden` 和 `inlineComplicationView` 属性隐藏系统副标题，未覆盖天气插件直接添加到 `SBFLockScreenDateView` 的温度/天气图标子视图。0.1.1 增加对日期视图非时钟直接子视图的跟踪，并拦截它们之后重新显示的操作；时钟由 `_timeLabel` 识别并明确保留。
+
 ## 功能
 在 SpringBoard 的 `SBFLockScreenDateView` 上隐藏系统副标题（`subtitleHidden`）及可用的 `inlineComplicationView`，保留大号时间与锁屏布局；设置页有一键开关，默认启用。偏好变更通过 Darwin notification 刷新当前可见锁屏视图，无需为开关本身重启 SpringBoard。
 
