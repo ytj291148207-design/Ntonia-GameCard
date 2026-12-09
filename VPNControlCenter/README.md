@@ -1,4 +1,16 @@
-# VPN切换 · 控制中心模块 3.5
+# VPN切换 · 控制中心模块 3.6
+
+## 3.6：分屏 Filza 误报修复、移除无用素材
+
+入口仍为 **设置 → 控制中心 → VPN切换**。
+
+- iPad 分屏 / Slide Over 打开 Filza 时，`openURL` 的 completion 仍可能返回失败。3.6 增加 `canOpenURL` 前置判断：确认 Filza 已安装就静默，不再弹「未检测到」。
+- 提示文案改为「无法自动打开 Filza」，不再断言未安装。
+- 删除未被引用的 `Resources/GlobeGlyph@3x.png`（31KB）。
+- 3.5 的彗星发光、3.4 的布局/路径/脚注改动全部保留。
+- Rootless / RootHide 均为 **3.6，build 37**。完整说明见 [RELEASE-3.6.md](RELEASE-3.6.md)。
+
+## 以下为 3.5 发布历史
 
 ## 3.5：Filza 跳转误报修复 + 彗星发光
 

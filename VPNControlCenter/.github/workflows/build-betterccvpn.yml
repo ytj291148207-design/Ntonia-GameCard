@@ -1,8 +1,8 @@
-name: Build VPN 3.5 appearance settings
+name: Build VPN 3.6 windowed Filza fix
 
 on:
   push:
-    branches: [vpn-3.5-filza-callback]
+    branches: [vpn-3.6-windowed-filza]
     paths:
       - 'VPNControlCenter/**'
       - '.github/workflows/build-betterccvpn.yml'
@@ -62,7 +62,7 @@ jobs:
           test -s "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/Preferences.framework/Preferences.tbd"
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
           mkdir -p dist
-          cp packages/*.deb "dist/VPN切换_3.5_Rootless.deb"
+          cp packages/*.deb "dist/VPN切换_3.6_Rootless.deb"
           MODULE=.theos/obj/BetterCCVPN.bundle/BetterCCVPN
           test -x "$MODULE"
           lipo "$MODULE" -verify_arch arm64 arm64e
@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           export PATH="$THEOS/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           cd VPNControlCenter
-          bash roothide-repack.sh "dist/VPN切换_3.5_Rootless.deb" "dist/VPN切换_3.5_RootHide.deb"
+          bash roothide-repack.sh "dist/VPN切换_3.6_Rootless.deb" "dist/VPN切换_3.6_RootHide.deb"
 
       - name: Validate final packages and source invariants
         run: |
@@ -89,7 +89,7 @@ jobs:
           import pathlib, zipfile
           root=pathlib.Path('.')
           project=root/'VPNControlCenter'
-          out=project/'dist/VPN切换_3.5_Source.zip'
+          out=project/'dist/VPN切换_3.6_Source.zip'
           with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
               for p in sorted(project.rglob('*')):
                   rel=p.relative_to(project)
@@ -101,12 +101,12 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VPN-3.5-appearance-settings-${{ github.run_number }}
+          name: VPN-3.6-windowed-filza-${{ github.run_number }}
           path: VPNControlCenter/dist/*
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish packages to dist-3.5 branch
+      - name: Publish packages to dist-3.6 branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -116,7 +116,7 @@ jobs:
           git init -q
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cp ../*.deb ../VPN切换_3.5_Source.zip .
+          cp ../*.deb ../VPN切换_3.6_Source.zip .
           git add -A
-          git commit -qm "VPN切换 3.5 build ${GITHUB_RUN_NUMBER}"
-          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:dist-3.5
+          git commit -qm "VPN切换 3.6 build ${GITHUB_RUN_NUMBER}"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:dist-3.6

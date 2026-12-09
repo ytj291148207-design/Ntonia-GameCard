@@ -892,12 +892,13 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
     NSURL *viewURL = [NSURL URLWithString:[@"filza://view" stringByAppendingString:folder]];
     NSURL *fallbackURL = [NSURL URLWithString:[@"filza://" stringByAppendingString:folder]];
     if (!viewURL) { [self bcv_showFilzaMissing:folder]; return; }
+    // iPad 分屏 / Slide Over 打开 Filza 时，设置页仍留在前台，openURL 的 completion
+    // 也可能返回 NO，但 Filza 其实已经打开了。canOpenURL 为 YES 就说明 Filza 已安装，
+    // 此时一律静默，绝不弹「未检测到」。
+    BOOL installed = [application canOpenURL:viewURL];
     __weak typeof(self) weakSelf = self;
-    // 只信 openURL 的明确回调：成功即结束；失败才试 fallback；两者都明确失败才提示。
-    // 3.4 用「1.2s 后仍在前台」当失败判据，切换动画稍慢或 Preferences 进程状态不按常规
-    // 变化时，明明已经跳到 Filza 也会误报。
     [application openURL:viewURL options:@{} completionHandler:^(BOOL success) {
-        if (success) return;
+        if (success || installed) return;
         if (!fallbackURL) {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf bcv_showFilzaMissing:folder]; });
             return;
@@ -913,7 +914,7 @@ static void BCVInstallStack(UITableViewCell *cell, UIStackView *stack) {
 
 - (void)bcv_showFilzaMissing:(NSString *)folder {
     if (self.presentedViewController) return;
-    NSString *message = [NSString stringWithFormat:@"没有检测到可用 Filza，或无法打开它的文件视图。\n\n当前素材目录：\n%@\n\n也可以在 Filza 中手动进入该目录。", folder];
+    NSString *message = [NSString stringWithFormat:@"无法自动打开 Filza。若已安装，请在 Filza 里手动进入下面目录；也可以复制路径后粘贴到 Filza 地址栏。\n\n当前素材目录：\n%@", folder];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"打开素材文件夹"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {

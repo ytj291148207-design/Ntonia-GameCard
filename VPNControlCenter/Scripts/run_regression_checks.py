@@ -168,7 +168,9 @@ check('Icon body folder opens in Filza with a copy-path fallback',
 check('Filza failure prompt only after explicit openURL failure',
       'applicationState == UIApplicationStateActive' not in settings and
       'openURL:viewURL options:@{} completionHandler:^(BOOL success)' in settings and
-      'openURL:fallbackURL options:@{} completionHandler:^(BOOL fallbackSuccess)' in settings)
+      'openURL:fallbackURL options:@{} completionHandler:^(BOOL fallbackSuccess)' in settings and
+      'BOOL installed = [application canOpenURL:viewURL];' in settings and
+      'if (success || installed) return;' in settings)
 check('Section captions get explicit multiline height so descriptions cannot overlap',
       'heightForFooterInSection:(NSInteger)section' in settings and
       'boundingRectWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)' in settings and
