@@ -24,6 +24,7 @@ VERSIONS = {"rootless": "0.1.28", "roothide": "0.1.28+roothide.1"}
 ARCHS = {"rootless": "iphoneos-arm64", "roothide": "iphoneos-arm64e"}
 ROOT_PARTS = {"rootless": ("var", "jb", "Library", "ControlCenter", "Bundles"),
               "roothide": ("Library", "ControlCenter", "Bundles")}
+PREFIX_PARTS = {"rootless": ("var", "jb"), "roothide": ()}
 CPU_ARM64 = 0x0100000C
 MH_DYLIB = 6
 LC_CODE_SIGNATURE = 0x1D
@@ -131,7 +132,7 @@ def main(deb, scheme=None):
     require(arch == ARCHS[scheme], f"DEB Architecture mismatch: {arch!r}")
 
     root = Path(*ROOT_PARTS[scheme]) / "CCLightTimeModule.bundle"
-    prefs_dir = Path(*ROOT_PARTS[scheme]) / "Library/MobileSubstrate/DynamicLibraries"
+    prefs_dir = Path(*PREFIX_PARTS[scheme]) / "Library/MobileSubstrate/DynamicLibraries"
     prefs_dylib = prefs_dir / "CCLightTimePrefs.dylib"
     prefs_plist = prefs_dir / "CCLightTimePrefs.plist"
     dirs = {root, prefs_dir}
@@ -161,13 +162,17 @@ def main(deb, scheme=None):
                 p = b / name
                 require(not p.is_symlink() and p.is_file(), "non-regular payload file")
                 got_files.add(p.relative_to(dest))
-        require(got_dirs == dirs, "unexpected directories in package payload")
+        if got_dirs != dirs:
+            raise Invalid("unexpected directories in package payload: extra=%s missing=%s"
+                          % (sorted(map(str, got_dirs - dirs)), sorted(map(str, dirs - got_dirs))))
         # The rootless build ships the 120 px lowercase icon@3x.png from
         # Resources; roothide-repack.sh drops it to avoid case-insensitive
         # Icon@3x / icon@3x collisions on the device.
         extra = {"icon@3x.png"} if scheme == "rootless" else set()
-        require(got_files == {root / f for f in FILES | extra} | {prefs_dylib, prefs_plist},
-                "unexpected/missing package payload files")
+        expected_files = {root / f for f in FILES | extra} | {prefs_dylib, prefs_plist}
+        if got_files != expected_files:
+            raise Invalid("unexpected/missing package payload files: extra=%s missing=%s"
+                          % (sorted(map(str, got_files - expected_files)), sorted(map(str, expected_files - got_files))))
 
         bundle = dest / root
         binary = bundle / "CCLightTimeModule"
