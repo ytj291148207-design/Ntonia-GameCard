@@ -72,6 +72,11 @@ static id STPref(NSString *key, id fallback) {
 - (void)buttonPressed:(UIButton *)sender;
 - (UIImage *)stitch:(NSArray<UIImage *> *)images;
 - (UIImage *)collage:(NSArray<UIImage *> *)images;
+- (UIImage *)image:(UIImage *)image croppingTopPercent:(CGFloat)topPercent bottomPercent:(CGFloat)bottomPercent;
+- (UIImage *)normalizedImage:(UIImage *)image maxWidth:(CGFloat)maxWidth;
+- (CGFloat)overlapBetween:(UIImage *)top bottom:(UIImage *)bottom;
+- (void)saveImageToPhotos:(UIImage *)image host:(UIViewController *)host title:(NSString *)title;
+- (void)showMessage:(NSString *)message host:(UIViewController *)host;
 @end
 
 @implementation STScreenshotToolCoordinator
@@ -114,12 +119,13 @@ static id STPref(NSString *key, id fallback) {
         }];
     }];
     dispatch_group_notify(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-    NSMutableArray<UIImage *> *images=[NSMutableArray array];
-    for (id value in slots) if ([value isKindOfClass:UIImage.class]) [images addObject:value];
-    if (images.count<2) {
-        dispatch_async(dispatch_get_main_queue(),^{ [self showMessage:@"没有取到预览截图，请重试。" host:host]; }); return;
-    }
-    CGFloat topCrop=[STPref(@"STTopCropPercent",@5.0) doubleValue];
+        NSMutableArray<UIImage *> *images=[NSMutableArray array];
+        for (id value in slots) if ([value isKindOfClass:UIImage.class]) [images addObject:value];
+        if (images.count<2) {
+            dispatch_async(dispatch_get_main_queue(),^{ [self showMessage:@"没有取到预览截图，请重试。" host:host]; });
+            return;
+        }
+        CGFloat topCrop=[STPref(@"STTopCropPercent",@5.0) doubleValue];
         CGFloat bottomCrop=[STPref(@"STBottomCropPercent",@0.0) doubleValue];
         NSMutableArray<UIImage *> *prepared=[NSMutableArray array];
         for (UIImage *source in images) {
