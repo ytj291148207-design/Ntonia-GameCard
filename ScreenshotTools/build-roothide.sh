@@ -21,7 +21,7 @@ printf '%s\n' "$deps" | while IFS= read -r dep; do
     *[Ss]ubstrate*) install_name_tool -change "$dep" "@loader_path/.jbroot/usr/lib/libsubstrate.dylib" "$DYLIB" ;;
   esac
 done
-if otool -L "$DYLIB" | grep -i substrate | grep -vF '@loader_path/.jbroot/usr/lib/libsubstrate.dylib'; then
+if otool -L "$DYLIB" | tail -n +2 | grep -i substrate | grep -vF '@loader_path/.jbroot/usr/lib/libsubstrate.dylib'; then
   echo 'unresolved substrate dependency'; exit 1
 fi
 LDID="${THEOS:-$HOME/theos}/bin/ldid"
