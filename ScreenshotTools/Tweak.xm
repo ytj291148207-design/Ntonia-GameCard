@@ -9,7 +9,11 @@
 
 static NSString *const kSTOverlayShowNotification=@"com.netskao.screenshottools.overlay.show";
 static NSString *const kSTOverlayHideNotification=@"com.netskao.screenshottools.overlay.hide";
+#ifdef __cplusplus
+extern "C" void STInstallSpringBoardOverlayObservers(void);
+#else
 void STInstallSpringBoardOverlayObservers(void);
+#endif
 
 
 static UIImage *STThumbnail(NSData *data, size_t maxPixel) {
