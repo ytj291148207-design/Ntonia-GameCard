@@ -6,7 +6,7 @@ INSTALL_TARGET_PROCESSES = ScreenshotServicesService Preferences
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ScreenshotTools
-ScreenshotTools_FILES = Tweak.xm
+ScreenshotTools_FILES = Tweak.xm Overlay.m
 ScreenshotTools_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 ScreenshotTools_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore ImageIO CydiaSubstrate
 

@@ -1,6 +1,6 @@
 Package: com.netskao.screenshottools
 Name: 截图工具
-Version: 0.2.0
+Version: 0.2.1-test1
 Architecture: iphoneos-arm64
 Description: 系统截图预览长截图和拼图工具（实验版）
 Maintainer: Ntonia

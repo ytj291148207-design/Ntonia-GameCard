@@ -7,21 +7,11 @@
 #import <stdint.h>
 #import <math.h>
 
-static const NSInteger kSTToolbarTag = 0x53545442;
-static const void *kSTBarWidthConstraintKey=&kSTBarWidthConstraintKey;
-static const void *kSTBarHeightConstraintKey=&kSTBarHeightConstraintKey;
-static void STInstallToolbar(UIViewController *controller);
-static BOOL STIsScreenshotEditor(UIViewController *controller) {
-    if (!controller) return NO;
-    Class target=NSClassFromString(@"SSSScreenshotsViewController");
-    if (target && [controller isKindOfClass:target]) return YES;
-    return [controller respondsToSelector:NSSelectorFromString(@"visibleScreenshots")] &&
-           [controller respondsToSelector:NSSelectorFromString(@"currentScreenshot")];
-}
-static void STSettingsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
-    UIViewController *controller=(__bridge UIViewController *)observer;
-    dispatch_async(dispatch_get_main_queue(),^{ STInstallToolbar(controller); });
-}
+static NSString *const kSTOverlayShowNotification=@"com.netskao.screenshottools.overlay.show";
+static NSString *const kSTOverlayHideNotification=@"com.netskao.screenshottools.overlay.hide";
+void STInstallSpringBoardOverlayObservers(void);
+@class STScreenshotToolCoordinator;
+static void STServiceActionNotification(CFNotificationCenterRef center,void *observer,CFStringRef name,const void *object,CFDictionaryRef userInfo);
 
 static UIImage *STThumbnail(NSData *data, size_t maxPixel) {
     if (!data.length) return nil;
@@ -84,7 +74,16 @@ static id STPref(NSString *key, id fallback) {
 - (CGFloat)overlapBetween:(UIImage *)top bottom:(UIImage *)bottom;
 - (void)saveImageToPhotos:(UIImage *)image host:(UIViewController *)host title:(NSString *)title;
 - (void)showMessage:(NSString *)message host:(UIViewController *)host;
+- (void)processMode:(BOOL)collage host:(UIViewController *)host;
 @end
+
+static void STServiceActionNotification(CFNotificationCenterRef center,void *observer,CFStringRef name,const void *object,CFDictionaryRef userInfo) {
+    STScreenshotToolCoordinator *coordinator=[STScreenshotToolCoordinator shared];
+    UIViewController *host=coordinator.host;
+    NSString *action=(__bridge NSString *)name;
+    BOOL collage=[action isEqualToString:@"com.netskao.screenshottools.action.collage"];
+    dispatch_async(dispatch_get_main_queue(),^{ [coordinator processMode:collage host:host]; });
+}
 
 @implementation STScreenshotToolCoordinator
 + (instancetype)shared {
@@ -97,13 +96,15 @@ static id STPref(NSString *key, id fallback) {
 - (void)bindHost:(UIViewController *)host { self.host = host; }
 
 - (void)buttonPressed:(UIButton *)sender {
-    UIViewController *host=self.host;
+    [self processMode:(sender.tag==8001) host:self.host];
+}
+
+- (void)processMode:(BOOL)collageMode host:(UIViewController *)host {
     if (!STIsScreenshotEditor(host)) return;
     SSSScreenshotsViewController *editor=(SSSScreenshotsViewController *)host;
     NSArray<SSSScreenshot *> *queue=editor.visibleScreenshots;
     NSUInteger limit=MAX(2,MIN(10,[STPref(@"STMaxScreenshots",@10) unsignedIntegerValue]));
     if (queue.count>limit) queue=[queue subarrayWithRange:NSMakeRange(queue.count-limit,limit)];
-    BOOL collageMode=(sender.tag==8001);
     if (queue.count==0 && editor.currentScreenshot) queue=@[editor.currentScreenshot];
     if (queue.count<2) {
         [self showMessage:@"截图预览队列里不足两张。请先连续截取多张，再从系统截图预览中点击长截图或拼图。" host:host];
@@ -240,35 +241,42 @@ static id STPref(NSString *key, id fallback) {
     CGContextTranslateCTM(cb, 0, bh); CGContextScaleCTM(cb, 1, -1);
     CGContextDrawImage(ca, CGRectMake(0, 0, sampleW, ah), a);
     CGContextDrawImage(cb, CGRectMake(0, 0, sampleW, bh), b);
-    CGFloat bestScore = CGFLOAT_MAX; size_t best = 0;
-    size_t step = MAX((size_t)1, (maxOverlap - minOverlap) / 100);
-    for (size_t overlap = minOverlap; overlap <= maxOverlap; overlap += step) {
-        uint64_t error = 0; size_t samples = 0, texturedRows = 0;
-        size_t rowStep = MAX((size_t)1, overlap / 40);
-        size_t colStep = MAX((size_t)1, sampleW / 48);
-        for (size_t r = 0; r < overlap; r += rowStep) {
-            const uint8_t *ra = bufA + (ah - overlap + r) * rowBytes;
-            const uint8_t *rb = bufB + r * rowBytes;
-            double meanA=0,meanB=0,meanSqA=0,meanSqB=0; size_t n=0;
+    CGFloat bestScore=CGFLOAT_MAX,secondScore=CGFLOAT_MAX,bestCorrelation=-1.0,secondCorrelation=-1.0;
+    size_t best=0,second=0;
+    size_t step=MAX((size_t)1,(maxOverlap-minOverlap)/100);
+    for (size_t overlap=minOverlap;overlap<=maxOverlap;overlap+=step) {
+        double error=0.0,weightSum=0.0,correlationSum=0.0;
+        size_t texturedRows=0;
+        size_t rowStep=MAX((size_t)1,overlap/180);
+        size_t colStep=MAX((size_t)1,sampleW/48);
+        for (size_t r=0;r<overlap;r+=rowStep) {
+            const uint8_t *ra=bufA+(ah-overlap+r)*rowBytes;
+            const uint8_t *rb=bufB+r*rowBytes;
+            double meanA=0,meanB=0,meanSqA=0,meanSqB=0,cross=0,rowError=0;size_t n=0;
             for (size_t x=0;x<sampleW;x+=colStep) {
-                double va=ra[x],vb=rb[x]; meanA+=va;meanB+=vb;meanSqA+=va*va;meanSqB+=vb*vb;n++;
+                double va=ra[x],vb=rb[x];meanA+=va;meanB+=vb;meanSqA+=va*va;meanSqB+=vb*vb;cross+=va*vb;
+                rowError+=fabs(va-vb);n++;
             }
-            if (!n) continue;
-            meanA/=n; meanB/=n;
-            double varianceA=meanSqA/n-meanA*meanA, varianceB=meanSqB/n-meanB*meanB;
-            // Flat rows (status/nav bars and blank gutters) are weak evidence: don't let them
-            // dominate overlap selection. If there isn't textured evidence, join without overlap.
-            if (MAX(varianceA,varianceB)<64.0) continue;
-            texturedRows++;
-            for (size_t x=0;x<sampleW;x+=colStep) { error+=(uint64_t)abs((int)ra[x]-(int)rb[x]); samples++; }
+            if (n<8) continue;
+            meanA/=n;meanB/=n;
+            double varA=MAX(0.0,meanSqA/n-meanA*meanA),varB=MAX(0.0,meanSqB/n-meanB*meanB);
+            double texture=MIN(sqrt(varA),sqrt(varB));
+            if (texture<4.0) continue;
+            double covariance=cross/n-meanA*meanB;
+            double corr=covariance/(sqrt(varA*varB)+1e-6);
+            double weight=MIN(1.0,(texture-3.0)/18.0);
+            double rowScore=rowError/n+(1.0-MAX(-1.0,MIN(1.0,corr)))*38.0;
+            error+=rowScore*weight;weightSum+=weight;correlationSum+=corr*weight;texturedRows++;
         }
-        if (texturedRows < 5 || !samples) continue;
-        CGFloat score=(CGFloat)error/(CGFloat)samples;
-        if (score<bestScore) { bestScore=score; best=overlap; }
+        if (texturedRows<24 || weightSum<18.0) continue;
+        CGFloat score=(CGFloat)(error/weightSum),averageCorrelation=(CGFloat)(correlationSum/weightSum);
+        if (score<bestScore) {secondScore=bestScore;second=best;secondCorrelation=bestCorrelation;bestScore=score;best=overlap;bestCorrelation=averageCorrelation;}
+        else if (score<secondScore) {secondScore=score;second=overlap;secondCorrelation=averageCorrelation;}
     }
     CGContextRelease(ca); CGContextRelease(cb); free(bufA); free(bufB);
-    if (!best || bestScore > 34.0) return 0;
-    return (CGFloat)best / (CGFloat)ah;
+    if (!best || bestScore>18.0 || bestCorrelation<0.60) return 0;
+    if (second && labs((long)best-(long)second)>MAX((long)20,(long)(MIN(ah,bh)*0.06)) && secondScore<bestScore*1.08 && secondCorrelation>bestCorrelation-0.08) return 0;
+    return (CGFloat)best/(CGFloat)ah;
 }
 
 - (UIImage *)stitch:(NSArray<UIImage *> *)images {
@@ -339,110 +347,44 @@ static id STPref(NSString *key, id fallback) {
 
 @end
 
-static void STInstallToolbar(UIViewController *controller) {
-    if (!controller.isViewLoaded || !controller.view.window || controller.view.bounds.size.width < 200) return;
-    UIView *root=controller.view;
-    UIView *existing=[root viewWithTag:kSTToolbarTag];
-    if (existing) {
-        CGFloat scale=MAX(1.0,MIN(2.8,[STPref(@"STButtonScale",@1.65) doubleValue]));
-        CGFloat maxWidth=MAX(200.0,MIN(360.0,CGRectGetWidth(root.bounds)-20.0));
-        NSLayoutConstraint *widthConstraint=objc_getAssociatedObject(existing,kSTBarWidthConstraintKey);
-        NSLayoutConstraint *heightConstraint=objc_getAssociatedObject(existing,kSTBarHeightConstraintKey);
-        CGFloat desiredWidth=MIN(maxWidth,280.0*scale),desiredHeight=MIN(84.0,52.0*scale);
-        if (widthConstraint) widthConstraint.constant=desiredWidth;
-        if (heightConstraint) heightConstraint.constant=desiredHeight;
-        [existing.superview layoutIfNeeded];
-        return;
-    }
-    [[STScreenshotToolCoordinator shared] bindHost:controller];
-    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];
-    bar.tag = kSTToolbarTag;
-    bar.layer.zPosition=10000.0;
-    bar.layer.cornerRadius = 22;
-    bar.clipsToBounds = YES;
-    bar.translatesAutoresizingMaskIntoConstraints = NO;
-    UIStackView *stack = [[UIStackView alloc] init];
-    stack.axis = UILayoutConstraintAxisHorizontal;
-    stack.spacing = 8;
-    stack.distribution = UIStackViewDistributionFillEqually;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    NSArray *titles = @[@"长截图", @"拼图"];
-    CGFloat scale=MAX(1.0,MIN(2.8,[STPref(@"STButtonScale",@1.65) doubleValue]));
-    CGFloat maxWidth=MAX(200.0,MIN(360.0,CGRectGetWidth(root.bounds)-20.0));
-    CGFloat barWidth=MIN(maxWidth,280.0*scale),barHeight=MIN(84.0,52.0*scale);
-    for (NSUInteger i = 0; i < titles.count; i++) {
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        [button setTitle:titles[i] forState:UIControlStateNormal];
-        [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
-        button.accessibilityLabel = titles[i];
-        button.accessibilityHint = (i == 0 ? @"直接拼接截图预览中的连续截图并保存到照片" : @"把截图预览中当前截图排成拼图并保存到照片");
-        button.tag = 8000 + i;
-        [button addTarget:[STScreenshotToolCoordinator shared] action:@selector(buttonPressed:) forControlEvents:UIControlEventTouchUpInside];
-        [stack addArrangedSubview:button];
-    }
-    [bar.contentView addSubview:stack];
-    [root addSubview:bar];
-    [root bringSubviewToFront:bar];
-    UILayoutGuide *safe = root.safeAreaLayoutGuide;
-    NSLayoutConstraint *barWidthConstraint=[bar.widthAnchor constraintEqualToConstant:barWidth];
-    NSLayoutConstraint *barHeightConstraint=[bar.heightAnchor constraintEqualToConstant:barHeight];
-    objc_setAssociatedObject(bar,kSTBarWidthConstraintKey,barWidthConstraint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(bar,kSTBarHeightConstraintKey,barHeightConstraint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [NSLayoutConstraint activateConstraints:@[
-        [bar.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-100],
-        barWidthConstraint,
-        barHeightConstraint,
-        [stack.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor constant:6],
-        [stack.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor constant:-6],
-        [stack.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor constant:3],
-        [stack.bottomAnchor constraintEqualToAnchor:bar.contentView.bottomAnchor constant:-3]
-    ]];
-}
-
+%group ScreenshotServiceHooks
 %hook SSSScreenshotsViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     UIViewController *controller=(UIViewController *)self;
-    NSLog(@"[ScreenshotTools] dedicated screenshot controller hook active");
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)controller,STSettingsChanged,CFSTR("com.netskao.screenshottools.settingschanged"),NULL,CFNotificationSuspensionBehaviorCoalesce);
-    STInstallToolbar(controller);
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    UIViewController *controller=(UIViewController *)self;
-    STInstallToolbar(controller);
-    UIView *bar=[controller.view viewWithTag:kSTToolbarTag];
-    if (bar) [controller.view bringSubviewToFront:bar];
+    [[STScreenshotToolCoordinator shared] bindHost:controller];
+    NSLog(@"[ScreenshotTools] screenshot-service editor appeared count=%lu",(unsigned long)[((SSSScreenshotsViewController *)self).visibleScreenshots count]);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),CFSTR("com.netskao.screenshottools.overlay.show"),NULL,NULL,YES);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,STServiceActionNotification,CFSTR("com.netskao.screenshottools.action.stitch"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,STServiceActionNotification,CFSTR("com.netskao.screenshottools.action.collage"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
 }
 - (void)viewWillDisappear:(BOOL)animated {
-    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)self,CFSTR("com.netskao.screenshottools.settingschanged"),NULL);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),CFSTR("com.netskao.screenshottools.overlay.hide"),NULL,NULL,YES);
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,CFSTR("com.netskao.screenshottools.action.stitch"),NULL);
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,CFSTR("com.netskao.screenshottools.action.collage"),NULL);
     %orig;
 }
+%end
 %end
 
-%hook UIViewController
-- (void)viewDidAppear:(BOOL)animated {
+%group SpringBoardHooks
+%hook SpringBoard
+- (void)applicationDidFinishLaunching:(id)application {
     %orig;
-    UIViewController *controller=(UIViewController *)self;
-    if (STIsScreenshotEditor(controller)) {
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)controller,STSettingsChanged,CFSTR("com.netskao.screenshottools.settingschanged"),NULL,CFNotificationSuspensionBehaviorCoalesce);
-        STInstallToolbar(controller);
-    }
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    UIViewController *controller=(UIViewController *)self;
-    if (STIsScreenshotEditor(controller)) {
-        STInstallToolbar(controller);
-        UIView *bar=[controller.view viewWithTag:kSTToolbarTag];
-        if (bar) [controller.view bringSubviewToFront:bar];
-    }
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    UIViewController *controller=(UIViewController *)self;
-    if (STIsScreenshotEditor(controller)) CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)controller,CFSTR("com.netskao.screenshottools.settingschanged"),NULL);
-    %orig;
+    STInstallSpringBoardOverlayObservers();
+    NSLog(@"[ScreenshotTools] SpringBoard overlay hook active");
 }
 %end
+%end
+
+%ctor {
+    @autoreleasepool {
+        NSString *process=NSProcessInfo.processInfo.processName;
+        if ([process isEqualToString:@"SpringBoard"]) {
+            %init(SpringBoardHooks);
+        } else if ([process isEqualToString:@"ScreenshotServicesService"]) {
+            %init(ScreenshotServiceHooks);
+        }
+        NSLog(@"[ScreenshotTools] loaded in %@",process);
+    }
+}

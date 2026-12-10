@@ -4,12 +4,9 @@
 <dict>
   <key>Filter</key>
   <dict>
-    <key>Executables</key>
-    <array>
-      <string>ScreenshotServicesService</string>
-    </array>
     <key>Bundles</key>
     <array>
+      <string>com.apple.springboard</string>
       <string>com.apple.ScreenshotServicesService</string>
     </array>
   </dict>
