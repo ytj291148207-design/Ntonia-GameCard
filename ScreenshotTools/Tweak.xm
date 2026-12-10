@@ -99,7 +99,7 @@ static id STPref(NSString *key, id fallback) {
 - (void)buttonPressed:(UIButton *)sender {
     UIViewController *host=self.host;
     if (!STIsScreenshotEditor(host)) return;
-    id editor=host;
+    SSSScreenshotsViewController *editor=(SSSScreenshotsViewController *)host;
     NSArray<SSSScreenshot *> *queue=editor.visibleScreenshots;
     NSUInteger limit=MAX(2,MIN(10,[STPref(@"STMaxScreenshots",@10) unsignedIntegerValue]));
     if (queue.count>limit) queue=[queue subarrayWithRange:NSMakeRange(queue.count-limit,limit)];
