@@ -65,6 +65,7 @@ jobs:
           assert 'com.apple.springboard' in f.get('Bundles',[]),f
           assert 'com.apple.ScreenshotServicesService' in f.get('Bundles',[]),f
           PY
+          strings /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib | grep -F 'SpringBoard overlay hook active'
           test -f /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
           test -f /tmp/verify-roothide/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
           lipo /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e
