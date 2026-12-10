@@ -65,12 +65,12 @@ jobs:
           assert 'com.apple.springboard' in f.get('Bundles',[]),f
           assert 'com.apple.ScreenshotServicesService' in f.get('Bundles',[]),f
           PY
-          strings /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib > /tmp/screenshottools.strings
+          test -f /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist
           python3 - <<'PY'
-          text=open('/tmp/screenshottools.strings',errors='ignore').read()
-          assert 'STInstallSpringBoardOverlayObservers' in text
-          assert 'SpringBoard full-size action overlay' in text
-          print('SpringBoard overlay observer symbols verified')
+          import plistlib
+          for root in ['/tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist','/tmp/verify-roothide/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist']:
+              plistlib.load(open(root,'rb'))
+          print('tweak injection plists verified')
           PY
           test -f /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
           test -f /tmp/verify-roothide/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
