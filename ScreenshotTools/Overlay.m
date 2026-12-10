@@ -45,7 +45,6 @@ static CGFloat STOverlayScale(void) {
     self.actionStack.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:self.actionStack];
     NSArray *titles=@[@"长截图",@"拼图"];
-    NSArray *notes=@[kSTStitch,kSTCollage];
     for (NSUInteger i=0;i<2;i++) {
         UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
         button.tag=8000+i;
