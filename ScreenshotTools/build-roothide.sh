@@ -17,7 +17,8 @@ cp -a "$WORK/payload/var/jb/." "$WORK/payload/"
 rm -rf "$WORK/payload/var"
 
 chmod 0755 "$WORK/payload/DEBIAN"
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version: (.*)$/Version: $1+roothide/m; s/^Depends:.*$/Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 17.4)/m' "$WORK/payload/DEBIAN/control"
+# RootHide layout and package architecture are prepared below. SpringBoard filter loading has not been device-validated.
+perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version: (.*)$/Version: $1+roothide/m; s/^Description: (.*)$/Description: $1 (SpringBoard overlay filter unverified)/m; s/^Depends:.*$/Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 17.4)/m' "$WORK/payload/DEBIAN/control"
 DYLIB="$WORK/payload/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
 PREFS="$WORK/payload/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings"
 LDID="${THEOS:-$HOME/theos}/bin/ldid"
