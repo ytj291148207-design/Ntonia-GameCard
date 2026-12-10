@@ -8,6 +8,10 @@
     <array>
       <string>ScreenshotServicesService</string>
     </array>
+    <key>Bundles</key>
+    <array>
+      <string>com.apple.ScreenshotServicesService</string>
+    </array>
   </dict>
 </dict>
 </plist>

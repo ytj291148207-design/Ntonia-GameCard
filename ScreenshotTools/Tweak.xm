@@ -341,8 +341,7 @@ static id STPref(NSString *key, id fallback) {
 
 static void STInstallToolbar(UIViewController *controller) {
     if (!controller.isViewLoaded || !controller.view.window || controller.view.bounds.size.width < 200) return;
-    UIWindow *window=controller.view.window;
-    UIView *root=window ?: controller.view;
+    UIView *root=controller.view;
     UIView *existing=[root viewWithTag:kSTToolbarTag];
     if (existing) {
         CGFloat scale=MAX(1.0,MIN(2.8,[STPref(@"STButtonScale",@1.65) doubleValue]));
@@ -384,6 +383,7 @@ static void STInstallToolbar(UIViewController *controller) {
     }
     [bar.contentView addSubview:stack];
     [root addSubview:bar];
+    [root bringSubviewToFront:bar];
     UILayoutGuide *safe = root.safeAreaLayoutGuide;
     NSLayoutConstraint *barWidthConstraint=[bar.widthAnchor constraintEqualToConstant:barWidth];
     NSLayoutConstraint *barHeightConstraint=[bar.heightAnchor constraintEqualToConstant:barHeight];
@@ -401,6 +401,27 @@ static void STInstallToolbar(UIViewController *controller) {
     ]];
 }
 
+%hook SSSScreenshotsViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    UIViewController *controller=(UIViewController *)self;
+    NSLog(@"[ScreenshotTools] dedicated screenshot controller hook active");
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)controller,STSettingsChanged,CFSTR("com.netskao.screenshottools.settingschanged"),NULL,CFNotificationSuspensionBehaviorCoalesce);
+    STInstallToolbar(controller);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIViewController *controller=(UIViewController *)self;
+    STInstallToolbar(controller);
+    UIView *bar=[controller.view viewWithTag:kSTToolbarTag];
+    if (bar) [controller.view bringSubviewToFront:bar];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)self,CFSTR("com.netskao.screenshottools.settingschanged"),NULL);
+    %orig;
+}
+%end
+
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
@@ -408,13 +429,16 @@ static void STInstallToolbar(UIViewController *controller) {
     if (STIsScreenshotEditor(controller)) {
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),(__bridge const void *)controller,STSettingsChanged,CFSTR("com.netskao.screenshottools.settingschanged"),NULL,CFNotificationSuspensionBehaviorCoalesce);
         STInstallToolbar(controller);
-        NSLog(@"[ScreenshotTools] screenshot editor %@ count=%lu",NSStringFromClass(controller.class),(unsigned long)[((SSSScreenshotsViewController *)controller).visibleScreenshots count]);
     }
 }
 - (void)viewDidLayoutSubviews {
     %orig;
     UIViewController *controller=(UIViewController *)self;
-    if (STIsScreenshotEditor(controller)) STInstallToolbar(controller);
+    if (STIsScreenshotEditor(controller)) {
+        STInstallToolbar(controller);
+        UIView *bar=[controller.view viewWithTag:kSTToolbarTag];
+        if (bar) [controller.view bringSubviewToFront:bar];
+    }
 }
 - (void)viewWillDisappear:(BOOL)animated {
     UIViewController *controller=(UIViewController *)self;
