@@ -4,17 +4,14 @@
 @interface ScreenshotToolsSettingsController : PSListController
 @end
 
-@implementation ScreenshotToolsSettingsController
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    NSArray *loaded=[super specifiers];
-    if (loaded.count==0) {
-        NSMutableArray *fromPlist=[self loadSpecifiersFromPlistName:@"Root" target:self];
-        if (fromPlist.count) {
-            [self setSpecifiers:fromPlist];
-            [self reloadSpecifiers];
-        }
-    }
+@implementation ScreenshotToolsSettingsController {
+    NSArray *_screenshotToolSpecifiers;
+}
+- (NSArray *)specifiers {
+    if (_screenshotToolSpecifiers) return _screenshotToolSpecifiers;
+    NSMutableArray *loaded=[self loadSpecifiersFromPlistName:@"Root" target:self];
+    _screenshotToolSpecifiers=[loaded copy];
+    return _screenshotToolSpecifiers ?: @[];
 }
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     CFPropertyListRef v=CFPreferencesCopyAppValue((__bridge CFStringRef)[specifier propertyForKey:@"key"], CFSTR("com.netskao.screenshottools"));
