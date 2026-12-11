@@ -34,6 +34,7 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
     NSString *_lastUsedServiceID;
     NSUInteger _lastUsedGrade;
     NSString *_lastAppServiceID;
+    NSUInteger _activationToken;
     NSUserDefaults *_defaults;
 }
 
@@ -414,11 +415,17 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
             NSLog(@"[VPN切换] 选择 VPN 失败: %@", exception);
         }
     }
-    // changeActiveVPN: 负责把这一条写成系统当前配置；但它可能重建 specifier 列表，
-    // 旧的 entry.specifier 随之失效。重新加载后按 serviceID + grade 取新对象再拨号，
-    // 否则会出现「配置切过去了、但一直连不上」。
-    BCVVPNEntry *fresh = [self bcv_reloadedEntryForEntry:entry];
-    if ([self bcv_setEntry:fresh connected:YES]) sent = YES;
+    // 系统把新配置写成 current 需要一点时间，且 changeActiveVPN: 会重建 specifier。
+    // 立刻用旧/新 specifier 拨号都可能打到上一条配置上，表现为「切过去了但连不上」。
+    // 延迟 0.35s 后重新加载列表，取到当前 specifier 再拨号。
+    NSUInteger token = ++_activationToken;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BCVVPNStore *store = weakSelf;
+        if (!store || store->_activationToken != token) return;   // 期间又切了/断开了，作废
+        BCVVPNEntry *fresh = [store bcv_reloadedEntryForEntry:entry];
+        if (fresh) [store bcv_setEntry:fresh connected:YES];
+    });
 
     // 切到系统 VPN 时，把模块上次启动的 App 隧道收起来，避免两个隧道同时在线。
     if (_lastAppServiceID.length) {
@@ -433,6 +440,7 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
 }
 
 - (BOOL)disconnectAll {
+    _activationToken++;   // 取消尚未执行的延迟拨号
     BOOL sent = NO;
     BOOL hadConnected = NO;
     for (BCVVPNEntry *entry in _mutableEntries) {
@@ -445,6 +453,7 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
 
 - (BOOL)disconnectEntry:(BCVVPNEntry *)entry {
     if (!entry) return NO;
+    _activationToken++;
     return [self bcv_setEntry:entry connected:NO];
 }
 
