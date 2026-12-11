@@ -3,8 +3,12 @@
 @class PSSpecifier;
 
 typedef NS_ENUM(NSUInteger, BCVVPNGrade) {
-    BCVVPNGradeEnterprise = 0,
-    BCVVPNGradePersonal   = 1,
+    // iOS 的 service-grade：0 = 个人 VPN（第三方 App 装的配置都在这里），
+    // 1 = 企业 VPN（MDM/描述文件），2 = App VPN。
+    // 3.6 及以前把 0/1 写反了，导致所有 App VPN 被当成企业 VPN：
+    // 调错 setEnterpriseVPNActive: → 能切换配置但不拨号；状态也按错 grade 查。
+    BCVVPNGradePersonal   = 0,
+    BCVVPNGradeEnterprise = 1,
     BCVVPNGradeApp        = 2,
 };
 

@@ -1,4 +1,15 @@
-# VPN切换 · 控制中心模块 3.6
+# VPN切换 · 控制中心模块 3.7
+
+## 3.7：修复长按切换不连接、设置页状态不一致
+
+入口仍为 **设置 → 控制中心 → VPN切换**。
+
+- 根因：iOS 的 `service-grade` 里 **0 是个人 VPN、1 是企业 VPN**，源码把两者写反了。第三方 App 的配置全是 0，被当成企业 VPN，于是调 `setEnterpriseVPNActive:`——只切换当前配置，不拨号；状态也按错误 grade 查询，模块与设置页对不上。
+- 修复：交换 `BCVVPNGradePersonal` / `BCVVPNGradeEnterprise` 的枚举值；切换后重新加载 specifier 再拨号，避免 `changeActiveVPN:` 重建列表导致旧 specifier 失效。
+- 3.6 的分屏 Filza、VPN 文案、3.5 的彗星发光、3.4 的布局改动全部保留。
+- Rootless / RootHide 均为 **3.7，build 38**。完整说明见 [RELEASE-3.7.md](RELEASE-3.7.md)。
+
+## 以下为 3.6 发布历史
 
 ## 3.6：分屏 Filza 误报修复、VPN 文案纠正、移除无用素材
 

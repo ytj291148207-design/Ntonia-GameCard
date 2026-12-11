@@ -368,6 +368,18 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
     return NO;
 }
 
+- (BCVVPNEntry *)bcv_reloadedEntryForEntry:(BCVVPNEntry *)entry {
+    if (!entry) return nil;
+    [self reloadEntries];
+    for (BCVVPNEntry *candidate in _mutableEntries) {
+        if (candidate.grade == entry.grade &&
+            [[candidate.serviceID description] isEqual:[entry.serviceID description]]) {
+            return candidate;
+        }
+    }
+    return entry;
+}
+
 - (BOOL)activateEntry:(BCVVPNEntry *)entry {
     if (!entry) return NO;
     [self rememberEntry:entry];
@@ -402,8 +414,11 @@ static NSString *const kBCVLastAppServiceIDKey = @"lastAppServiceID";
             NSLog(@"[VPN切换] 选择 VPN 失败: %@", exception);
         }
     }
-    // changeActiveVPN: 负责把这一条写成系统当前配置；随后的开关负责真正拨号。
-    if ([self bcv_setEntry:entry connected:YES]) sent = YES;
+    // changeActiveVPN: 负责把这一条写成系统当前配置；但它可能重建 specifier 列表，
+    // 旧的 entry.specifier 随之失效。重新加载后按 serviceID + grade 取新对象再拨号，
+    // 否则会出现「配置切过去了、但一直连不上」。
+    BCVVPNEntry *fresh = [self bcv_reloadedEntryForEntry:entry];
+    if ([self bcv_setEntry:fresh connected:YES]) sent = YES;
 
     // 切到系统 VPN 时，把模块上次启动的 App 隧道收起来，避免两个隧道同时在线。
     if (_lastAppServiceID.length) {
