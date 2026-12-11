@@ -74,6 +74,14 @@ jobs:
           PY
           test -f /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
           test -f /tmp/verify-roothide/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
+          python3 - <<'PY'
+          import plistlib
+          roots=['/tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist','/tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist']
+          for root in roots:
+              d=plistlib.load(open(root,'rb'))
+              assert len(d.get('PreferenceSpecifiers',[])) >= 6, (root,d.keys())
+          print('Settings Root PreferenceSpecifiers validated')
+          PY
           lipo /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e
           lipo /tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings -verify_arch arm64 arm64e
           lipo /tmp/verify-roothide/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>title</key><string>截图工具</string>
-  <key>items</key><array>
+  <key>PreferenceSpecifiers</key><array>
     <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>界面尺寸验证版：长截图和拼图按钮暂不可用</string><key>footerText</key><string>此试验包只验证 SpringBoard 全屏浮层的显示大小和位置。按钮暂不可点，长截图、拼图、自动保存功能暂未接入。请先确认按钮是否出现在截图预览缩略图外。</string></dict>
     <dict><key>cell</key><string>PSSliderCell</string><key>label</key><string>顶部裁切</string><key>key</key><string>STTopCropPercent</string><key>defaults</key><string>com.netskao.screenshottools</string><key>default</key><real>5.0</real><key>min</key><real>0</real><key>max</key><real>12</real><key>isContinuous</key><true/><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>PostNotification</key><string>com.netskao.screenshottools.settingschanged</string></dict>
     <dict><key>cell</key><string>PSSliderCell</string><key>label</key><string>预览按钮大小</string><key>key</key><string>STButtonScale</string><key>defaults</key><string>com.netskao.screenshottools</string><key>default</key><real>1.65</real><key>min</key><real>1.0</real><key>max</key><real>2.8</real><key>isContinuous</key><true/><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>PostNotification</key><string>com.netskao.screenshottools.settingschanged</string></dict>
