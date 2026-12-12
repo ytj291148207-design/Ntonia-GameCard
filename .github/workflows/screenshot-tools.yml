@@ -1,16 +1,13 @@
-name: ScreenshotTools experimental DEBs
+name: ScreenshotTools side-by-side test DEBs
 on:
   push:
-    branches: [screenshot-tools-prototype]
+    branches: [screenshot-sidebyside-test]
     paths:
       - 'ScreenshotTools/**'
-      - 'publish_screenshot_branch.py'
       - '.github/workflows/screenshot-tools.yml'
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: macos-15
@@ -31,14 +28,10 @@ jobs:
           chmod +x "$HOME/theos/bin/ldid"
       - name: Fetch iOS 16.5 SDK
         run: |
-          mkdir -p "$HOME/theos/sdks"
-          cd "$HOME/theos/sdks"
-          URL="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
-          curl -fsSL --retry 3 --retry-delay 5 -o sdk.tar.xz "$URL"
-          tar -xf sdk.tar.xz
-          rm sdk.tar.xz
-          ls -d iPhoneOS16.5.sdk
-      - name: Install packaging tools
+          mkdir -p "$HOME/theos/sdks"; cd "$HOME/theos/sdks"
+          curl -fsSL --retry 3 --retry-delay 5 -o sdk.tar.xz "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
+          tar -xf sdk.tar.xz; rm sdk.tar.xz; ls -d iPhoneOS16.5.sdk
+      - name: Install package tools
         run: brew install dpkg xz
       - name: Build Rootless and RootHide packages
         run: |
@@ -47,48 +40,36 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 DEBUG=0
           mkdir -p dist
-          cp packages/*.deb dist/ScreenshotTools_0.2.1-test1_Rootless.deb
+          PACKAGE="$(find packages -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          test -n "$PACKAGE"
+          cp "$PACKAGE" dist/ScreenshotTools_0.3.0-sbs-test1_Rootless.deb
+          chmod +x build-roothide.sh
           ./build-roothide.sh
-          dpkg-deb -f dist/ScreenshotTools_0.2.1-test1_Rootless.deb Package Version Architecture Depends
-          dpkg-deb -f dist/ScreenshotTools_RootHide.deb Package Version Architecture Depends
-          rm -rf /tmp/verify-rootless /tmp/verify-roothide
-          mkdir -p /tmp/verify-rootless /tmp/verify-roothide
-          dpkg-deb -x dist/ScreenshotTools_0.2.1-test1_Rootless.deb /tmp/verify-rootless
-          dpkg-deb -x dist/ScreenshotTools_RootHide.deb /tmp/verify-roothide
-          test -f /tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
-          test -f /tmp/verify-rootless/var/jb/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
-          test -f /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib
+          for pkg in dist/ScreenshotTools_0.3.0-sbs-test1_Rootless.deb dist/ScreenshotTools_0.3.0-sbs-test1_RootHide.deb; do
+            dpkg-deb -f "$pkg" Package Version Architecture Depends
+            mkdir -p "/tmp/verify-$(basename "$pkg")"; dpkg-deb -x "$pkg" "/tmp/verify-$(basename "$pkg")"
+          done
+          R="/tmp/verify-ScreenshotTools_0.3.0-sbs-test1_Rootless.deb/var/jb"
+          H="/tmp/verify-ScreenshotTools_0.3.0-sbs-test1_RootHide.deb"
+          test -f "$R/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
+          test -f "$R/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist"
+          test -f "$H/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
+          test -f "$H/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist"
           python3 - <<'PY'
           import plistlib
-          root='/tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist'
-          f=plistlib.load(open(root,'rb'))['Filter']
-          assert 'com.apple.springboard' in f.get('Bundles',[]),f
-          assert 'com.apple.ScreenshotServicesService' in f.get('Bundles',[]),f
+          for p in ['/tmp/verify-ScreenshotTools_0.3.0-sbs-test1_Rootless.deb/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist','/tmp/verify-ScreenshotTools_0.3.0-sbs-test1_RootHide.deb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist']:
+              d=plistlib.load(open(p,'rb')); b=d['Filter']['Bundles']; assert set(b) == {'com.apple.springboard','com.apple.ScreenshotServicesService'},(p,b)
+          for p in ['/tmp/verify-ScreenshotTools_0.3.0-sbs-test1_Rootless.deb/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist','/tmp/verify-ScreenshotTools_0.3.0-sbs-test1_RootHide.deb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist']:
+              d=plistlib.load(open(p,'rb')); assert len(d.get('PreferenceSpecifiers',[])) >= 1
+          print('Rootless/RootHide payloads, screenshot-only filters and settings verified')
           PY
-          test -f /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist
-          python3 - <<'PY'
-          import plistlib
-          for root in ['/tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist','/tmp/verify-roothide/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist']:
-              plistlib.load(open(root,'rb'))
-          print('tweak injection plists verified')
-          PY
-          test -f /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist
-          test -f /tmp/verify-roothide/Library/PreferenceLoader/Preferences/ScreenshotTools.plist
-          python3 - <<'PY'
-          import plistlib
-          roots=['/tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist','/tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist']
-          for root in roots:
-              d=plistlib.load(open(root,'rb'))
-              assert len(d.get('PreferenceSpecifiers',[])) >= 6, (root,d.keys())
-          print('Settings Root PreferenceSpecifiers validated')
-          PY
-          lipo /tmp/verify-rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e
-          lipo /tmp/verify-rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings -verify_arch arm64 arm64e
-          lipo /tmp/verify-roothide/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib -verify_arch arm64 arm64e
-          lipo /tmp/verify-roothide/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings -verify_arch arm64 arm64e
+          lipo "$R/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib" -verify_arch arm64 arm64e
+          lipo "$R/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings" -verify_arch arm64 arm64e
+          lipo "$H/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib" -verify_arch arm64 arm64e
+          lipo "$H/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings" -verify_arch arm64 arm64e
           shasum -a 256 dist/*.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: ScreenshotTools-0.2.1-test1-${{ github.run_number }}
+          name: ScreenshotTools-0.3.0-sbs-test1-${{ github.run_number }}
           path: ScreenshotTools/dist/*.deb
           if-no-files-found: error

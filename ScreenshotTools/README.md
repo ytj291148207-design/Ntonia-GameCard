@@ -1,20 +1,26 @@
-# ScreenshotTools 0.2.0（实验版）
+# 截图工具 0.3.0-sbs-test1（左右拼图实验版）
 
-独立越狱插件，目标 iOS 15.0–17.3.1；仓库 `ytj291148207-design/Ntonia-GameCard` 的 `screenshot-tools-prototype` 分支，未改 main。
+当前目标：iOS 15.0–17.3.1。开发分支 `screenshot-sidebyside-test`，仓库 `ytj291148207-design/Ntonia-GameCard`，不改 `main`。
 
-## 当前流程
-- 在系统截图编辑预览页增加较大的「长截图」「拼图」按钮。
-- 点击后直接读取 `SSSScreenshotsViewController.visibleScreenshots` 当前预览持有的截图，不再打开相册挑图。
-- 最多处理设置页指定的 2–10 张；长图会尝试自动匹配相邻截图重叠，拼图生成双列版面。
-- 默认调用 ScreenshotServices 的照片资产管理器保存结果到照片；关闭「处理后自动保存」则打开分享面板。
-- 设置页提供顶部裁切、底部裁切、按钮大小、参与张数、自动保存开关。
+## 使用流程
+1. 从 GitHub Actions 下载与你越狱类型匹配的 Rootless 或 RootHide DEB；两种包不要同时安装。
+2. 安装后重新启动 SpringBoard 与 ScreenshotServicesService（安装器可处理；否则手动 respring/restart）。
+3. 在同一批截图编辑预览中，确保有两张截图。点左下角缩略图旁的「左右拼图」。
+4. 插件读取当前预览的最后两张截图原图，左右并排（等比例完整显示、垂直居中、白色补边），调用系统 ScreenshotServices 照片资产管理器写入照片图库。
 
-## 限制与测试边界
-- 输入严格限于**当前截图编辑器队列**，不扫描相册历史照片。若当前预览只有一张，插件会提示队列不足两张；用户需在系统允许的截图流程中先连续截取多张并进入这些截图所在的预览。
-- 不是自动滚动截屏。顶部裁切是百分比启发式（默认 7.5%），不同设备状态栏/方向可能仍需调节；不要把裁切调太大以免吃正文。
-- 自动重叠是灰度纹理抽样算法，复杂背景、滚动位置差异、动画、上下固定栏和方向变化仍可能造成接缝错位。
-- 写入照片库使用 Apple 私有 ScreenshotServices API。虽然接口按公开 runtime/source 头核对，**截图队列是否包含全部连续截图、图库权限及最终保存行为均未真机验证**。
-- 不改动原始截图。装包前确认 Rootless/RootHide 类型，只安装匹配的一份；如 ScreenshotServices 崩溃，卸载插件后重启设备。
+## 实现路径
+- ScreenshotServicesService 内读取 `SSSScreenshotsViewController.visibleScreenshots/currentScreenshot`，用 `SSSScreenshot.requestImageInTransition:withBlock:` 读取预览持有的当前截图原始图片。
+- 独立 SpringBoard 透明 UIWindow 提供可点击按钮，避免按钮随 screenshot remote editor 的预览画面一起缩放；只拦截按钮区域触摸，其他区域透传。
+- 跨进程 Darwin notification 传递“显示/隐藏/执行左右拼图”动作。
+- 保存通过系统 `SSScreenshotAssetManager.registerImageForPersistable:options:withRegistrationBlock:`；回调按 `(BOOL success, NSString *identifier)` 处理。
 
-## 构建
-GitHub Actions `.github/workflows/screenshot-tools.yml` 在独立分支生成 Rootless 与 RootHide DEB，并验证两个切片和 Settings bundle。源码改动已推送后等待 CI 产物；本地 Theos Linux clang 无法启动。
+## 测试边界与已知风险
+- 这是一次最小功能验证，不含自动滚动截图、长图、设置项等。
+- iOS 公共 runtime headers 确认 iOS 15、16、17 均有截图窗口 root controller、`SSSScreenshotsViewController.visibleScreenshots/currentScreenshot`，iOS15 `SSSScreenshot` 有 `requestImageInTransition:withBlock:`，iOS14/17 资产管理器注册 API 有同名接口。私有接口会随 iOS 改变；当前尚无真机验证。
+- 预览队列是否跨连续截图保留两张、按钮相对于缩略图的位置是否适合全部机型、相册回调及照片写入必须设备确认。RootHide 多进程注入也须 RootHide/ElleKit 环境设备验证。
+- 若当前预览只含一张或系统队列未保留两张，按钮执行后会提示，不应宣称已拼接。保存失败检查 Photos 权限/系统兼容性。
+- 输出限制为 48 MP、单边 16000px，超限时明确失败避免 SpringBoard 内存暴涨。用户原截图不修改。
+- 出现 ScreenshotServices 崩溃或系统异常时，卸载插件并重启设备。
+
+## 构建与验证
+`.github/workflows/screenshot-tools.yml` 在 GitHub macOS runner 从 Theos 编译 arm64/arm64e，产生 Rootless 与 RootHide DEB，并校验 payload、filter plist、Settings bundle 和二进制切片。RootHide 重打包使用 `.jbroot` 依赖改写。构建/静态验证不等价于设备已测试；包下载在本次 Actions 的 artifacts。

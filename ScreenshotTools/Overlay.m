@@ -1,139 +1,106 @@
 #import <UIKit/UIKit.h>
 
-static UIWindow *gSTWindow;
-static const NSInteger kSTOverlayTag=0x53544F56;
-static NSString *const kSTShow= @"com.netskao.screenshottools.overlay.show";
-static NSString *const kSTHide= @"com.netskao.screenshottools.overlay.hide";
-static NSString *const kSTSettings= @"com.netskao.screenshottools.settingschanged";
-static NSString *const kSTStitch= @"com.netskao.screenshottools.action.stitch";
-static NSString *const kSTCollage= @"com.netskao.screenshottools.action.collage";
-
-static CGFloat STOverlayScale(void) {
-    CFPropertyListRef value=CFPreferencesCopyAppValue(CFSTR("STButtonScale"),CFSTR("com.netskao.screenshottools"));
-    id obj=CFBridgingRelease(value);
-    CGFloat scale=obj?[obj doubleValue]:1.8;
-    return MAX(1.5,MIN(2.8,scale));
-}
-
-@interface STOverlayPassthroughWindow : UIWindow
+@class STScreenshotOverlayWindow;
+static STScreenshotOverlayWindow *gSTWindow;
+@interface STScreenshotOverlayWindow : UIWindow
+@property (nonatomic, weak) UIButton *actionButton;
 @end
-@implementation STOverlayPassthroughWindow
+@implementation STScreenshotOverlayWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit=[super hitTest:point withEvent:event];
-    if (!hit || hit==self.rootViewController.view) return nil;
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (!hit || !self.actionButton || ![hit isDescendantOfView:self.actionButton]) return nil;
     return hit;
 }
 @end
 
-@interface STOverlayController : UIViewController
-@property(nonatomic,strong) UIStackView *actionStack;
-@property(nonatomic,strong) NSLayoutConstraint *widthConstraint;
-@property(nonatomic,strong) NSLayoutConstraint *heightConstraint;
-- (void)applySettings;
+@interface STScreenshotOverlayController : UIViewController
+@property (nonatomic, strong) UIButton *actionButton;
 @end
-
-@implementation STOverlayController
+@implementation STScreenshotOverlayController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=UIColor.clearColor;
-    self.view.userInteractionEnabled=YES;
-    self.actionStack=[[UIStackView alloc] init];
-    self.actionStack.tag=kSTOverlayTag;
-    self.actionStack.axis=UILayoutConstraintAxisVertical;
-    self.actionStack.spacing=10;
-    self.actionStack.distribution=UIStackViewDistributionFillEqually;
-    self.actionStack.translatesAutoresizingMaskIntoConstraints=NO;
-    [self.view addSubview:self.actionStack];
-    NSArray *titles=@[@"长截图",@"拼图"];
-    for (NSUInteger i=0;i<2;i++) {
-        UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
-        button.tag=8000+i;
-        button.backgroundColor=[UIColor colorWithWhite:1 alpha:0.98];
-        button.layer.cornerRadius=31;
-        button.layer.shadowColor=UIColor.blackColor.CGColor;
-        button.layer.shadowOpacity=0.2;
-        button.layer.shadowRadius=8;
-        button.layer.shadowOffset=CGSizeMake(0,3);
-        button.accessibilityLabel=titles[i];
-        [button setTitle:titles[i] forState:UIControlStateNormal];
-        [button setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
-        button.accessibilityHint=@"当前仅用于显示尺寸测试，尚未接入拼接动作。";
-        button.userInteractionEnabled=NO;
-        [self.actionStack addArrangedSubview:button];
-    }
-    UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
-    self.widthConstraint=[self.actionStack.widthAnchor constraintEqualToConstant:240];
-    self.heightConstraint=[self.actionStack.heightAnchor constraintEqualToConstant:138];
-    [NSLayoutConstraint activateConstraints:@[
-        self.widthConstraint,self.heightConstraint,
-        [self.actionStack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
-        [self.actionStack.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-105]
-    ]];
-    [self applySettings];
+    self.view.backgroundColor = UIColor.clearColor;
+    self.view.userInteractionEnabled = YES;
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.actionButton = button;
+    button.accessibilityIdentifier = @"com.netskao.screenshottools.sidebyside";
+    button.accessibilityLabel = @"左右拼图并保存到照片";
+    button.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    [button setTitle:@"左右拼图" forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.98];
+    button.layer.cornerRadius = 24;
+    button.layer.borderWidth = 0.5;
+    button.layer.borderColor = [UIColor colorWithWhite:0.15 alpha:0.25].CGColor;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.24;
+    button.layer.shadowRadius = 8;
+    button.layer.shadowOffset = CGSizeMake(0, 3);
+    [button addTarget:self action:@selector(pressed) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:button];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    [self applySettings];
+    CGFloat width = CGRectGetWidth(self.view.bounds), height = CGRectGetHeight(self.view.bounds);
+    CGFloat safeBottom = self.view.safeAreaInsets.bottom;
+    CGFloat x = MIN(152, width - 174);
+    CGFloat y = height - safeBottom - 174;
+    self.actionButton.frame = CGRectMake(MAX(132, x), MAX(80, y), 164, 48);
 }
-- (void)applySettings {
-    CGFloat scale=STOverlayScale();
-    CGFloat screenWidth=CGRectGetWidth(self.view.bounds);
-    CGFloat width=MIN(300.0,MAX(185.0,screenWidth-154.0));
-    CGFloat height=MIN(82.0,54.0*scale);
-    self.widthConstraint.constant=width;
-    self.heightConstraint.constant=2.0*height+10.0;
-    for (UIView *view in self.actionStack.arrangedSubviews) {
-        if (![view isKindOfClass:UIButton.class]) continue;
-        UIButton *button=(UIButton *)view;
-        button.layer.cornerRadius=height/2.0;
-        button.titleLabel.font=[UIFont systemFontOfSize:MIN(31.0,22.0*scale) weight:UIFontWeightBold];
-    }
-    [self.view layoutIfNeeded];
+- (void)pressed {
+    self.actionButton.enabled = NO;
+    [self.actionButton setTitle:@"拼接中…" forState:UIControlStateNormal];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.netskao.screenshottools.action.sidebyside"), NULL, NULL, YES);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.actionButton.enabled = YES;
+        [self.actionButton setTitle:@"左右拼图" forState:UIControlStateNormal];
+    });
 }
 @end
 
 static void STHideOverlay(void) {
-    dispatch_async(dispatch_get_main_queue(),^{
-        gSTWindow.hidden=YES;
-        gSTWindow.rootViewController=nil;
-        gSTWindow=nil;
-        NSLog(@"[ScreenshotTools] SpringBoard overlay hidden");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gSTWindow.hidden = YES;
+        gSTWindow.rootViewController = nil;
+        gSTWindow = nil;
+        NSLog(@"[ScreenshotTools] screenshot preview overlay hidden");
     });
 }
 
 static void STShowOverlay(void) {
-    dispatch_async(dispatch_get_main_queue(),^{
+    dispatch_async(dispatch_get_main_queue(), ^{
         if (!gSTWindow) {
-            UIWindowScene *scene=nil;
+            UIWindowScene *scene = nil;
             for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes) {
-                if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState==UISceneActivationStateForegroundActive) {
-                    scene=(UIWindowScene *)candidate;break;
+                if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive) {
+                    scene = (UIWindowScene *)candidate; break;
                 }
             }
-            if (scene) gSTWindow=[[STOverlayPassthroughWindow alloc] initWithWindowScene:scene];
-            else gSTWindow=[[STOverlayPassthroughWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-            gSTWindow.frame=UIScreen.mainScreen.bounds;
-            gSTWindow.backgroundColor=UIColor.clearColor;
-            gSTWindow.opaque=NO;
-            gSTWindow.windowLevel=UIWindowLevelStatusBar+1.0;
-            gSTWindow.rootViewController=[STOverlayController new];
+            if (scene) gSTWindow = [[STScreenshotOverlayWindow alloc] initWithWindowScene:scene];
+            else gSTWindow = [[STScreenshotOverlayWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+            gSTWindow.frame = UIScreen.mainScreen.bounds;
+            gSTWindow.backgroundColor = UIColor.clearColor;
+            gSTWindow.opaque = NO;
+            gSTWindow.windowLevel = UIWindowLevelStatusBar + 1.0;
+            STScreenshotOverlayController *controller = [STScreenshotOverlayController new];
+            gSTWindow.rootViewController = controller;
+            [controller loadViewIfNeeded];
+            gSTWindow.actionButton = controller.actionButton;
+            gSTWindow.hidden = NO;
+            NSLog(@"[ScreenshotTools] interactive button shown beside lower-left screenshot preview");
         } else {
-            [(STOverlayController *)gSTWindow.rootViewController applySettings];
+            gSTWindow.hidden = NO;
         }
-        gSTWindow.hidden=NO;
-        NSLog(@"[ScreenshotTools] full-size SpringBoard overlay shown");
     });
 }
 
-static void STOverlayNotification(CFNotificationCenterRef center,void *observer,CFStringRef name,const void *object,CFDictionaryRef userInfo) {
-    if (CFEqual(name,(__bridge CFStringRef)kSTShow)) STShowOverlay();
-    else if (CFEqual(name,(__bridge CFStringRef)kSTHide)) STHideOverlay();
-    else if (CFEqual(name,(__bridge CFStringRef)kSTSettings)) STShowOverlay();
+static void STOverlayNotification(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    if (CFEqual(name, CFSTR("com.netskao.screenshottools.overlay.show"))) STShowOverlay();
+    else if (CFEqual(name, CFSTR("com.netskao.screenshottools.overlay.hide"))) STHideOverlay();
 }
 
 void STInstallSpringBoardOverlayObservers(void) {
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,STOverlayNotification,(__bridge CFStringRef)kSTShow,NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,STOverlayNotification,(__bridge CFStringRef)kSTHide,NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,STOverlayNotification,(__bridge CFStringRef)kSTSettings,NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, STOverlayNotification, CFSTR("com.netskao.screenshottools.overlay.show"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, STOverlayNotification, CFSTR("com.netskao.screenshottools.overlay.hide"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     NSLog(@"[ScreenshotTools] SpringBoard overlay observers installed");
 }

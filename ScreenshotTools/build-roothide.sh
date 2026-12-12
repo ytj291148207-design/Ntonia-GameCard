@@ -1,31 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-# Stage the standard RootHide rootless payload, then move /var/jb to the package root.
-mkdir -p "$WORK/rootless/var/jb/Library/MobileSubstrate/DynamicLibraries" "$WORK/rootless/var/jb/Library/PreferenceLoader/Preferences" "$WORK/rootless/var/jb/Library/PreferenceBundles" "$WORK/rootless/DEBIAN"
-cp -a "$ROOT/.theos/obj/ScreenshotTools.dylib" "$WORK/rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/"
-cp "$ROOT/ScreenshotTools.plist" "$WORK/rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/"
-cp "$ROOT/layout/Library/PreferenceLoader/Preferences/ScreenshotTools.plist" "$WORK/rootless/var/jb/Library/PreferenceLoader/Preferences/"
-cp -a "$ROOT/.theos/obj/ScreenshotToolsSettings.bundle" "$WORK/rootless/var/jb/Library/PreferenceBundles/"
-cp "$ROOT/Settings/Info.plist" "$WORK/rootless/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Info.plist"
-cp "$ROOT/control" "$WORK/rootless/DEBIAN/control"
-dpkg-deb -Zxz --root-owner-group -b "$WORK/rootless" "$WORK/rootless.deb"
-dpkg-deb -R "$WORK/rootless.deb" "$WORK/payload"
-cp -a "$WORK/payload/var/jb/." "$WORK/payload/"
-rm -rf "$WORK/payload/var"
-
-chmod 0755 "$WORK/payload/DEBIAN"
-# RootHide layout and package architecture are prepared below. SpringBoard filter loading has not been device-validated.
-perl -0pi -e 's/^Architecture:.*$/Architecture: iphoneos-arm64e/m; s/^Version: (.*)$/Version: $1+roothide/m; s/^Description: (.*)$/Description: $1 (SpringBoard overlay filter unverified)/m; s/^Depends:.*$/Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 17.4)/m' "$WORK/payload/DEBIAN/control"
-DYLIB="$WORK/payload/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
-PREFS="$WORK/payload/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings"
-LDID="${THEOS:-$HOME/theos}/bin/ldid"
-for bin in "$DYLIB" "$PREFS"; do
-  [ -f "$bin" ] || { echo "missing $bin"; exit 1; }
-  "$LDID" -S "$bin"
-done
-mkdir -p "$ROOT/dist"
-dpkg-deb -Zxz --root-owner-group -b "$WORK/payload" "$ROOT/dist/ScreenshotTools_RootHide.deb"
-dpkg-deb -f "$ROOT/dist/ScreenshotTools_RootHide.deb" Package Version Architecture Depends
+SRC="${1:-$ROOT/dist/ScreenshotTools_0.3.0-sbs-test1_Rootless.deb}"
+DST="${2:-$ROOT/dist/ScreenshotTools_0.3.0-sbs-test1_RootHide.deb}"
+LDID="${LDID:-${THEOS:-$HOME/theos}/bin/ldid}"
+[ -f "$SRC" ] || { echo "missing Rootless DEB: $SRC"; exit 1; }
+[ -x "$LDID" ] || { echo "missing ldid"; exit 1; }
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+PAYLOAD="$WORK/payload"
+dpkg-deb -R "$SRC" "$PAYLOAD"
+if [ -d "$PAYLOAD/var/jb" ]; then cp -a "$PAYLOAD/var/jb/." "$PAYLOAD/"; rm -rf "$PAYLOAD/var"; fi
+chmod -R a+rX,u+w "$PAYLOAD"; chmod 0755 "$PAYLOAD/DEBIAN"
+# Keep one executable-matched filter plist; it targets SpringBoard and ScreenshotServicesService.
+DYLIB="$PAYLOAD/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
+PREFS="$PAYLOAD/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings"
+[ -f "$DYLIB" ] && [ -f "$PREFS" ] || { echo "missing tweak/settings binary"; exit 1; }
+rewrite_deps() {
+  local bin="$1" dep
+  while IFS= read -r dep; do
+    [ -n "$dep" ] || continue
+    case "$dep" in
+      *[Ss]ubstrate*) install_name_tool -change "$dep" '@loader_path/.jbroot/usr/lib/libsubstrate.dylib' "$bin" ;;
+      /var/jb/*) install_name_tool -change "$dep" "@loader_path/.jbroot${dep#/var/jb}" "$bin" ;;
+      /Library/*) install_name_tool -change "$dep" "@loader_path/.jbroot${dep}" "$bin" ;;
+      @rpath/*) install_name_tool -change "$dep" "@loader_path/.jbroot/usr/lib/${dep#@rpath/}" "$bin" ;;
+    esac
+  done < <(otool -L "$bin" | tail -n +2 | awk '{print $1}')
+}
+rewrite_deps "$DYLIB"; rewrite_deps "$PREFS"
+DYLIB_ID="$(otool -D "$DYLIB" | tail -n +2 | head -n 1 || true)"
+if [ -n "$DYLIB_ID" ]; then install_name_tool -id '@loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib' "$DYLIB"; fi
+PREFS_ID="$(otool -D "$PREFS" | tail -n +2 | head -n 1 || true)"
+if [ -n "$PREFS_ID" ]; then install_name_tool -id '/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings' "$PREFS"; fi
+"$LDID" -S "$DYLIB"; "$LDID" -S "$PREFS"
+python3 - "$PAYLOAD/DEBIAN/control" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+s=re.sub(r'(?m)^Architecture:.*$','Architecture: iphoneos-arm64e',s)
+s=re.sub(r'(?m)^Version: (\S+).*$',r'Version: \1+roothide',s)
+p.write_text(s)
+PY
+mkdir -p "$(dirname "$DST")"
+dpkg-deb -Zgzip --root-owner-group -b "$PAYLOAD" "$DST"
+dpkg-deb -f "$DST" Package Version Architecture Depends
