@@ -25,7 +25,6 @@ ScreenshotToolsCC_INSTALL_PATH = /Library/ControlCenter/Bundles
 ScreenshotToolsCC_RESOURCE_DIRS = ControlCenter/Resources
 ScreenshotToolsCC_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 ScreenshotToolsCC_FRAMEWORKS = Foundation UIKit CoreFoundation
-ScreenshotToolsCC_PRIVATE_FRAMEWORKS = ControlCenterUIKit
 ScreenshotToolsCC_LDFLAGS = -undefined dynamic_lookup
 ScreenshotToolsCC_INSTALL = 1
 
