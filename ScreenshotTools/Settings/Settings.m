@@ -18,7 +18,8 @@
     return CFBridgingRelease(v) ?: [specifier propertyForKey:@"default"];
 }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    CFPreferencesSetAppValue((__bridge CFStringRef)[specifier propertyForKey:@"key"], (__bridge CFPropertyListRef)value, CFSTR("com.netskao.screenshottools"));
+    NSString *key=[specifier propertyForKey:@"key"];
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, CFSTR("com.netskao.screenshottools"));
     CFPreferencesAppSynchronize(CFSTR("com.netskao.screenshottools"));
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.netskao.screenshottools.settingschanged"), NULL, NULL, YES);
 }

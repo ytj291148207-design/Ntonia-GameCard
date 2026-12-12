@@ -1,6 +1,20 @@
 #import <UIKit/UIKit.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 @class STScreenshotOverlayWindow;
+static const CFStringRef kSTChanged = CFSTR("com.netskao.screenshottools.settingschanged");
+static BOOL gSTPreviewActive;
+
+static BOOL STOverlayEnabled(void) {
+    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("STSideBySideEnabled"), CFSTR("com.netskao.screenshottools"));
+    if (!value) return YES;
+    BOOL enabled = CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)value);
+    CFRelease(value);
+    return enabled;
+}
+
+static void STOverlayNotification(CFNotificationCenterRef center,void *observer,CFStringRef name,const void *object,CFDictionaryRef userInfo);
+
 static STScreenshotOverlayWindow *gSTWindow;
 @interface STScreenshotOverlayWindow : UIWindow
 @property (nonatomic, weak) UIButton *actionButton;
@@ -69,6 +83,10 @@ static void STHideOverlay(void) {
 
 static void STShowOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gSTPreviewActive || !STOverlayEnabled()) {
+            gSTWindow.hidden = YES;
+            return;
+        }
         if (!gSTWindow) {
             UIWindowScene *scene = nil;
             for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes) {
@@ -95,12 +113,21 @@ static void STShowOverlay(void) {
 }
 
 static void STOverlayNotification(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
-    if (CFEqual(name, CFSTR("com.netskao.screenshottools.overlay.show"))) STShowOverlay();
-    else if (CFEqual(name, CFSTR("com.netskao.screenshottools.overlay.hide"))) STHideOverlay();
+    if (CFEqual(name, CFSTR("com.netskao.screenshottools.overlay.show"))) {
+        gSTPreviewActive = YES;
+        STShowOverlay();
+    } else if (CFEqual(name, CFSTR("com.netskao.screenshottools.overlay.hide"))) {
+        gSTPreviewActive = NO;
+        STHideOverlay();
+    } else if (CFEqual(name, kSTChanged)) {
+        if (gSTPreviewActive && STOverlayEnabled()) STShowOverlay();
+        else STHideOverlay();
+    }
 }
 
 void STInstallSpringBoardOverlayObservers(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, STOverlayNotification, CFSTR("com.netskao.screenshottools.overlay.show"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, STOverlayNotification, CFSTR("com.netskao.screenshottools.overlay.hide"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, STOverlayNotification, kSTChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     NSLog(@"[ScreenshotTools] SpringBoard overlay observers installed");
 }

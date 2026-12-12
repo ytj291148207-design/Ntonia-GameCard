@@ -5,11 +5,18 @@
   <key>title</key><string>截图工具</string>
   <key>PreferenceSpecifiers</key>
   <array>
+    <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>左右拼图</string><key>footerText</key><string>开启后，系统截图预览左下角附近显示“左右拼图”按键；连续截取两张后点击，会将最近两张截图左右拼接并保存到照片。也可以在控制中心添加“截图拼图”模块进行开关。开启状态会同步到设置和控制中心。</string></dict>
     <dict>
-      <key>cell</key><string>PSGroupCell</string>
-      <key>label</key><string>左右拼图（实验测试版）</string>
-      <key>footerText</key><string>在系统截图预览左下角缩略图旁显示“左右拼图”按键。连续截取两张后点击，插件将最近两张截图左右拼接并保存到系统照片。测试范围 iOS 15–17.3.1。此版本依赖 Apple 私有截图接口，仅完成代码与 CI 静态验证；需在真机验证按键位置、截图队列和照片保存。RootHide 注入路径也需设备验证。若截图服务异常，请卸载插件并重新启动设备。</string>
+      <key>cell</key><string>PSSwitchCell</string>
+      <key>label</key><string>显示截图拼图按键</string>
+      <key>key</key><string>STSideBySideEnabled</string>
+      <key>defaults</key><string>com.netskao.screenshottools</string>
+      <key>default</key><true/>
+      <key>get</key><string>readPreferenceValue:</string>
+      <key>set</key><string>setPreferenceValue:specifier:</string>
+      <key>PostNotification</key><string>com.netskao.screenshottools.settingschanged</string>
     </dict>
+    <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>实验版说明</string><key>footerText</key><string>目标范围 iOS 15–17.3.1。按钮/系统截图队列/照片保存和 RootHide 注入需要真机验证。若截图服务异常，请卸载插件并重新启动设备。</string></dict>
   </array>
 </dict>
 </plist>

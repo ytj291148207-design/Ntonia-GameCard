@@ -10,7 +10,7 @@ ScreenshotTools_FILES = Tweak.xm Overlay.m
 ScreenshotTools_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 ScreenshotTools_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore ImageIO CydiaSubstrate
 
-BUNDLE_NAME = ScreenshotToolsSettings
+BUNDLE_NAME = ScreenshotToolsSettings ScreenshotToolsCC
 ScreenshotToolsSettings_FILES = Settings/Settings.m
 ScreenshotToolsSettings_INSTALL_PATH = /Library/PreferenceBundles
 ScreenshotToolsSettings_RESOURCE_DIRS = Settings/Resources
@@ -18,6 +18,16 @@ ScreenshotToolsSettings_CFLAGS = -fobjc-arc -fno-autolink
 ScreenshotToolsSettings_LDFLAGS = -undefined dynamic_lookup
 ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit
 ScreenshotToolsSettings_INSTALL = 1
+
+ScreenshotToolsCC_BUNDLE_NAME = ScreenshotToolsCC
+ScreenshotToolsCC_FILES = ControlCenter/Module.m
+ScreenshotToolsCC_INSTALL_PATH = /Library/ControlCenter/Bundles
+ScreenshotToolsCC_RESOURCE_DIRS = ControlCenter/Resources
+ScreenshotToolsCC_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+ScreenshotToolsCC_FRAMEWORKS = Foundation UIKit CoreFoundation
+ScreenshotToolsCC_PRIVATE_FRAMEWORKS = ControlCenterUIKit
+ScreenshotToolsCC_LDFLAGS = -undefined dynamic_lookup
+ScreenshotToolsCC_INSTALL = 1
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 include $(THEOS_MAKE_PATH)/bundle.mk
