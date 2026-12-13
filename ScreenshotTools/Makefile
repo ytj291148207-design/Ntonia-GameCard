@@ -15,7 +15,8 @@ ScreenshotToolsSettings_FILES = Settings/Settings.m
 ScreenshotToolsSettings_INSTALL_PATH = /Library/PreferenceBundles
 ScreenshotToolsSettings_RESOURCE_DIRS = Settings/Resources
 ScreenshotToolsSettings_CFLAGS = -fobjc-arc -fno-autolink
-ScreenshotToolsSettings_PRIVATE_FRAMEWORKS = Preferences
+# Preferences is already loaded by the Settings host; the CI SDK lacks its link stub.
+ScreenshotToolsSettings_LDFLAGS = -undefined dynamic_lookup
 ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit CoreFoundation
 ScreenshotToolsSettings_INSTALL = 1
 
