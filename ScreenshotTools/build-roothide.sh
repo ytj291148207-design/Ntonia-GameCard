@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-SRC="${1:-$ROOT/dist/ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb}"
-DST="${2:-$ROOT/dist/ScreenshotTools_0.3.1-sbs-cc-test1_RootHide.deb}"
+while read -r key value; do if [ "$key" = Version: ]; then VERSION="$value"; break; fi; done < "$ROOT/control"
+SRC="${1:-$ROOT/dist/ScreenshotTools_${VERSION}_Rootless.deb}"
+DST="${2:-$ROOT/dist/ScreenshotTools_${VERSION}_RootHide.deb}"
 LDID="${LDID:-${THEOS:-$HOME/theos}/bin/ldid}"
 [ -f "$SRC" ] || { echo "missing Rootless DEB: $SRC"; exit 1; }
 [ -x "$LDID" ] || { echo "missing ldid"; exit 1; }

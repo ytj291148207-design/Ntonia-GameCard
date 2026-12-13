@@ -4,6 +4,7 @@
 <dict>
   <key>entry</key><dict>
     <key>bundle</key><string>ScreenshotToolsSettings</string>
+    <key>id</key><string>com.netskao.screenshottools</string>
     <key>cell</key><string>PSLinkCell</string>
     <key>detail</key><string>ScreenshotToolsSettingsController</string>
     <key>isController</key><true/>

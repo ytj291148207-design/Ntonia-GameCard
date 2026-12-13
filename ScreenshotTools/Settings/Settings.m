@@ -1,26 +1,67 @@
-#import <Preferences/PSListController.h>
-#import <Preferences/PSSpecifier.h>
+#import <Preferences/PSViewController.h>
+#import "../STShared.h"
 
-@interface ScreenshotToolsSettingsController : PSListController
+// Do not depend on PSListController's plist parser or its specifier cache.
+@interface ScreenshotToolsSettingsController : PSViewController <UITableViewDataSource, UITableViewDelegate>
+@property(nonatomic, strong) UITableView *toolsTable;
+@property(nonatomic, strong) UISwitch *frameSwitch;
+@property(nonatomic, strong) UISwitch *pairSwitch;
 @end
 
-@implementation ScreenshotToolsSettingsController {
-    NSArray *_screenshotToolSpecifiers;
+@implementation ScreenshotToolsSettingsController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"截图工具";
+    self.frameSwitch = [self makeSwitch:@"套壳"];
+    self.pairSwitch = [self makeSwitch:@"左右拼图"];
+    UITableView *table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    table.dataSource = self;
+    table.delegate = self;
+    table.rowHeight = UITableViewAutomaticDimension;
+    table.estimatedRowHeight = 52;
+    self.toolsTable = table;
+    [self.view addSubview:table];
+    [self refreshSwitches];
 }
-- (NSArray *)specifiers {
-    if (_screenshotToolSpecifiers) return _screenshotToolSpecifiers;
-    NSMutableArray *loaded=[self loadSpecifiersFromPlistName:@"Root" target:self];
-    _screenshotToolSpecifiers=[loaded copy];
-    return _screenshotToolSpecifiers ?: @[];
+- (UISwitch *)makeSwitch:(NSString *)label {
+    UISwitch *toggle = [UISwitch new];
+    toggle.accessibilityLabel = label;
+    [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+    return toggle;
 }
-- (id)readPreferenceValue:(PSSpecifier *)specifier {
-    CFPropertyListRef v=CFPreferencesCopyAppValue((__bridge CFStringRef)[specifier propertyForKey:@"key"], CFSTR("com.netskao.screenshottools"));
-    return CFBridgingRelease(v) ?: [specifier propertyForKey:@"default"];
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshSwitches];
 }
-- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    NSString *key=[specifier propertyForKey:@"key"];
-    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, CFSTR("com.netskao.screenshottools"));
-    CFPreferencesAppSynchronize(CFSTR("com.netskao.screenshottools"));
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.netskao.screenshottools.settingschanged"), NULL, NULL, YES);
+- (void)refreshSwitches {
+    CFPreferencesAppSynchronize(ST_DOMAIN);
+    self.frameSwitch.on = STEnabled(ST_FRAME_KEY);
+    self.pairSwitch.on = STEnabled(ST_PAIR_KEY);
+}
+- (void)toggleChanged:(UISwitch *)sender {
+    CFStringRef key = sender == self.frameSwitch ? ST_FRAME_KEY : ST_PAIR_KEY;
+    CFPreferencesSetAppValue(key, sender.on ? kCFBooleanTrue : kCFBooleanFalse, ST_DOMAIN);
+    CFPreferencesAppSynchronize(ST_DOMAIN);
+    STPost(ST_CHANGED);
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 1; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"单张截图" : @"连续截图";
+}
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    return section == 0 ? @"在截图预览旁点「套壳」，为当前截图添加深色手机外框，另存到照片。原图不变。"
+                        : @"趁预览还在时连续截两张，点「左右拼图」另存。控制中心的「截图拼图」只控制这个按键。";
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UIListContentConfiguration *content = [cell defaultContentConfiguration];
+    content.text = path.section == 0 ? @"显示套壳按键" : @"显示左右拼图按键";
+    content.image = [UIImage systemImageNamed:path.section == 0 ? @"iphone" : @"rectangle.split.2x1"];
+    cell.contentConfiguration = content;
+    cell.accessoryView = path.section == 0 ? self.frameSwitch : self.pairSwitch;
+    return cell;
 }
 @end

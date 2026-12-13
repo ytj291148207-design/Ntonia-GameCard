@@ -1,4 +1,4 @@
-name: ScreenshotTools side-by-side test DEBs
+name: ScreenshotTools frame and collage test DEBs
 on:
   push:
     branches: [screenshot-sidebyside-test]
@@ -40,44 +40,24 @@ jobs:
           make clean || true
           make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 DEBUG=0
           mkdir -p dist
-          PACKAGE="$(find packages -maxdepth 1 -type f -name '*.deb' | head -n 1)"
-          test -n "$PACKAGE"
-          cp "$PACKAGE" dist/ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb
-          chmod +x build-roothide.sh
-          ./build-roothide.sh
-          for pkg in dist/ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb dist/ScreenshotTools_0.3.1-sbs-cc-test1_RootHide.deb; do
-            dpkg-deb -f "$pkg" Package Version Architecture Depends
-            mkdir -p "/tmp/verify-$(basename "$pkg")"; dpkg-deb -x "$pkg" "/tmp/verify-$(basename "$pkg")"
-          done
-          R="/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb/var/jb"
-          H="/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_RootHide.deb"
-          test -f "$R/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
-          test -f "$R/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist"
-          test -f "$R/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/ScreenshotToolsCC"
-          test -f "$R/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/Info.plist"
-          test -f "$H/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib"
-          test -f "$H/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist"
-          test -f "$H/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/ScreenshotToolsCC"
-          test -f "$H/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/Info.plist"
-          python3 - <<'PY'
-          import plistlib
-          for p in ['/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist','/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_RootHide.deb/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.plist']:
-              d=plistlib.load(open(p,'rb')); b=d['Filter']['Bundles']; assert set(b) == {'com.apple.springboard','com.apple.ScreenshotServicesService'},(p,b)
-          for p in ['/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb/var/jb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist','/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_RootHide.deb/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/Root.plist']:
-              d=plistlib.load(open(p,'rb')); assert len(d.get('PreferenceSpecifiers',[])) >= 1
-          for p in ['/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_Rootless.deb/var/jb/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/Info.plist','/tmp/verify-ScreenshotTools_0.3.1-sbs-cc-test1_RootHide.deb/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/Info.plist']:
-              d=plistlib.load(open(p,'rb')); assert d.get('NSPrincipalClass') == 'STScreenshotToolsCCModule', (p,d.get('NSPrincipalClass'))
-          print('Rootless/RootHide payload, tweak filters, settings and CC PrincipalClass verified')
-          PY
-          lipo "$R/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib" -verify_arch arm64 arm64e
-          lipo "$R/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings" -verify_arch arm64 arm64e
-          lipo "$R/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/ScreenshotToolsCC" -verify_arch arm64 arm64e
-          lipo "$H/Library/MobileSubstrate/DynamicLibraries/ScreenshotTools.dylib" -verify_arch arm64 arm64e
-          lipo "$H/Library/PreferenceBundles/ScreenshotToolsSettings.bundle/ScreenshotToolsSettings" -verify_arch arm64 arm64e
-          lipo "$H/Library/ControlCenter/Bundles/ScreenshotToolsCC.bundle/ScreenshotToolsCC" -verify_arch arm64 arm64e
+          VERSION="$(python3 -c 'print(next(x.split()[1] for x in open("control") if x.startswith("Version:")))')"
+          echo "ST_VERSION=$VERSION" >> "$GITHUB_ENV"
+          packages=(packages/*.deb)
+          test "${#packages[@]}" -eq 1
+          R="dist/ScreenshotTools_${VERSION}_Rootless.deb"
+          H="dist/ScreenshotTools_${VERSION}_RootHide.deb"
+          cp "${packages[0]}" "$R"
+          bash build-roothide.sh "$R" "$H"
+          test "$(dpkg-deb -f "$R" Version)" = "$VERSION"
+          test "$(dpkg-deb -f "$H" Version)" = "${VERSION}+roothide"
+          test "$(dpkg-deb -f "$R" Architecture)" = iphoneos-arm64
+          test "$(dpkg-deb -f "$H" Architecture)" = iphoneos-arm64e
+          dpkg-deb -x "$R" "$RUNNER_TEMP/st-rootless"
+          dpkg-deb -x "$H" "$RUNNER_TEMP/st-roothide"
+          python3 check-package.py "$RUNNER_TEMP/st-rootless/var/jb" "$RUNNER_TEMP/st-roothide"
           shasum -a 256 dist/*.deb
       - uses: actions/upload-artifact@v4
         with:
-          name: ScreenshotTools-0.3.1-sbs-cc-test1-${{ github.run_number }}
+          name: ScreenshotTools-${{ env.ST_VERSION }}-${{ github.run_number }}
           path: ScreenshotTools/dist/*.deb
           if-no-files-found: error

@@ -8,15 +8,15 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = ScreenshotTools
 ScreenshotTools_FILES = Tweak.xm Overlay.m
 ScreenshotTools_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-ScreenshotTools_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore ImageIO CydiaSubstrate
+ScreenshotTools_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Photos CydiaSubstrate
 
 BUNDLE_NAME = ScreenshotToolsSettings ScreenshotToolsCC
 ScreenshotToolsSettings_FILES = Settings/Settings.m
 ScreenshotToolsSettings_INSTALL_PATH = /Library/PreferenceBundles
 ScreenshotToolsSettings_RESOURCE_DIRS = Settings/Resources
 ScreenshotToolsSettings_CFLAGS = -fobjc-arc -fno-autolink
-ScreenshotToolsSettings_LDFLAGS = -undefined dynamic_lookup
-ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit
+ScreenshotToolsSettings_PRIVATE_FRAMEWORKS = Preferences
+ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit CoreFoundation
 ScreenshotToolsSettings_INSTALL = 1
 
 ScreenshotToolsCC_BUNDLE_NAME = ScreenshotToolsCC
