@@ -16,6 +16,11 @@ jobs:
       THEOS: /Users/runner/theos
     steps:
       - uses: actions/checkout@v4
+      - name: Check CFG import, export and geometry
+        run: |
+          cd ScreenshotTools
+          clang -Wall -Wextra -Werror FrameConfig.c tests/FrameConfigTest.c -o "$RUNNER_TEMP/cfg-test"
+          "$RUNNER_TEMP/cfg-test"
       - name: Install Theos
         run: |
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"

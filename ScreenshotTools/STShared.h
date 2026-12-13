@@ -14,6 +14,7 @@
 #define ST_NO_IMAGE CFSTR(ST_PREFIX "result.noimage")
 #define ST_NO_ACCESS CFSTR(ST_PREFIX "result.noaccess")
 #define ST_FAILED CFSTR(ST_PREFIX "result.failed")
+#define ST_BAD_FRAME CFSTR(ST_PREFIX "result.badframe")
 #define ST_BUSY CFSTR(ST_PREFIX "result.busy")
 
 static inline BOOL STEnabled(CFStringRef key) {

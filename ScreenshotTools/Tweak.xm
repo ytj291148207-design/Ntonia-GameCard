@@ -1,4 +1,5 @@
 #import "STShared.h"
+#import "STFrame.h"
 #import <Photos/Photos.h>
 
 @interface SSSScreenshot : NSObject
@@ -76,6 +77,7 @@ static void STRequest(SSSScreenshot *shot, void (^finish)(UIImage *)) {
         shots = [shots subarrayWithRange:NSMakeRange(shots.count - 2, 2)];
     }
     self.busy = YES;
+    NSString *selection = frame ? STSelectedFrame() : nil;
     NSUInteger job = ++self.job;
     __block NSUInteger remaining = shots.count;
     NSMutableArray *images = [NSMutableArray arrayWithObjects:NSNull.null, NSNull.null, nil];
@@ -90,9 +92,9 @@ static void STRequest(SSSScreenshot *shot, void (^finish)(UIImage *)) {
             if (--remaining) return;
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 @autoreleasepool {
-                    UIImage *output = frame ? [self deviceFrame:images[0]] : [self compose:images[0] with:images[1]];
+                    UIImage *output = selection ? STApplySelection(images[0],selection) : frame ? [self deviceFrame:images[0]] : [self compose:images[0] with:images[1]];
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        if (!output) [self finish:job result:ST_FAILED];
+                        if (!output) [self finish:job result:selection ? ST_BAD_FRAME : ST_FAILED];
                         else [self save:output job:job];
                     });
                 }

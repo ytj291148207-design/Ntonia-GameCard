@@ -6,18 +6,18 @@ INSTALL_TARGET_PROCESSES = ScreenshotServicesService SpringBoard
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ScreenshotTools
-ScreenshotTools_FILES = Tweak.xm Overlay.m
+ScreenshotTools_FILES = Tweak.xm Overlay.m FrameConfig.c STFrame.m
 ScreenshotTools_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-ScreenshotTools_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Photos CydiaSubstrate
+ScreenshotTools_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Photos CoreImage ImageIO CydiaSubstrate
 
 BUNDLE_NAME = ScreenshotToolsSettings ScreenshotToolsCC
-ScreenshotToolsSettings_FILES = Settings/Settings.m
+ScreenshotToolsSettings_FILES = Settings/Settings.m Settings/FrameLibrary.m Settings/FrameEditor.m FrameConfig.c STFrame.m
 ScreenshotToolsSettings_INSTALL_PATH = /Library/PreferenceBundles
 ScreenshotToolsSettings_RESOURCE_DIRS = Settings/Resources
 ScreenshotToolsSettings_CFLAGS = -fobjc-arc -fno-autolink
 # Preferences is already loaded by the Settings host; the CI SDK lacks its link stub.
 ScreenshotToolsSettings_LDFLAGS = -undefined dynamic_lookup
-ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit CoreFoundation
+ScreenshotToolsSettings_FRAMEWORKS = Foundation UIKit CoreFoundation CoreGraphics QuartzCore CoreImage ImageIO UniformTypeIdentifiers
 ScreenshotToolsSettings_INSTALL = 1
 
 ScreenshotToolsCC_BUNDLE_NAME = ScreenshotToolsCC

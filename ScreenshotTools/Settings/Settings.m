@@ -1,5 +1,6 @@
 #import <Preferences/PSViewController.h>
 #import "../STShared.h"
+#import "STFrameUI.h"
 
 // Do not depend on PSListController's plist parser or its specifier cache.
 @interface ScreenshotToolsSettingsController : PSViewController <UITableViewDataSource, UITableViewDelegate>
@@ -38,6 +39,7 @@
     CFPreferencesAppSynchronize(ST_DOMAIN);
     self.frameSwitch.on = STEnabled(ST_FRAME_KEY);
     self.pairSwitch.on = STEnabled(ST_PAIR_KEY);
+    [self.toolsTable reloadData];
 }
 - (void)toggleChanged:(UISwitch *)sender {
     CFStringRef key = sender == self.frameSwitch ? ST_FRAME_KEY : ST_PAIR_KEY;
@@ -46,16 +48,34 @@
     STPost(ST_CHANGED);
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 1; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section ? 1 : 2; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
     return section == 0 ? @"单张截图" : @"连续截图";
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return section == 0 ? @"在截图预览旁点「套壳」，为当前截图添加深色手机外框，另存到照片。原图不变。"
+    return section == 0 ? @"在截图预览旁点「套壳」，为当前截图添加所选外框，另存到照片。原图不变。"
                         : @"趁预览还在时连续截两张，点「左右拼图」另存。控制中心的「截图拼图」只控制这个按键。";
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    if (path.section==0 && path.row==1) {
+        STFrameLibraryController *library=[[STFrameLibraryController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        [self.navigationController pushViewController:library animated:YES];
+    }
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (path.section==0 && path.row==1) {
+        UIListContentConfiguration *content=[UIListContentConfiguration valueCellConfiguration];
+        content.text=@"套壳选择";
+        content.image=[UIImage systemImageNamed:@"rectangle.on.rectangle"];
+        NSString *uid=STSelectedFrame();
+        NSData *text=uid?STReadFile([STFrameFolder(uid) URLByAppendingPathComponent:@"name.txt"],1024):nil;
+        content.secondaryText=uid?([[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding]?:@"自定义"):@"内置深色手机壳";
+        cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+        cell.contentConfiguration=content;
+        return cell;
+    }
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     UIListContentConfiguration *content = [cell defaultContentConfiguration];
     content.text = path.section == 0 ? @"显示套壳按键" : @"显示左右拼图按键";
