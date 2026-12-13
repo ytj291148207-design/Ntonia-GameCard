@@ -1,4 +1,5 @@
 #import "STFrame.h"
+#import "FrameDocument.h"
 #import "STShared.h"
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -79,6 +80,6 @@ UIImage *STApplySelection(UIImage *shot, NSString *identifier) {
     UIImage *shell=STReadPNG(STReadFile([folder URLByAppendingPathComponent:@"frame.png"],ST_PNG_LIMIT),0);
     NSData *cfg=STReadFile([folder URLByAppendingPathComponent:@"frame.cfg"],16384);
     STQuad q;
-    if (!shell || !STParseCFG(cfg.bytes,cfg.length,shell.size.width,shell.size.height,&q)) return nil;
+    if (!shell || !STDecodeConfig(cfg,shell.size.width,shell.size.height,&q,NULL,NULL)) return nil;
     return STComposite(shot,shell,q);
 }

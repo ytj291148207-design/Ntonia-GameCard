@@ -21,6 +21,10 @@ jobs:
           cd ScreenshotTools
           clang -Wall -Wextra -Werror FrameConfig.c tests/FrameConfigTest.c -o "$RUNNER_TEMP/cfg-test"
           "$RUNNER_TEMP/cfg-test"
+          clang -fobjc-arc -Wall -Wextra -Werror FrameConfig.c FrameDocument.m tests/FrameDocumentTest.m -framework Foundation -framework CoreFoundation -o "$RUNNER_TEMP/document-test"
+          "$RUNNER_TEMP/document-test"
+          clang -dynamiclib -Wall -Wextra -Werror Settings/FrameZip.c FrameConfig.c -larchive -o "$RUNNER_TEMP/test-zip.dylib"
+          python3 tests/ZipTest.py "$RUNNER_TEMP/test-zip.dylib"
       - name: Install Theos
         run: |
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"

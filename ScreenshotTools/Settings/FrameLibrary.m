@@ -1,11 +1,12 @@
 #import "STFrameUI.h"
+#import "FrameZip.h"
 #import "../STShared.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface STFrameLibraryController () <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSMutableArray<NSDictionary *> *items;
 @property(nonatomic,copy) NSString *selection;
-@property(nonatomic) BOOL pair;
+@property(nonatomic) NSInteger importMode;
 @end
 
 @implementation STFrameLibraryController
@@ -26,20 +27,20 @@
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return section ? self.items.count+1 : 2;
+    return section ? self.items.count+1 : 3;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
     return section ? @"我的套壳" : @"添加素材";
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return section ? @"点名称切换素材，点右侧 ⓘ 重新定位或导出 CFG。左滑可删除本地副本。" : @"从「文件」选取素材。已有配置请同时选中一张 PNG 和一份 CFG；没有配置只需选 PNG，手动对齐四角。";
+    return section ? @"点名称切换素材，点右侧 ⓘ 重新定位或导出 CFG。左滑可删除本地副本。" : @"可直接选 ZIP，无需解压。多套素材请将每套 PNG 和 CFG 设为同名。也可同时选择两个文件，或只选 PNG 手动定位。";
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *c=cell.defaultContentConfiguration;
     if (!path.section) {
-        c.text=path.row?@"导入 PNG + CFG":@"只选 PNG，生成 CFG";
-        c.image=[UIImage systemImageNamed:path.row?@"folder.badge.plus":@"viewfinder"];
+        c.text=(@[@"只选 PNG，生成 CFG",@"导入 PNG + CFG",@"导入 ZIP 素材包"])[path.row];
+        c.image=[UIImage systemImageNamed:(@[@"viewfinder",@"folder.badge.plus",@"doc.zipper"])[path.row]];
         cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
     } else {
         NSDictionary *item=path.row?self.items[path.row-1]:nil;
@@ -60,23 +61,100 @@
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     if (path.section) { [self choose:path.row?self.items[path.row-1][@"id"]:nil]; return; }
-    self.pair=path.row==1;
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[self.pair?UTTypeData:UTTypePNG] asCopy:YES];
-    picker.delegate=self; picker.allowsMultipleSelection=self.pair;
+    self.importMode=path.row;
+    UTType *kind=path.row==0?UTTypePNG:(path.row==2?UTTypeZIP:UTTypeData);
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[kind] asCopy:YES];
+    picker.delegate=self; picker.allowsMultipleSelection=path.row==1;
     [self presentViewController:picker animated:YES completion:nil];
 }
-- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSData *png=nil,*cfg=nil; NSString *name=nil;
-    for (NSURL *url in urls) {
-        NSString *ext=url.pathExtension.lowercaseString;
-        if ([ext isEqual:@"png"]) {
-            png=STReadFile(url,ST_PNG_LIMIT); name=url.lastPathComponent.stringByDeletingPathExtension;
-        } else if ([ext isEqual:@"cfg"]) cfg=STReadFile(url,16384);
+- (void)setReading:(BOOL)reading {
+    self.tableView.userInteractionEnabled=!reading;
+    if (!reading) { self.navigationItem.rightBarButtonItem=nil; return; }
+    UIActivityIndicatorView *v=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    [v startAnimating];
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:v];
+}
+- (void)zipError:(STZipResult)result {
+    NSString *text=@"ZIP 已损坏、内容为空或压缩方式不受支持。请使用普通 ZIP。";
+    switch (result) {
+        case STZipLimit: text=@"ZIP 最多 96 MiB、256 项、64 套。单张 PNG 最多 24 MiB，CFG 最多 16 KiB。"; break;
+        case STZipNoPair: text=@"ZIP 里没找到配套的 PNG 和 CFG。请检查是否还有一层压缩包。"; break;
+        case STZipLocked: text=@"请先去掉 ZIP 密码再导入。"; break;
+        case STZipAmbiguous: text=@"ZIP 内有多个文件，无法确定配对。请将每套 PNG 和 CFG 设为同名，例如 8.png 和 8.cfg。"; break;
+        default: break;
     }
-    BOOL pair=self.pair;
+    STAlert(self,text);
+}
+- (void)extractPair:(STZipPair)pair fromZip:(NSData *)zip {
+    [self setReading:YES];
+    NSString *name=[NSString stringWithUTF8String:pair.title].lastPathComponent?:@"自定义套壳";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            STZipContent files={0};
+            STZipResult result=STZipExtract(zip.bytes,zip.length,pair,&files);
+            NSData *png=nil, *cfg=nil;
+            if (result==STZipOK) {
+                png=[NSData dataWithBytesNoCopy:files.png length:files.pngLength freeWhenDone:YES];
+                cfg=[NSData dataWithBytesNoCopy:files.cfg length:files.cfgLength freeWhenDone:YES];
+            }
+            dispatch_async(dispatch_get_main_queue(),^{
+                [self setReading:NO];
+                if (self.navigationController.topViewController!=self) return;
+                if (result!=STZipOK) { [self zipError:result]; return; }
+                [self editPNG:png config:cfg name:name identifier:nil];
+            });
+        }
+    });
+}
+- (void)choosePair:(const STZipCatalog *)list fromZip:(NSData *)zip {
+    if (list->count==1) { [self extractPair:list->pairs[0] fromZip:zip]; return; }
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"选择一套素材" message:@"已按 PNG 和 CFG 文件名配对。" preferredStyle:UIAlertControllerStyleAlert];
+    for (size_t i=0;i<list->count;i++) {
+        STZipPair pair=list->pairs[i];
+        NSString *label=[NSString stringWithUTF8String:pair.title]?:[NSString stringWithFormat:@"素材 %zu",i+1];
+        [a addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            [self extractPair:pair fromZip:zip];
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)importArchive:(NSURL *)url {
+    [self setReading:YES];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            NSNumber *length=nil;
+            [url getResourceValue:&length forKey:NSURLFileSizeKey error:nil];
+            NSData *zip=length && length.unsignedLongLongValue<=ST_ZIP_LIMIT ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil] : nil;
+            NSMutableData *catalog=[NSMutableData dataWithLength:sizeof(STZipCatalog)];
+            STZipResult result=length.unsignedLongLongValue>ST_ZIP_LIMIT ? STZipLimit : STZipList(zip.bytes,zip.length,catalog.mutableBytes);
+            dispatch_async(dispatch_get_main_queue(),^{
+                [self setReading:NO];
+                if (self.navigationController.topViewController!=self) return;
+                if (result!=STZipOK) { [self zipError:result]; return; }
+                [self choosePair:catalog.bytes fromZip:zip];
+            });
+        }
+    });
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSInteger mode=self.importMode;
     void (^open)(void)=^{
-        if (!png || (pair && !cfg) || urls.count!=(pair?2:1)) {
-            STAlert(self,pair?@"请同时选中一张 PNG 和一份 CFG。PNG ≤ 24 MiB，CFG ≤ 16 KiB。":@"请选一张不超过 24 MiB 的 PNG 壳图。"); return;
+        if (urls.count==1 && (mode==2 || [urls.firstObject.pathExtension.lowercaseString isEqual:@"zip"])) {
+            [self importArchive:urls.firstObject]; return;
+        }
+        if (mode==2 || urls.count!=(mode==1?2:1)) {
+            STAlert(self,@"请选择一个 ZIP，或同时选一张 PNG 和一份 CFG。"); return;
+        }
+        NSData *png=nil,*cfg=nil; NSString *name=nil;
+        for (NSURL *url in urls) {
+            NSString *ext=url.pathExtension.lowercaseString;
+            if ([ext isEqual:@"png"]) {
+                png=STReadFile(url,ST_PNG_LIMIT); name=url.lastPathComponent.stringByDeletingPathExtension;
+            } else if ([ext isEqual:@"cfg"]) cfg=STReadFile(url,ST_CFG_LIMIT);
+        }
+        if (!png || (mode==1 && !cfg)) {
+            STAlert(self,mode==1?@"请同时选中一张 PNG 和一份 CFG。PNG ≤ 24 MiB，CFG ≤ 16 KiB。":@"请选一张不超过 24 MiB 的 PNG 壳图。"); return;
         }
         [self editPNG:png config:cfg name:name identifier:nil];
     };
@@ -96,17 +174,22 @@
     if(!image) { STAlert(self,@"无法读取 PNG。请选择单帧壳图，最长边 8192 像素，最多 1600 万像素。"); return; }
     CGFloat w=image.size.width,h=image.size.height;
     STQuad quad={{{w*0.1,h*0.08},{w*0.9,h*0.08},{w*0.9,h*0.92},{w*0.1,h*0.92}}};
-    BOOL valid=!cfg || STParseCFG(cfg.bytes,cfg.length,w,h,&quad);
+    NSDictionary *metadata=nil; NSString *reason=nil;
+    BOOL valid=!cfg || STDecodeConfig(cfg,w,h,&quad,&metadata,&reason);
+    if (!uid && [metadata[@"name"] isKindOfClass:NSString.class] && [metadata[@"name"] length] && [metadata[@"name"] length]<=64)
+        name=metadata[@"name"];
     STFrameEditor *editor=[STFrameEditor new];
     editor.png=png; editor.pixels=image.size; editor.frameName=name; editor.initial=quad;
+    if ([metadata[@"author"] isKindOfClass:NSString.class] && [metadata[@"author"] length]<=512)
+        editor.author=metadata[@"author"];
     __weak typeof(self) weakSelf=self;
     editor.completion=^(NSString *label, NSData *output) {
         [weakSelf storePNG:png config:output name:label replacing:uid];
     };
     if (valid) { [self.navigationController pushViewController:editor animated:YES]; return; }
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"CFG 格式不匹配或坐标越界" message:@"支持 tl、tr、br、bl 四点像素坐标，或 x、y、width、height。也可以保留 PNG 重新定位，不会更改源文件。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"无法使用这份 CFG" message:[reason stringByAppendingString:@" 也可以保留 PNG 手动定位，不会改动原始文件。"] preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"手动定位" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"手动定位" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         [self.navigationController pushViewController:editor animated:YES];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -144,7 +227,7 @@
     NSString *uid=item[@"id"];
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"删除这套素材？" message:@"只删除插件内的副本，原始文件不受影响。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+    [a addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
         if ([self.selection isEqual:uid] && ![self choose:nil]) return;
         if ([NSFileManager.defaultManager removeItemAtURL:STFrameFolder(uid) error:nil]) {
             [self.items removeObject:item]; [table reloadData];

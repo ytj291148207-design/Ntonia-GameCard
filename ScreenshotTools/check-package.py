@@ -14,14 +14,14 @@ def check(root):
     assert entry['bundle'] == info['CFBundleExecutable'] == 'ScreenshotToolsSettings'
     assert entry['detail'] == info['NSPrincipalClass'] == 'ScreenshotToolsSettingsController'
     assert plist(cc/'Info.plist')['NSPrincipalClass'] == 'STScreenshotToolsCCModule'
-    for file, tokens in [(tweak,['STDeviceFrameEnabled','STSideBySideEnabled','action.deviceframe','action.sidebyside','deviceFrame:','STSelectedFrameV1','CIPerspectiveTransform','frame.cfg', 'PHAssetChangeRequest','SSSScreenshotsViewController','SSScreenshotsWindowRootViewController','套壳','左右拼图']),
-                         (prefs/'ScreenshotToolsSettings',['ScreenshotToolsSettingsController','STDeviceFrameEnabled','STSideBySideEnabled','toggleChanged:','套壳选择','STFrameLibraryController','STFrameEditor','CIPerspectiveTransform','exportCFG','STSelectedFrameV1','frame.cfg', '显示套壳按键','显示左右拼图按键']),
+    for file, tokens in [(tweak,['STDeviceFrameEnabled','STSideBySideEnabled','action.deviceframe','action.sidebyside','deviceFrame:','STSelectedFrameV1','CIPerspectiveTransform','left_top','template_width','template_height','frame.cfg', 'PHAssetChangeRequest','SSSScreenshotsViewController','SSScreenshotsWindowRootViewController','套壳','左右拼图']),
+                         (prefs/'ScreenshotToolsSettings',['ScreenshotToolsSettingsController','STDeviceFrameEnabled','STSideBySideEnabled','toggleChanged:','套壳选择','STFrameLibraryController','STFrameEditor','导入 ZIP 素材包','importArchive:','archive_read_open_memory','template_width','right_bottom','JSON 单屏（single）','CIPerspectiveTransform','exportCFG','STSelectedFrameV1','frame.cfg', '显示套壳按键','显示左右拼图按键']),
                          (cc/'ScreenshotToolsCC',['STScreenshotToolsCCModule','STSideBySideEnabled'])]:
         data = file.read_bytes()
         for token in tokens:
             assert token.encode() in data or token.encode('utf-16le') in data, (file,token)
         if sys.platform == 'darwin': subprocess.run(['lipo',str(file),'-verify_arch','arm64','arm64e'],check=True)
-    print(root, 'verified: both actions, switches, preference controller, photo writer, host filters and CC')
+    print(root, 'verified: JSON CFG and ZIP, both actions, switches, preference controller, photo writer, host filters and CC')
 
 if __name__ == '__main__':
     for package in sys.argv[1:]: check(package)

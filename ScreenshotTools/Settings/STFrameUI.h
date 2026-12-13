@@ -1,10 +1,12 @@
 #import "../STFrame.h"
+#import "../FrameDocument.h"
 
 @interface STFrameLibraryController : UITableViewController
 @end
 
 @interface STFrameEditor : UIViewController
 @property(nonatomic,copy) NSString *frameName;
+@property(nonatomic,copy) NSString *author;
 @property(nonatomic,strong) NSData *png;
 @property(nonatomic) CGSize pixels;
 @property(nonatomic) STQuad initial;

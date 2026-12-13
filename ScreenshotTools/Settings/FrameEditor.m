@@ -166,7 +166,19 @@
     [self redraw];
 }
 - (void)exportCFG {
-    NSData *cfg=[self config]; if (!cfg) return;
+    NSData *legacy=[self config]; if (!legacy) return;
+    NSData *json=STEncodeSingle(self.quad,self.pixels.width,self.pixels.height,self.frameName,self.author);
+    UIAlertController *choice=[UIAlertController alertControllerWithTitle:@"导出 CFG" message:@"两种格式都可以重新导入。" preferredStyle:UIAlertControllerStyleAlert];
+    if (json) [choice addAction:[UIAlertAction actionWithTitle:@"JSON 单屏（single）" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        [self exportData:json];
+    }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"旧版四点文本" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        [self exportData:legacy];
+    }]];
+    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:choice animated:YES completion:nil];
+}
+- (void)exportData:(NSData *)cfg {
     NSURL *temp=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     NSString *base=[self.frameName.lastPathComponent stringByReplacingOccurrencesOfString:@":" withString:@"_"];
     if(!base.length || base.length>64) base=@"Frame";
@@ -182,10 +194,11 @@
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){ f.text=self.frameName; f.placeholder=@"素材名称"; }];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController *weakAlert=a;
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         NSString *name=[weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!name.length || name.length>64) name=@"自定义套壳";
-        if (self.completion) self.completion(name,cfg);
+        NSData *saved=STEncodeSingle(self.quad,self.pixels.width,self.pixels.height,name,self.author)?:cfg;
+        if (self.completion) self.completion(name,saved);
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
