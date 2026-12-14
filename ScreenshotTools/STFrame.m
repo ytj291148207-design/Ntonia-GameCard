@@ -4,10 +4,60 @@
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 
+static BOOL STFrameAssetsExist(NSString *identifier) {
+    NSURL *folder=STFrameFolder(identifier);
+    BOOL directory=NO;
+    if (!folder || ![NSFileManager.defaultManager fileExistsAtPath:folder.path isDirectory:&directory] || !directory) return NO;
+    for (NSString *file in @[@"frame.png",@"frame.cfg"]) {
+        NSURL *url=[folder URLByAppendingPathComponent:file]; NSNumber *regular=nil;
+        if (![url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] || !regular.boolValue) return NO;
+    }
+    return YES;
+}
 NSString *STSelectedFrame(void) {
-    id value = CFBridgingRelease(CFPreferencesCopyAppValue(ST_FRAME_SELECTION,ST_DOMAIN));
-    if (![value isKindOfClass:NSString.class]) return nil;
-    return [[NSUUID alloc] initWithUUIDString:value].UUIDString;
+    NSURL *marker=[STFrameFolder(nil) URLByAppendingPathComponent:@"selected.txt"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:marker.path]) {
+        NSData *data=STReadFile(marker,64);
+        NSString *mark=data?[[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding]:nil;
+        if ([mark isEqual:@"builtin"]) return nil;
+        NSString *marked=[[NSUUID alloc] initWithUUIDString:mark].UUIDString;
+        return STFrameAssetsExist(marked)?marked:@"invalid";
+    }
+    // Migrate a selection saved by earlier builds if the shared marker is absent.
+    CFPreferencesAppSynchronize(ST_DOMAIN);
+    id value=CFBridgingRelease(CFPreferencesCopyAppValue(ST_FRAME_SELECTION,ST_DOMAIN));
+    NSString *uuid=[value isKindOfClass:NSString.class]?[[NSUUID alloc] initWithUUIDString:value].UUIDString:nil;
+    if (!STFrameAssetsExist(uuid)) return uuid?@"invalid":nil;
+    return uuid;
+}
+BOOL STSetSelectedFrame(NSString *identifier, NSError **error) {
+    NSString *value=@"builtin", *uuid=nil;
+    if (identifier) {
+        uuid=[[NSUUID alloc] initWithUUIDString:identifier].UUIDString;
+        if (!STFrameAssetsExist(uuid)) {
+            if (error) *error=[NSError errorWithDomain:@"ScreenshotTools.Frame" code:1 userInfo:@{NSLocalizedDescriptionKey:@"套壳素材副本不完整，不能切换；请重新导入。"}];
+            return NO;
+        }
+        value=uuid;
+    }
+    NSURL *root=STFrameFolder(nil), *marker=[root URLByAppendingPathComponent:@"selected.txt"];
+    NSError *writeError=nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:&writeError] ||
+        ![value writeToURL:marker atomically:YES encoding:NSASCIIStringEncoding error:&writeError]) {
+        if (error) *error=writeError?:[NSError errorWithDomain:@"ScreenshotTools.Frame" code:2 userInfo:@{NSLocalizedDescriptionKey:@"无法写入共享套壳选择。"}];
+        NSLog(@"[ScreenshotTools] Failed to write frame selection marker: %@",writeError);
+        return NO;
+    }
+    NSData *check=STReadFile(marker,64);
+    NSString *actual=check?[[NSString alloc] initWithData:check encoding:NSASCIIStringEncoding]:nil;
+    if (![actual isEqual:value]) {
+        if (error) *error=[NSError errorWithDomain:@"ScreenshotTools.Frame" code:3 userInfo:@{NSLocalizedDescriptionKey:@"套壳选择写入后校验失败。"}];
+        return NO;
+    }
+    CFPreferencesSetAppValue(ST_FRAME_SELECTION,identifier?(__bridge CFStringRef)uuid:NULL,ST_DOMAIN);
+    CFPreferencesAppSynchronize(ST_DOMAIN); // best-effort migration copy; marker is authoritative.
+    NSLog(@"[ScreenshotTools] Selected %@ frame %@",identifier?@"custom":@"built-in",uuid?:@"");
+    return YES;
 }
 NSURL *STFrameFolder(NSString *identifier) {
     NSURL *url = [NSURL fileURLWithPath:@"/var/mobile/Library/Preferences/com.netskao.screenshottools.frames" isDirectory:YES];
@@ -76,7 +126,7 @@ UIImage *STComposite(UIImage *shot, UIImage *overlay, STQuad q) {
 }
 UIImage *STApplySelection(UIImage *shot, NSString *identifier) {
     NSURL *folder=STFrameFolder(identifier);
-    if (!folder || !identifier) return nil;
+    if (!folder || !identifier || [identifier isEqual:@"invalid"]) return nil;
     UIImage *shell=STReadPNG(STReadFile([folder URLByAppendingPathComponent:@"frame.png"],ST_PNG_LIMIT),0);
     NSData *cfg=STReadFile([folder URLByAppendingPathComponent:@"frame.cfg"],16384);
     STQuad q;

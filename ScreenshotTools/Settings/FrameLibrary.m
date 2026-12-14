@@ -3,10 +3,49 @@
 #import "../STShared.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+@interface STZipSetPicker : UITableViewController
+@property(nonatomic,strong) NSData *catalogData;
+@property(nonatomic,copy) void (^selectionHandler)(STZipPair pair);
+@property(nonatomic,copy) dispatch_block_t cancelHandler;
+@end
+@implementation STZipSetPicker
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.title=@"选择套壳";
+    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
+    self.tableView.rowHeight=56;
+}
+- (void)cancel {
+    [self dismissViewControllerAnimated:YES completion:^{ if (self.cancelHandler) self.cancelHandler(); }];
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    (void)section; return ((STZipCatalog *)self.catalogData.bytes)->count;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *reuse=@"FrameZipChoice";
+    UITableViewCell *cell=[table dequeueReusableCellWithIdentifier:reuse];
+    if (!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse];
+    STZipCatalog *catalog=(STZipCatalog *)self.catalogData.bytes;
+    STZipPair pair=catalog->pairs[indexPath.row];
+    cell.textLabel.text=[NSString stringWithUTF8String:pair.title]?:@"自定义套壳";
+    cell.detailTextLabel.text=@"PNG + CFG";
+    cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [table deselectRowAtIndexPath:indexPath animated:YES];
+    STZipCatalog *catalog=(STZipCatalog *)self.catalogData.bytes;
+    STZipPair pair=catalog->pairs[indexPath.row];
+    [self dismissViewControllerAnimated:YES completion:^{ if (self.selectionHandler) self.selectionHandler(pair); }];
+}
+@end
+
 @interface STFrameLibraryController () <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSMutableArray<NSDictionary *> *items;
 @property(nonatomic,copy) NSString *selection;
 @property(nonatomic) NSInteger importMode;
+@property(nonatomic,strong) NSURL *archiveURL;
+@property(nonatomic) BOOL archiveScopeActive;
+@property(nonatomic,strong) NSMutableArray<NSURL *> *scopedInputURLs;
 @end
 
 @implementation STFrameLibraryController
@@ -14,6 +53,7 @@
     [super viewDidLoad]; self.title=@"套壳选择";
     self.tableView.rowHeight=60;
     self.items=[NSMutableArray array];
+    self.scopedInputURLs=[NSMutableArray array];
     self.selection=STSelectedFrame();
     NSArray *urls=[NSFileManager.defaultManager contentsOfDirectoryAtURL:STFrameFolder(nil) includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
     for (NSURL *url in urls) {
@@ -54,8 +94,11 @@
     cell.contentConfiguration=c; return cell;
 }
 - (BOOL)choose:(NSString *)uid {
-    CFPreferencesSetAppValue(ST_FRAME_SELECTION,(__bridge CFStringRef)uid,ST_DOMAIN);
-    if (!CFPreferencesAppSynchronize(ST_DOMAIN)) { STAlert(self,@"无法写入选择，请检查设置权限。"); return NO; }
+    NSError *error=nil;
+    if (!STSetSelectedFrame(uid,&error)) {
+        STAlert(self,error.localizedDescription?:@"无法保存选中的套壳。请检查素材副本权限。");
+        return NO;
+    }
     self.selection=uid; STPost(ST_CHANGED); [self.tableView reloadData]; return YES;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -63,7 +106,7 @@
     if (path.section) { [self choose:path.row?self.items[path.row-1][@"id"]:nil]; return; }
     self.importMode=path.row;
     UTType *kind=path.row==0?UTTypePNG:(path.row==2?UTTypeZIP:UTTypeData);
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[kind] asCopy:YES];
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[kind] asCopy:NO];
     picker.delegate=self; picker.allowsMultipleSelection=path.row==1;
     [self presentViewController:picker animated:YES completion:nil];
 }
@@ -74,31 +117,69 @@
     [v startAnimating];
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:v];
 }
+- (NSData *)copyScopedFile:(NSURL *)url limit:(NSUInteger)limit error:(NSError **)error {
+    if (![self.scopedInputURLs containsObject:url]) {
+        BOOL scoped=[url startAccessingSecurityScopedResource];
+        if (scoped) [self.scopedInputURLs addObject:url];
+    }
+    __block NSData *data=nil;
+    NSError *coordinateError=nil;
+    NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:&coordinateError byAccessor:^(NSURL *readURL){
+        data=STReadFile(readURL,limit);
+    }];
+    if (!data && error) {
+        NSString *reason=coordinateError.localizedDescription?:@"请检查文件大小、下载状态和访问权限。";
+        *error=[NSError errorWithDomain:@"ScreenshotTools.Import" code:2 userInfo:@{NSLocalizedDescriptionKey:[@"读取素材失败：" stringByAppendingString:reason]}];
+    }
+    return data;
+}
+- (void)releaseInputURLs {
+    for (NSURL *url in self.scopedInputURLs) [url stopAccessingSecurityScopedResource];
+    [self.scopedInputURLs removeAllObjects];
+}
+- (void)releaseArchive {
+    if (self.archiveScopeActive) [self.archiveURL stopAccessingSecurityScopedResource];
+    self.archiveScopeActive=NO; self.archiveURL=nil;
+}
 - (void)zipError:(STZipResult)result {
     NSString *text=@"ZIP 已损坏、内容为空或压缩方式不受支持。请使用普通 ZIP。";
     switch (result) {
-        case STZipLimit: text=@"ZIP 最多 96 MiB、256 项、64 套。单张 PNG 最多 24 MiB，CFG 最多 16 KiB。"; break;
-        case STZipNoPair: text=@"ZIP 里没找到配套的 PNG 和 CFG。请检查是否还有一层压缩包。"; break;
+        case STZipLimit: text=@"ZIP 可达 8 GiB，最多 65,536 项、4,096 套。每张 PNG ≤ 24 MiB，每份 CFG ≤ 16 KiB。"; break;
+        case STZipNoPair: text=@"ZIP 里没找到配套的 PNG 和 CFG。请检查同一套素材的文件名是否一致。"; break;
         case STZipLocked: text=@"请先去掉 ZIP 密码再导入。"; break;
-        case STZipAmbiguous: text=@"ZIP 内有多个文件，无法确定配对。请将每套 PNG 和 CFG 设为同名，例如 8.png 和 8.cfg。"; break;
+        case STZipAmbiguous: text=@"多套素材无法按同名配对，请确保每个 .png 与对应 .cfg 文件名相同。"; break;
         default: break;
     }
     STAlert(self,text);
 }
-- (void)extractPair:(STZipPair)pair fromZip:(NSData *)zip {
+- (STZipResult)coordinateArchiveRead:(NSURL *)url operation:(STZipResult (^)(NSURL *))operation {
+    __block STZipResult result=STZipInvalid;
+    NSError *error=nil;
+    NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:&error byAccessor:^(NSURL *readURL){
+        result=operation(readURL);
+    }];
+    return error?STZipInvalid:result;
+}
+- (void)extractPair:(STZipPair)pair {
+    NSURL *url=self.archiveURL;
+    if (!url) { [self zipError:STZipInvalid]; return; }
     [self setReading:YES];
     NSString *name=[NSString stringWithUTF8String:pair.title].lastPathComponent?:@"自定义套壳";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         @autoreleasepool {
-            STZipContent files={0};
-            STZipResult result=STZipExtract(zip.bytes,zip.length,pair,&files);
-            NSData *png=nil, *cfg=nil;
+            __block STZipContent files={0};
+            STZipResult result=[self coordinateArchiveRead:url operation:^STZipResult(NSURL *readURL){
+                return STZipExtractFile(readURL.fileSystemRepresentation,pair,&files);
+            }];
+            NSData *png=nil,*cfg=nil;
             if (result==STZipOK) {
                 png=[NSData dataWithBytesNoCopy:files.png length:files.pngLength freeWhenDone:YES];
                 cfg=[NSData dataWithBytesNoCopy:files.cfg length:files.cfgLength freeWhenDone:YES];
             }
             dispatch_async(dispatch_get_main_queue(),^{
-                [self setReading:NO];
+                [self setReading:NO]; [self releaseArchive];
                 if (self.navigationController.topViewController!=self) return;
                 if (result!=STZipOK) { [self zipError:result]; return; }
                 [self editPNG:png config:cfg name:name identifier:nil];
@@ -106,60 +187,83 @@
         }
     });
 }
-- (void)choosePair:(const STZipCatalog *)list fromZip:(NSData *)zip {
-    if (list->count==1) { [self extractPair:list->pairs[0] fromZip:zip]; return; }
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"选择一套素材" message:@"已按 PNG 和 CFG 文件名配对。" preferredStyle:UIAlertControllerStyleAlert];
-    for (size_t i=0;i<list->count;i++) {
-        STZipPair pair=list->pairs[i];
-        NSString *label=[NSString stringWithUTF8String:pair.title]?:[NSString stringWithFormat:@"素材 %zu",i+1];
-        [a addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            [self extractPair:pair fromZip:zip];
-        }]];
-    }
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+- (void)choosePair:(NSData *)data {
+    STZipCatalog *catalog=(STZipCatalog *)data.bytes;
+    if (!catalog || !catalog->count) { [self releaseArchive]; [self zipError:STZipNoPair]; return; }
+    if (catalog->count==1) { [self extractPair:catalog->pairs[0]]; return; }
+    STZipSetPicker *picker=[STZipSetPicker new];
+    picker.catalogData=data;
+    __weak typeof(self) weakSelf=self;
+    picker.selectionHandler=^(STZipPair pair){ [weakSelf extractPair:pair]; };
+    picker.cancelHandler=^{ [weakSelf releaseArchive]; };
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
 }
 - (void)importArchive:(NSURL *)url {
+    // Keep the security scope obtained synchronously in didPickDocumentsAtURLs.
+    if (![url isEqual:self.archiveURL]) {
+        [self releaseArchive];
+        self.archiveURL=url;
+        self.archiveScopeActive=[url startAccessingSecurityScopedResource];
+    } else if (!self.archiveScopeActive) {
+        self.archiveScopeActive=[url startAccessingSecurityScopedResource];
+    }
     [self setReading:YES];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         @autoreleasepool {
-            NSNumber *length=nil;
-            [url getResourceValue:&length forKey:NSURLFileSizeKey error:nil];
-            NSData *zip=length && length.unsignedLongLongValue<=ST_ZIP_LIMIT ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil] : nil;
             NSMutableData *catalog=[NSMutableData dataWithLength:sizeof(STZipCatalog)];
-            STZipResult result=length.unsignedLongLongValue>ST_ZIP_LIMIT ? STZipLimit : STZipList(zip.bytes,zip.length,catalog.mutableBytes);
+            STZipResult result=[self coordinateArchiveRead:url operation:^STZipResult(NSURL *readURL){
+                return STZipListFile(readURL.fileSystemRepresentation,catalog.mutableBytes);
+            }];
+            NSData *snapshot=result==STZipOK?[catalog copy]:nil;
             dispatch_async(dispatch_get_main_queue(),^{
                 [self setReading:NO];
-                if (self.navigationController.topViewController!=self) return;
-                if (result!=STZipOK) { [self zipError:result]; return; }
-                [self choosePair:catalog.bytes fromZip:zip];
+                if (self.navigationController.topViewController!=self) { [self releaseArchive]; return; }
+                if (result!=STZipOK) { [self releaseArchive]; [self zipError:result]; return; }
+                [self choosePair:snapshot];
             });
         }
     });
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSInteger mode=self.importMode;
+    NSURL *pickedZip=(urls.count==1 && (mode==2 || [urls.firstObject.pathExtension.lowercaseString isEqual:@"zip"]))?urls.firstObject:nil;
+    [self releaseInputURLs];
+    if (pickedZip) {
+        [self releaseArchive];
+        self.archiveURL=pickedZip;
+        self.archiveScopeActive=[pickedZip startAccessingSecurityScopedResource];
+    } else {
+        for (NSURL *url in urls) if ([url startAccessingSecurityScopedResource]) [self.scopedInputURLs addObject:url];
+    }
     void (^open)(void)=^{
-        if (urls.count==1 && (mode==2 || [urls.firstObject.pathExtension.lowercaseString isEqual:@"zip"])) {
-            [self importArchive:urls.firstObject]; return;
-        }
+        if (pickedZip) { [self importArchive:pickedZip]; return; }
         if (mode==2 || urls.count!=(mode==1?2:1)) {
+            [self releaseInputURLs];
             STAlert(self,@"请选择一个 ZIP，或同时选一张 PNG 和一份 CFG。"); return;
         }
-        NSData *png=nil,*cfg=nil; NSString *name=nil;
+        NSData *png=nil,*cfg=nil; NSString *name=nil; NSError *readError=nil;
         for (NSURL *url in urls) {
             NSString *ext=url.pathExtension.lowercaseString;
             if ([ext isEqual:@"png"]) {
-                png=STReadFile(url,ST_PNG_LIMIT); name=url.lastPathComponent.stringByDeletingPathExtension;
-            } else if ([ext isEqual:@"cfg"]) cfg=STReadFile(url,ST_CFG_LIMIT);
+                png=[self copyScopedFile:url limit:ST_PNG_LIMIT error:&readError];
+                name=url.lastPathComponent.stringByDeletingPathExtension;
+            } else if ([ext isEqual:@"cfg"]) cfg=[self copyScopedFile:url limit:ST_CFG_LIMIT error:&readError];
         }
+        [self releaseInputURLs];
         if (!png || (mode==1 && !cfg)) {
-            STAlert(self,mode==1?@"请同时选中一张 PNG 和一份 CFG。PNG ≤ 24 MiB，CFG ≤ 16 KiB。":@"请选一张不超过 24 MiB 的 PNG 壳图。"); return;
+            NSString *msg=readError.localizedDescription;
+            if (!msg) msg=mode==1?@"请同时选中一张 PNG 和一份 CFG。":@"请选一张不超过 24 MiB 的 PNG 壳图。";
+            STAlert(self,msg); return;
         }
         [self editPNG:png config:cfg name:name identifier:nil];
     };
     if (picker.presentingViewController) [picker dismissViewControllerAnimated:YES completion:open];
     else dispatch_async(dispatch_get_main_queue(),open);
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    (void)controller;
+    [self releaseArchive];
+    [self releaseInputURLs];
 }
 - (void)tableView:(UITableView *)table accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)path {
     if (!path.section || !path.row) return;

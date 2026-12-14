@@ -78,6 +78,7 @@ static void STRequest(SSSScreenshot *shot, void (^finish)(UIImage *)) {
     }
     self.busy = YES;
     NSString *selection = frame ? STSelectedFrame() : nil;
+    if (frame) NSLog(@"[ScreenshotTools] Frame action selection=%@",selection?:@"<builtin>");
     NSUInteger job = ++self.job;
     __block NSUInteger remaining = shots.count;
     NSMutableArray *images = [NSMutableArray arrayWithObjects:NSNull.null, NSNull.null, nil];

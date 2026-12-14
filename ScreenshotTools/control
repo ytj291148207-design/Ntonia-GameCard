@@ -1,6 +1,6 @@
 Package: com.netskao.screenshottools
 Name: 截图工具
-Version: 0.5.1-zip-test1
+Version: 0.5.2-largezip-test1
 Architecture: iphoneos-arm64
 Description: 自定义套壳、PNG 四点定位、JSON CFG 与 ZIP 素材导入、左右拼图测试版
 Maintainer: Ntonia

@@ -2,9 +2,9 @@ import ctypes as c
 import io, zipfile, sys, pathlib, json
 
 class Pair(c.Structure):
-    _fields_=[('png',c.c_int),('cfg',c.c_int),('title',c.c_char*1025)]
+    _fields_=[('png',c.c_uint32),('cfg',c.c_uint32),('title',c.c_char*1025)]
 class Catalog(c.Structure):
-    _fields_=[('count',c.c_size_t),('pairs',Pair*64)]
+    _fields_=[('count',c.c_size_t),('pairs',Pair*4096)]
 class Content(c.Structure):
     _fields_=[('png',c.c_void_p),('cfg',c.c_void_p),('pngLength',c.c_size_t),('cfgLength',c.c_size_t)]
 lib=c.CDLL(sys.argv[1])
@@ -46,7 +46,7 @@ assert check(make({**extras,'nested/A.PNG':b'photo','nested/b.CFG':b'coords'}))=
 sets={'foo/1.png':b'a','foo/1.cfg':b'b','bar/1.CFG':b'c','bar/1.PNG':b'd','index.png':b'preview'}
 assert check(make(sets),2)=={b'foo/1':(b'a',b'b'),b'bar/1':(b'd',b'c')}
 assert check(make({'套壳/8.png':b'p','套壳/8.cfg':b'c'}))=={'套壳/8'.encode():(b'p',b'c')}
-assert check(make({'a/1.png':b'p','b/1.cfg':b'c',**one}),2)[b'a/1']==(b'p',b'c')
+assert check(make({'a/1.png':b'p','b/1.cfg':b'c',**one}),1)=={b'8':(b'image',b'config')}
 check(b'not a zip',status=1)
 check(make({'only.png':b'a'}),status=3)
 check(make({'p.png':b'a','b.png':b'b','c.cfg':b'c'}),status=5)
@@ -70,3 +70,14 @@ if len(sys.argv)>2:
     quad=Quad((c.c_double*8)(*(v for point in corners for v in point)))
     assert lib.STValidQuad(quad,png.width,png.height)
     print('Original pair byte-identical:',len(img),len(cfg),png.size,corners)
+
+# Many template sets must pair in O(n log n), not quadratic time.
+many={}
+for i in range(520):
+    many[f"sets/{i:04d}.png"]=f"image-{i}".encode()
+    many[f"sets/{i:04d}.cfg"]=f"cfg-{i}".encode()
+result=check(make(many),expected=520)
+assert result[b"sets/0519"]==(b"image-519",b"cfg-519")
+assert check(make({'a/8.png':b'a','a/8.cfg':b'ac','b/8.png':b'b','b/8.cfg':b'bc'}),2)=={
+    b'a/8':(b'a',b'ac'),b'b/8':(b'b',b'bc')}
+print('ZIP multi-set matching: 520 pairs and repeated basenames in separate directories OK')

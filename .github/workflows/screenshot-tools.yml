@@ -16,15 +16,20 @@ jobs:
       THEOS: /Users/runner/theos
     steps:
       - uses: actions/checkout@v4
-      - name: Check CFG import, export and geometry
+      - name: Install package and archive tools
+        run: brew install dpkg xz libarchive
+      - name: Check CFG import, export and streaming ZIP
         run: |
+          set -euo pipefail
           cd ScreenshotTools
           clang -Wall -Wextra -Werror FrameConfig.c tests/FrameConfigTest.c -o "$RUNNER_TEMP/cfg-test"
           "$RUNNER_TEMP/cfg-test"
           clang -fobjc-arc -Wall -Wextra -Werror FrameConfig.c FrameDocument.m tests/FrameDocumentTest.m -framework Foundation -framework CoreFoundation -o "$RUNNER_TEMP/document-test"
           "$RUNNER_TEMP/document-test"
-          clang -dynamiclib -Wall -Wextra -Werror Settings/FrameZip.c FrameConfig.c -larchive -o "$RUNNER_TEMP/test-zip.dylib"
+          ARCHIVE_PREFIX="$(brew --prefix libarchive)"
+          clang -dynamiclib -Wall -Wextra -Werror -I"$ARCHIVE_PREFIX/include" Settings/FrameZip.c FrameConfig.c -L"$ARCHIVE_PREFIX/lib" -larchive -Wl,-rpath,"$ARCHIVE_PREFIX/lib" -o "$RUNNER_TEMP/test-zip.dylib"
           python3 tests/ZipTest.py "$RUNNER_TEMP/test-zip.dylib"
+          python3 tests/ZipFileTest.py "$RUNNER_TEMP/test-zip.dylib" --large
       - name: Install Theos
         run: |
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
@@ -40,8 +45,6 @@ jobs:
           mkdir -p "$HOME/theos/sdks"; cd "$HOME/theos/sdks"
           curl -fsSL --retry 3 --retry-delay 5 -o sdk.tar.xz "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
           tar -xf sdk.tar.xz; rm sdk.tar.xz; ls -d iPhoneOS16.5.sdk
-      - name: Install package tools
-        run: brew install dpkg xz
       - name: Build Rootless and RootHide packages
         run: |
           set -euo pipefail

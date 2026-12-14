@@ -14,8 +14,8 @@ def check(root):
     assert entry['bundle'] == info['CFBundleExecutable'] == 'ScreenshotToolsSettings'
     assert entry['detail'] == info['NSPrincipalClass'] == 'ScreenshotToolsSettingsController'
     assert plist(cc/'Info.plist')['NSPrincipalClass'] == 'STScreenshotToolsCCModule'
-    for file, tokens in [(tweak,['STDeviceFrameEnabled','STSideBySideEnabled','action.deviceframe','action.sidebyside','deviceFrame:','STSelectedFrameV1','CIPerspectiveTransform','left_top','template_width','template_height','frame.cfg', 'PHAssetChangeRequest','SSSScreenshotsViewController','SSScreenshotsWindowRootViewController','套壳','左右拼图']),
-                         (prefs/'ScreenshotToolsSettings',['ScreenshotToolsSettingsController','STDeviceFrameEnabled','STSideBySideEnabled','toggleChanged:','套壳选择','STFrameLibraryController','STFrameEditor','导入 ZIP 素材包','importArchive:','archive_read_open_memory','template_width','right_bottom','JSON 单屏（single）','CIPerspectiveTransform','exportCFG','STSelectedFrameV1','frame.cfg', '显示套壳按键','显示左右拼图按键']),
+    for file, tokens in [(tweak,['STDeviceFrameEnabled','STSideBySideEnabled','action.deviceframe','action.sidebyside','deviceFrame:','STSelectedFrameV1','STSetSelectedFrame','selected.txt','CIPerspectiveTransform','left_top','template_width','template_height','frame.cfg', 'PHAssetChangeRequest','SSSScreenshotsViewController','SSScreenshotsWindowRootViewController','套壳','左右拼图']),
+                         (prefs/'ScreenshotToolsSettings',['ScreenshotToolsSettingsController','STDeviceFrameEnabled','STSideBySideEnabled','toggleChanged:','套壳选择','STFrameLibraryController','STFrameEditor','导入 ZIP 素材包','importArchive:','archive_read_open_filename','STZipListFile','STZipExtractFile','selected.txt','template_width','right_bottom','JSON 单屏（single）','CIPerspectiveTransform','exportCFG','STSelectedFrameV1','frame.cfg', '显示套壳按键','显示左右拼图按键']),
                          (cc/'ScreenshotToolsCC',['STScreenshotToolsCCModule','STSideBySideEnabled'])]:
         data = file.read_bytes()
         for token in tokens:
