@@ -7,6 +7,7 @@
 @property(nonatomic, strong) UITableView *toolsTable;
 @property(nonatomic, strong) UISwitch *frameSwitch;
 @property(nonatomic, strong) UISwitch *pairSwitch;
+@property(nonatomic, strong) UISwitch *squareSwitch;
 @end
 
 @implementation ScreenshotToolsSettingsController
@@ -15,6 +16,7 @@
     self.title = @"截图工具";
     self.frameSwitch = [self makeSwitch:@"套壳"];
     self.pairSwitch = [self makeSwitch:@"左右拼图"];
+    self.squareSwitch = [self makeSwitch:@"正方形截图预览"];
     UITableView *table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
     table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     table.dataSource = self;
@@ -39,20 +41,32 @@
     CFPreferencesAppSynchronize(ST_DOMAIN);
     self.frameSwitch.on = STEnabled(ST_FRAME_KEY);
     self.pairSwitch.on = STEnabled(ST_PAIR_KEY);
+    self.squareSwitch.on = STSquarePreviewEnabled();
     [self.toolsTable reloadData];
 }
 - (void)toggleChanged:(UISwitch *)sender {
+    if (sender == self.squareSwitch) {
+        if (!STSaveSquarePreview(sender.on)) {
+            [sender setOn:STSquarePreviewEnabled() animated:YES];
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"截图预览" message:@"无法保存预览开关，请检查插件安装和共享目录权限。" preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        } else STPost(ST_CHANGED);
+        return;
+    }
     CFStringRef key = sender == self.frameSwitch ? ST_FRAME_KEY : ST_PAIR_KEY;
     CFPreferencesSetAppValue(key, sender.on ? kCFBooleanTrue : kCFBooleanFalse, ST_DOMAIN);
     CFPreferencesAppSynchronize(ST_DOMAIN);
     STPost(ST_CHANGED);
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 3; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section ? 1 : 2; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    if (section == 2) return @"系统预览";
     return section == 0 ? @"单张截图" : @"连续截图";
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    if (section == 2) return @"默认关闭。开启后，左下角缩略图居中显示为 1:1，编辑和保存仍使用完整截图。关闭后恢复系统比例。";
     return section == 0 ? @"在截图预览旁点「套壳」，为当前截图添加所选外框，另存到照片。原图不变。"
                         : @"趁预览还在时连续截两张，点「左右拼图」另存。控制中心的「截图拼图」只控制这个按键。";
 }
@@ -80,6 +94,13 @@
     }
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     UIListContentConfiguration *content = [cell defaultContentConfiguration];
+    if (path.section==2) {
+        content.text=@"正方形截图预览";
+        content.image=[UIImage systemImageNamed:@"square.dashed"];
+        cell.contentConfiguration=content;
+        cell.accessoryView=self.squareSwitch;
+        return cell;
+    }
     content.text = path.section == 0 ? @"显示套壳按键" : @"显示左右拼图按键";
     content.image = [UIImage systemImageNamed:path.section == 0 ? @"iphone" : @"rectangle.split.2x1"];
     cell.contentConfiguration = content;

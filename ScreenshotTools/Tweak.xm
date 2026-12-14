@@ -1,5 +1,6 @@
 #import "STShared.h"
 #import "STFrame.h"
+#import "SquarePreview.h"
 #import <Photos/Photos.h>
 #include <errno.h>
 
@@ -232,6 +233,7 @@ static void STAction(CFNotificationCenterRef center, void *observer, CFStringRef
 
 static void STBind(SSSScreenshotsViewController *editor) {
     [STScreenshotManager shared].editor = editor;
+    STPreviewBegin(editor);
     STPost(ST_SHOW);
 }
 
@@ -244,6 +246,7 @@ static void STBind(SSSScreenshotsViewController *editor) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     if ([STScreenshotManager shared].editor == self) {
+        STPreviewEnd(self);
         [STScreenshotManager shared].editor = nil;
         STPost(ST_HIDE);
     }
@@ -257,6 +260,26 @@ static void STBind(SSSScreenshotsViewController *editor) {
     %orig;
     STBind(self);
 }
+%end
+%end
+
+// These selectors vary across iOS versions. Install independently, in the
+// screenshot service only. Never change the screenshot's model or crop rect.
+%group SquareLayoutHooks
+%hook SSSScreenshotsView
+- (void)layoutSubviews { %orig; STPreviewRefresh(); }
+%end
+%end
+
+%group SquareTransformHooks
+%hook SSSContainerViewController
+- (void)_updateScreenshotsViewTransform { %orig; STPreviewRefresh(); }
+%end
+%end
+
+%group SquareEditorHooks
+%hook SSSScreenshotView
+- (void)prepareForFullscreenExperience { STPreviewClear(); %orig; }
 %end
 %end
 
@@ -281,6 +304,7 @@ static void STSetupHooks(void) {
     Class editor = NSClassFromString(@"SSSScreenshotsViewController");
     if (!board && !editorInstalled && editor) {
         editorInstalled = YES;
+        STPreviewObserve();
         STListen(ST_FRAME, STAction);
         STListen(ST_PAIR, STAction);
         %init(ScreenshotEditorHooks);
@@ -288,6 +312,22 @@ static void STSetupHooks(void) {
             %init(ScreenshotAddedHooks);
         }
         NSLog(@"[ScreenshotTools] preview editor ready");
+    }
+    if (!board) {
+        static BOOL layout, transform, fullscreen;
+        Class stack=NSClassFromString(@"SSSScreenshotsView");
+        if (!layout && [stack isSubclassOfClass:UIView.class] && [stack instancesRespondToSelector:@selector(layoutSubviews)]) {
+            layout=YES;
+            %init(SquareLayoutHooks);
+        }
+        if (!transform && [NSClassFromString(@"SSSContainerViewController") instancesRespondToSelector:@selector(_updateScreenshotsViewTransform)]) {
+            transform=YES;
+            %init(SquareTransformHooks);
+        }
+        if (!fullscreen && [NSClassFromString(@"SSSScreenshotView") instancesRespondToSelector:@selector(prepareForFullscreenExperience)]) {
+            fullscreen=YES;
+            %init(SquareEditorHooks);
+        }
     }
     if (board && !rootInstalled && NSClassFromString(@"SSScreenshotsWindowRootViewController")) {
         rootInstalled = YES;

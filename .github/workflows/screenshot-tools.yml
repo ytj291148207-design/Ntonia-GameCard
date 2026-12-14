@@ -22,6 +22,8 @@ jobs:
         run: |
           set -euo pipefail
           cd ScreenshotTools
+          clang -Wall -Wextra -Werror tests/PreviewGeometryTest.c -o "$RUNNER_TEMP/preview-test"
+          "$RUNNER_TEMP/preview-test"
           clang -Wall -Wextra -Werror FrameSnapshot.c tests/FrameSnapshotTest.c -lz -o "$RUNNER_TEMP/frame-test"
           "$RUNNER_TEMP/frame-test"
           clang -Wall -Wextra -Werror FrameConfig.c tests/FrameConfigTest.c -o "$RUNNER_TEMP/cfg-test"

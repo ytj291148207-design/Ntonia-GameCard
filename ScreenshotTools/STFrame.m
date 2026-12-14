@@ -30,6 +30,22 @@ static NSString *STActivePath(void) {
     return path;
 }
 
+// Use a separate one-byte preference. Never rewrite the selected PNG/CFG.
+static NSURL *STPreviewFlag(void) {
+    NSString *dir=STActivePath().stringByDeletingLastPathComponent;
+    return dir.length?[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"STSquarePreviewEnabled"]]:nil;
+}
+BOOL STSquarePreviewEnabled(void) {
+    NSData *data=STReadFile(STPreviewFlag(),1);
+    return data.length==1 && *(const uint8_t *)data.bytes==1;
+}
+BOOL STSaveSquarePreview(BOOL enabled) {
+    NSURL *url=STPreviewFlag();
+    uint8_t value=enabled?1:0;
+    NSData *data=[NSData dataWithBytes:&value length:1];
+    return url && [data writeToURL:url options:NSDataWritingAtomic error:nil] && [STReadFile(url,1) isEqualToData:data];
+}
+
 @implementation STActiveFrame {
     int _fd;
     STFrameHeader _header;

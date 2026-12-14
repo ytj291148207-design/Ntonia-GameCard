@@ -9,6 +9,9 @@ extern "C" {
 }
 #endif
 
+FOUNDATION_EXPORT BOOL STSquarePreviewEnabled(void);
+FOUNDATION_EXPORT BOOL STSaveSquarePreview(BOOL enabled);
+
 #define ST_BUILTIN_ID @"builtin"
 // nil = no readable selection, never shorthand for the built-in shell.
 FOUNDATION_EXPORT NSString *STSelectedFrame(void);
