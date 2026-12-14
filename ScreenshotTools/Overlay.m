@@ -149,11 +149,15 @@ static void STNotify(CFNotificationCenterRef center, void *observer, CFStringRef
         else if (CFEqual(key, ST_NO_IMAGE)) [controller receive:@"未读到原图，请重新截图"];
         else if (CFEqual(key, ST_NO_ACCESS)) [controller receive:@"截图服务没有照片写入权限"];
         else if (CFEqual(key, ST_BUSY)) [controller receive:@"上一张仍在处理中"];
+        else if (CFEqual(key, ST_CUSTOM_SAVED)) [controller receive:@"自定义套壳已保存"];
+        else if (CFEqual(key, ST_BUILTIN_SAVED)) [controller receive:@"内置套壳已保存"];
+        else if (CFEqual(key, ST_NO_FRAME)) [controller receive:@"请到设置中重新点选套壳素材"];
+        else if (CFEqual(key, ST_FRAME_DENIED)) [controller receive:@"截图服务无法打开共享素材"];
         else if (CFEqual(key, ST_BAD_FRAME)) [controller receive:@"套壳素材无法读取或合成，请重新选择"];
         else if (CFEqual(key, ST_FAILED)) [controller receive:@"处理或保存失败，请重试"];
     });
 }
 void STInstallScreenshotOverlayObservers(void) {
-    CFStringRef names[] = {ST_SHOW, ST_HIDE, ST_CHANGED, ST_SAVED, ST_NEED_TWO, ST_NO_IMAGE, ST_NO_ACCESS, ST_BUSY, ST_FAILED, ST_BAD_FRAME};
+    CFStringRef names[] = {ST_SHOW, ST_HIDE, ST_CHANGED, ST_SAVED, ST_NEED_TWO, ST_NO_IMAGE, ST_NO_ACCESS, ST_BUSY, ST_FAILED, ST_BAD_FRAME, ST_NO_FRAME, ST_FRAME_DENIED, ST_CUSTOM_SAVED, ST_BUILTIN_SAVED};
     for (size_t i = 0; i < sizeof(names)/sizeof(names[0]); i++) STListen(names[i], STNotify);
 }

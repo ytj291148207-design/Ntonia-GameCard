@@ -73,7 +73,7 @@
     return section ? @"我的套壳" : @"添加素材";
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return section ? @"点名称切换素材，点右侧 ⓘ 重新定位或导出 CFG。左滑可删除本地副本。" : @"可直接选 ZIP，无需解压。多套素材请将每套 PNG 和 CFG 设为同名。也可同时选择两个文件，或只选 PNG 手动定位。";
+    return section ? @"升级后请重新点选一次，显示蓝色勾即已保存。点右侧 ⓘ 重新定位或导出 CFG。左滑可删除本地副本。" : @"可直接选 ZIP，无需解压。多套素材请将每套 PNG 和 CFG 设为同名。也可同时选择两个文件，或只选 PNG 手动定位。";
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -84,7 +84,7 @@
         cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
     } else {
         NSDictionary *item=path.row?self.items[path.row-1]:nil;
-        BOOL on=item?[self.selection isEqual:item[@"id"]]:!self.selection;
+        BOOL on=item?[self.selection isEqual:item[@"id"]]:[self.selection isEqual:ST_BUILTIN_ID];
         c.text=item?item[@"name"]:@"内置深色手机壳";
         c.image=[UIImage systemImageNamed:on?@"checkmark.circle.fill":@"circle"];
         c.imageProperties.tintColor=on?UIColor.systemBlueColor:UIColor.tertiaryLabelColor;
@@ -93,17 +93,29 @@
     }
     cell.contentConfiguration=c; return cell;
 }
-- (BOOL)choose:(NSString *)uid {
-    NSError *error=nil;
-    if (!STSetSelectedFrame(uid,&error)) {
-        STAlert(self,error.localizedDescription?:@"无法保存选中的套壳。请检查素材副本权限。");
-        return NO;
-    }
-    self.selection=uid; STPost(ST_CHANGED); [self.tableView reloadData]; return YES;
+- (void)choose:(NSString *)uid completion:(dispatch_block_t)completion {
+    [self setReading:YES];
+    self.navigationItem.hidesBackButton=YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        @autoreleasepool {
+            NSError *error=nil;
+            BOOL ok=STSetSelectedFrame(uid,&error);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self setReading:NO];
+                self.navigationItem.hidesBackButton=NO;
+                self.selection=STSelectedFrame();
+                if (ok && [self.selection isEqual:uid]) {
+                    if (completion) completion();
+                    STPost(ST_CHANGED);
+                } else STAlert(self,error.localizedDescription?:@"无法确认当前套壳，请重新选择。");
+                [self.tableView reloadData];
+            });
+        }
+    });
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
-    if (path.section) { [self choose:path.row?self.items[path.row-1][@"id"]:nil]; return; }
+    if (path.section) { [self choose:path.row?self.items[path.row-1][@"id"]:ST_BUILTIN_ID completion:nil]; return; }
     self.importMode=path.row;
     UTType *kind=path.row==0?UTTypePNG:(path.row==2?UTTypeZIP:UTTypeData);
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[kind] asCopy:NO];
@@ -313,14 +325,13 @@
     }
     [self.navigationController popToViewController:self animated:YES];
     [self.items insertObject:@{@"id":uid,@"name":name} atIndex:0];
-    if (![self choose:uid]) { [self.tableView reloadData]; return; }
-    if (old) {
-        for (NSDictionary *item in self.items.copy) if ([old isEqual:item[@"id"]]) {
-            [self.items removeObject:item];
-            [fm removeItemAtURL:STFrameFolder(old) error:nil];
-        }
-    }
     [self.tableView reloadData];
+    [self choose:uid completion:^{
+        if (old) {
+            for (NSDictionary *item in self.items.copy) if ([old isEqual:item[@"id"]] &&
+                [fm removeItemAtURL:STFrameFolder(old) error:nil]) [self.items removeObject:item];
+        }
+    }];
 }
 - (BOOL)tableView:(UITableView *)table canEditRowAtIndexPath:(NSIndexPath *)path {
     return path.section==1 && path.row>0;
@@ -329,13 +340,16 @@
     if (style!=UITableViewCellEditingStyleDelete || !path.section || !path.row) return;
     NSDictionary *item=self.items[path.row-1];
     NSString *uid=item[@"id"];
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"删除这套素材？" message:@"只删除插件内的副本，原始文件不受影响。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"删除这套素材？" message:[self.selection isEqual:uid]?@"将删除插件内的副本并切换至内置壳，原文件不受影响。":@"只删除插件内的副本，原始文件不受影响。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
-        if ([self.selection isEqual:uid] && ![self choose:nil]) return;
-        if ([NSFileManager.defaultManager removeItemAtURL:STFrameFolder(uid) error:nil]) {
-            [self.items removeObject:item]; [table reloadData];
-        } else STAlert(self,@"无法删除本地副本。");
+        dispatch_block_t remove=^{
+            if ([NSFileManager.defaultManager removeItemAtURL:STFrameFolder(uid) error:nil]) {
+                [self.items removeObject:item]; [table reloadData];
+            } else STAlert(self,@"无法删除本地副本。");
+        };
+        if ([self.selection isEqual:uid]) [self choose:ST_BUILTIN_ID completion:remove];
+        else remove();
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }

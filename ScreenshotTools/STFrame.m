@@ -1,64 +1,106 @@
 #import "STFrame.h"
 #import "FrameDocument.h"
-#import "STShared.h"
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 
-static BOOL STFrameAssetsExist(NSString *identifier) {
-    NSURL *folder=STFrameFolder(identifier);
-    BOOL directory=NO;
-    if (!folder || ![NSFileManager.defaultManager fileExistsAtPath:folder.path isDirectory:&directory] || !directory) return NO;
-    for (NSString *file in @[@"frame.png",@"frame.cfg"]) {
-        NSURL *url=[folder URLByAppendingPathComponent:file]; NSNumber *regular=nil;
-        if (![url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] || !regular.boolValue) return NO;
-    }
-    return YES;
+#import <dlfcn.h>
+#import <errno.h>
+#import <rootless.h>
+#import <unistd.h>
+
+// Resolve relative to the installed components, not the host's home directory.
+static NSString *STActivePath(void) {
+    static NSString *path;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *mapped=ROOT_PATH_NS(@"/Library/" ST_ACTIVE_DIR "/" ST_ACTIVE_FILE);
+        // Prefer libroot's native mapping when available. A converted package
+        // may have only the generic /var/jb fallback, not the actual prefix.
+        if (mapped && [NSFileManager.defaultManager fileExistsAtPath:mapped.stringByDeletingLastPathComponent]) {
+            path=mapped;
+            return;
+        }
+        Dl_info info={0};
+        char resolved[PATH_MAX];
+        if (dladdr((const void *)&STActivePath,&info) && info.dli_fname &&
+            STResolveActivePath(info.dli_fname,resolved,sizeof(resolved))==0)
+            path=[NSString stringWithUTF8String:resolved];
+        if (!path) path=ROOT_PATH_NS(@"/Library/" ST_ACTIVE_DIR "/" ST_ACTIVE_FILE);
+    });
+    return path;
 }
-NSString *STSelectedFrame(void) {
-    NSURL *marker=[STFrameFolder(nil) URLByAppendingPathComponent:@"selected.txt"];
-    if ([NSFileManager.defaultManager fileExistsAtPath:marker.path]) {
-        NSData *data=STReadFile(marker,64);
-        NSString *mark=data?[[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding]:nil;
-        if ([mark isEqual:@"builtin"]) return nil;
-        NSString *marked=[[NSUUID alloc] initWithUUIDString:mark].UUIDString;
-        return STFrameAssetsExist(marked)?marked:@"invalid";
+
+@implementation STActiveFrame {
+    int _fd;
+    STFrameHeader _header;
+}
+- (instancetype)init {
+    if ((self=[super init])) _fd=-1;
+    return self;
+}
++ (instancetype)openWithError:(NSError **)error {
+    STActiveFrame *selection=[self new];
+    selection->_fd=STOpenFrame(STActivePath().fileSystemRepresentation,&selection->_header);
+    if (selection->_fd<0) {
+        int code=errno;
+        if (error) *error=[NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil];
+        return nil;
     }
-    // Migrate a selection saved by earlier builds if the shared marker is absent.
-    CFPreferencesAppSynchronize(ST_DOMAIN);
-    id value=CFBridgingRelease(CFPreferencesCopyAppValue(ST_FRAME_SELECTION,ST_DOMAIN));
-    NSString *uuid=[value isKindOfClass:NSString.class]?[[NSUUID alloc] initWithUUIDString:value].UUIDString:nil;
-    if (!STFrameAssetsExist(uuid)) return uuid?@"invalid":nil;
-    return uuid;
+    return selection;
+}
+- (void)dealloc { if (_fd>=0) close(_fd); }
+- (STFrameKind)kind { return (STFrameKind)_header.kind; }
+- (NSString *)identifier {
+    if (self.kind==STFrameBuiltin) return ST_BUILTIN_ID;
+    return self.kind==STFrameCustom?[NSString stringWithUTF8String:_header.uuid]:nil;
+}
+- (UIImage *)applyOnce:(UIImage *)shot {
+    if (_fd<0 || self.kind!=STFrameCustom) return nil;
+    NSMutableData *png=[NSMutableData dataWithLength:_header.pngLength];
+    NSMutableData *cfg=[NSMutableData dataWithLength:_header.cfgLength];
+    int result=STReadFrameBytes(_fd,&_header,png.mutableBytes,cfg.mutableBytes);
+    close(_fd); _fd=-1;
+    if (result) return nil;
+    UIImage *shell=STReadPNG(png,0);
+    STQuad quad;
+    if (!shell || !STDecodeConfig(cfg,shell.size.width,shell.size.height,&quad,NULL,NULL)) return nil;
+    return STComposite(shot,shell,quad);
+}
+@end
+
+NSString *STSelectedFrame(void) {
+    return [STActiveFrame openWithError:NULL].identifier;
+}
+static BOOL STSelectError(NSError **error, NSInteger code, NSString *text) {
+    if (error) *error=[NSError errorWithDomain:@"ScreenshotTools.Frame" code:code userInfo:@{NSLocalizedDescriptionKey:text}];
+    return NO;
 }
 BOOL STSetSelectedFrame(NSString *identifier, NSError **error) {
-    NSString *value=@"builtin", *uuid=nil;
-    if (identifier) {
-        uuid=[[NSUUID alloc] initWithUUIDString:identifier].UUIDString;
-        if (!STFrameAssetsExist(uuid)) {
-            if (error) *error=[NSError errorWithDomain:@"ScreenshotTools.Frame" code:1 userInfo:@{NSLocalizedDescriptionKey:@"套壳素材副本不完整，不能切换；请重新导入。"}];
-            return NO;
-        }
-        value=uuid;
+    BOOL builtin=[identifier isEqualToString:ST_BUILTIN_ID];
+    NSData *png=nil, *cfg=nil;
+    NSString *uuid=nil;
+    if (!builtin) {
+        uuid=identifier?[[NSUUID alloc] initWithUUIDString:identifier].UUIDString:nil;
+        if (!uuid) return STSelectError(error,1,@"请选择一套有效素材。");
+        NSURL *folder=STFrameFolder(uuid);
+        png=STReadFile([folder URLByAppendingPathComponent:@"frame.png"],ST_PNG_LIMIT);
+        cfg=STReadFile([folder URLByAppendingPathComponent:@"frame.cfg"],ST_ACTIVE_CFG_MAX);
+        UIImage *shell=STReadPNG(png,0);
+        STQuad quad;
+        if (!shell || !STDecodeConfig(cfg,shell.size.width,shell.size.height,&quad,NULL,NULL))
+            return STSelectError(error,2,@"这套 PNG 或 CFG 不完整或不匹配，未切换。请重新导入。");
     }
-    NSURL *root=STFrameFolder(nil), *marker=[root URLByAppendingPathComponent:@"selected.txt"];
-    NSError *writeError=nil;
-    if (![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:&writeError] ||
-        ![value writeToURL:marker atomically:YES encoding:NSASCIIStringEncoding error:&writeError]) {
-        if (error) *error=writeError?:[NSError errorWithDomain:@"ScreenshotTools.Frame" code:2 userInfo:@{NSLocalizedDescriptionKey:@"无法写入共享套壳选择。"}];
-        NSLog(@"[ScreenshotTools] Failed to write frame selection marker: %@",writeError);
-        return NO;
+    if (STPublishFrame(STActivePath().fileSystemRepresentation,uuid.UTF8String,png.bytes,png.length,cfg.bytes,cfg.length)) {
+        int code=errno;
+        NSString *msg=code==ENOSPC?@"剩余空间不足，未切换套壳。":
+            [NSString stringWithFormat:@"无法写入套壳共享目录（%d），未切换。请确认已安装对应版本并重载桌面。",code];
+        return STSelectError(error,code,msg);
     }
-    NSData *check=STReadFile(marker,64);
-    NSString *actual=check?[[NSString alloc] initWithData:check encoding:NSASCIIStringEncoding]:nil;
-    if (![actual isEqual:value]) {
-        if (error) *error=[NSError errorWithDomain:@"ScreenshotTools.Frame" code:3 userInfo:@{NSLocalizedDescriptionKey:@"套壳选择写入后校验失败。"}];
-        return NO;
-    }
-    CFPreferencesSetAppValue(ST_FRAME_SELECTION,identifier?(__bridge CFStringRef)uuid:NULL,ST_DOMAIN);
-    CFPreferencesAppSynchronize(ST_DOMAIN); // best-effort migration copy; marker is authoritative.
-    NSLog(@"[ScreenshotTools] Selected %@ frame %@",identifier?@"custom":@"built-in",uuid?:@"");
+    if (![STSelectedFrame() isEqualToString:identifier])
+        return STSelectError(error,3,@"无法确认已选素材，请重新点选。");
     return YES;
 }
+
 NSURL *STFrameFolder(NSString *identifier) {
     NSURL *url = [NSURL fileURLWithPath:@"/var/mobile/Library/Preferences/com.netskao.screenshottools.frames" isDirectory:YES];
     if (!identifier) return url;
@@ -72,7 +114,13 @@ NSData *STReadFile(NSURL *url, NSUInteger maximum) {
         ![url getResourceValue:&symlink forKey:NSURLIsSymbolicLinkKey error:nil] || symlink.boolValue ||
         ![url getResourceValue:&number forKey:NSURLFileSizeKey error:nil] || number.unsignedLongLongValue>maximum) return nil;
     NSFileHandle *f = [NSFileHandle fileHandleForReadingFromURL:url error:nil];
-    NSData *data = [f readDataUpToLength:maximum+1 error:nil];
+    if (!f || !number.unsignedLongLongValue) return nil;
+    NSMutableData *data=[NSMutableData dataWithCapacity:number.unsignedIntegerValue];
+    while (data.length<number.unsignedIntegerValue) {
+        NSData *chunk=[f readDataUpToLength:number.unsignedIntegerValue-data.length error:nil];
+        if (!chunk.length) break;
+        [data appendData:chunk];
+    }
     [f closeAndReturnError:nil];
     return data.length && data.length<=maximum && data.length==number.unsignedLongLongValue ? data : nil;
 }
@@ -123,13 +171,4 @@ UIImage *STComposite(UIImage *shot, UIImage *overlay, STQuad q) {
     UIImage *output=[UIImage imageWithCGImage:result];
     CGImageRelease(result);
     return output;
-}
-UIImage *STApplySelection(UIImage *shot, NSString *identifier) {
-    NSURL *folder=STFrameFolder(identifier);
-    if (!folder || !identifier || [identifier isEqual:@"invalid"]) return nil;
-    UIImage *shell=STReadPNG(STReadFile([folder URLByAppendingPathComponent:@"frame.png"],ST_PNG_LIMIT),0);
-    NSData *cfg=STReadFile([folder URLByAppendingPathComponent:@"frame.cfg"],16384);
-    STQuad q;
-    if (!shell || !STDecodeConfig(cfg,shell.size.width,shell.size.height,&q,NULL,NULL)) return nil;
-    return STComposite(shot,shell,q);
 }

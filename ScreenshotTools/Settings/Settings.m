@@ -70,8 +70,10 @@
         content.text=@"套壳选择";
         content.image=[UIImage systemImageNamed:@"rectangle.on.rectangle"];
         NSString *uid=STSelectedFrame();
-        NSData *text=uid?STReadFile([STFrameFolder(uid) URLByAppendingPathComponent:@"name.txt"],1024):nil;
-        content.secondaryText=uid?([[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding]?:@"自定义"):@"内置深色手机壳";
+        BOOL builtin=[uid isEqualToString:ST_BUILTIN_ID];
+        NSData *text=uid && !builtin?STReadFile([STFrameFolder(uid) URLByAppendingPathComponent:@"name.txt"],1024):nil;
+        content.secondaryText=!uid?@"请点选素材":builtin?@"内置深色手机壳":
+            ([[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding]?:@"自定义");
         cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
         cell.contentConfiguration=content;
         return cell;

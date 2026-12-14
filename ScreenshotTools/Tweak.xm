@@ -1,6 +1,7 @@
 #import "STShared.h"
 #import "STFrame.h"
 #import <Photos/Photos.h>
+#include <errno.h>
 
 @interface SSSScreenshot : NSObject
 @property (nonatomic, readonly) UIImage *backingImage;
@@ -16,6 +17,7 @@
 @property (nonatomic, weak) SSSScreenshotsViewController *editor;
 @property (nonatomic) NSUInteger job;
 @property (nonatomic) BOOL busy;
+@property (nonatomic) STFrameKind frameKind;
 + (instancetype)shared;
 - (void)performFrame:(BOOL)frame;
 - (UIImage *)compose:(UIImage *)a with:(UIImage *)b;
@@ -76,9 +78,20 @@ static void STRequest(SSSScreenshot *shot, void (^finish)(UIImage *)) {
         if (shots.count < 2) { STPost(ST_NEED_TWO); return; }
         shots = [shots subarrayWithRange:NSMakeRange(shots.count - 2, 2)];
     }
+    // Pin one complete snapshot at tap time. Never infer a built-in request
+    // from a missing preference, an unreadable library, or failed decoding.
+    STActiveFrame *selection = nil;
+    if (frame) {
+        NSError *error = nil;
+        selection = [STActiveFrame openWithError:&error];
+        if (!selection) {
+            NSLog(@"[ScreenshotTools] Cannot open active frame: %ld", (long)error.code);
+            STPost(error.code == ENOENT ? ST_NO_FRAME : error.code == EBADMSG ? ST_BAD_FRAME : ST_FRAME_DENIED);
+            return;
+        }
+    }
     self.busy = YES;
-    NSString *selection = frame ? STSelectedFrame() : nil;
-    if (frame) NSLog(@"[ScreenshotTools] Frame action selection=%@",selection?:@"<builtin>");
+    self.frameKind = selection.kind;
     NSUInteger job = ++self.job;
     __block NSUInteger remaining = shots.count;
     NSMutableArray *images = [NSMutableArray arrayWithObjects:NSNull.null, NSNull.null, nil];
@@ -93,7 +106,10 @@ static void STRequest(SSSScreenshot *shot, void (^finish)(UIImage *)) {
             if (--remaining) return;
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 @autoreleasepool {
-                    UIImage *output = selection ? STApplySelection(images[0],selection) : frame ? [self deviceFrame:images[0]] : [self compose:images[0] with:images[1]];
+                    UIImage *output = nil;
+                    if (!frame) output = [self compose:images[0] with:images[1]];
+                    else if (selection.kind == STFrameCustom) output = [selection applyOnce:images[0]];
+                    else if (selection.kind == STFrameBuiltin) output = [self deviceFrame:images[0]];
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (!output) [self finish:job result:selection ? ST_BAD_FRAME : ST_FAILED];
                         else [self save:output job:job];
@@ -201,7 +217,9 @@ static void STRequest(SSSScreenshot *shot, void (^finish)(UIImage *)) {
     } completionHandler:^(BOOL success, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!success) NSLog(@"[ScreenshotTools] PhotoKit %@ %ld", error.domain, (long)error.code);
-            [self finish:job result:success ? ST_SAVED : ST_FAILED];
+            CFStringRef saved = self.frameKind == STFrameCustom ? ST_CUSTOM_SAVED :
+                                self.frameKind == STFrameBuiltin ? ST_BUILTIN_SAVED : ST_SAVED;
+            [self finish:job result:success ? saved : ST_FAILED];
         });
     }];
 }
